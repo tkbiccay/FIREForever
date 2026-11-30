@@ -114,14 +114,14 @@ end
 
 -- Rows for the Buy view, best profit per item first. Per item only: the browse result's
 -- totalQuantity counts listings at every price, so "N at the lowest price" is not known.
--- money: your gold, to flag flips you cannot afford one of. Re-applies the current minimum.
-function Flips.BuyRows(money)
+-- gold: your copper, to flag flips you cannot afford one of. Re-applies the current minimum.
+function Flips.BuyRows(gold)
     local rows, minProfit = {}, Flips.MinProfit()
     for _, id in ipairs(Flips.order) do
         local d = Flips.found[id]
         if d.profit >= minProfit then
             rows[#rows + 1] = { itemID = id, buy = d.buy, vendor = d.vendor, profit = d.profit,
-                listed = d.quantity, affordable = type(money) == "number" and money >= d.buy,
+                listed = d.quantity, affordable = type(gold) == "number" and gold >= d.buy,
                 seenAt = d.seenAt }
         end
     end
