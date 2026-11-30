@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- verify.md: check 2 passed, the addon loads on Forever 1.60.1 after a client restart.
+
 - .toc: `## Interface` moved to line 1. verify.md: restart the game after a .toc change; check 3 passed (item 2447 = 90 copper).
 
 - .toc Interface set to 16001 from in-game check 1 (client 1.60.1, build 71139).

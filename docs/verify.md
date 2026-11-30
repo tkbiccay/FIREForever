@@ -42,6 +42,9 @@ Expected:
 - third: `"0.0.1"`
 - fourth: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
 
+Result 2026-11-30 (after a full client restart): GetAddOnInfo `"FIREForever", "FIREForever", "<notes>", true, "", "INSECURE"`;
+IsAddOnLoaded `true, true`; `/fireforever` printed the help. PASS. `FIREForever.version` not yet run.
+
 ## 3. Auctionator price for one item
 
 Auctionator must be enabled. Replace `ITEMID` with the item ID you supply (a number, no quotes).
