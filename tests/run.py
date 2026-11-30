@@ -1324,6 +1324,127 @@ def test_pending_keeps_the_latest_observation_and_its_search():
     assert ns.Flips.scan.recovered == 1
 
 
+def deals_rt():
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Deals.lua").read_text(encoding="ascii"), "@Deals.lua")("FIREForever", ns)
+    return lua, ns.Deals
+
+
+def test_deals_depth_counts_only_listings_worth_buying():
+    lua, D = deals_rt()
+    listings = lua.eval("{ { unitPrice = 120, quantity = 5 }, { unitPrice = 100, quantity = 20 }, "
+                        "{ unitPrice = 160, quantity = 50 }, { unitPrice = 0, quantity = 9 } }")
+    r = D.Depth(listings, 250, 100)                 # max buy 150
+    assert (r.qty, r.cost, r.profit, r.worst) == (25, 2600, 25 * 250 - 2600, 120)
+    assert [(l.unit, l.qty) for l in r.lots.values()] == [(100, 20), (120, 5)]
+    assert D.Depth(listings, 150, 100).qty == 0     # max buy 50: nothing
+
+
+def test_deals_allocate_spends_gold_once_best_first_with_reserve_and_relist_cap():
+    lua, D = deals_rt()
+    plans = lua.eval("""{
+      { key = "vendor:1", kind = "vendor", netSell = 250, lots = { { unit = 100, qty = 20 } } },   -- +3000
+      { key = "relist:2", kind = "relist", netSell = 950, lots = { { unit = 500, qty = 10 } } },   -- +4500
+    }""")
+    alloc, tot = D.Allocate(plans, 5000, 1000, 25)  # spendable 4000; relist cap 1000
+    # vendor returns 150/100 = 1.5 per copper, relist 450/500 = 0.9: vendor first
+    assert (alloc["vendor:1"].qty, alloc["vendor:1"].cost) == (20, 2000)
+    assert (alloc["relist:2"].qty, alloc["relist:2"].cost) == (2, 1000)
+    assert (tot.cost, tot.left, tot.profit) == (3000, 1000, 3000 + 900)
+    alloc, tot = D.Allocate(plans, 900, 1000, 25)
+    assert tot.qty == 0 and tot.left == 0 and alloc["vendor:1"] is None
+
+
+def test_deals_allocate_prefers_return_per_copper_over_total_profit():
+    lua, D = deals_rt()
+    plans = lua.eval("""{
+      { key = "vendor:big", kind = "vendor", netSell = 101000, lots = { { unit = 100000, qty = 1 } } },  -- +1000, 1%
+      { key = "vendor:small", kind = "vendor", netSell = 10, lots = { { unit = 1, qty = 1000 } } },      -- +9000, 900%
+    }""")
+    alloc, tot = D.Allocate(plans, 100000, 0, 25)
+    assert alloc["vendor:small"].qty == 1000 and alloc["vendor:big"] is None   # big no longer fits
+    assert tot.profit == 9000
+
+
+DEPTH = """
+C_AuctionHouse.GetNumCommoditySearchResults = function(id) return id == 100 and 3 or 0 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+  return ({ { unitPrice = 90, quantity = 10, numOwnerItems = 4 }, { unitPrice = 140, quantity = 5 },
+            { unitPrice = 200, quantity = 99 } })[i]
+end
+C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
+"""
+
+
+def test_live_depth_is_read_when_listings_load_and_feeds_the_plan():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # vendor flip on 100 (vendor 250)
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    d = ns.Flips.found["vendor:100"]
+    # own 4 units excluded; max buy 250 - 100 = 150 -> 6 at 90 + 5 at 140
+    assert (d.depth.qty, d.depth.cost, d.depth.own, d.depth.partial) == (11, 6 * 90 + 5 * 140, 4, False)
+    rows = ns.Flips.BuyRows(100000)
+    alloc, tot = ns.Depth.Plan(rows, 100000)
+    assert tot.qty == 11 and tot.profit == 11 * 250 - (6 * 90 + 5 * 140)
+    alloc, tot = ns.Depth.Plan(rows, 1000)                          # 1000c: 6 at 90 = 540, 3 at 140 = 420
+    assert (tot.qty, tot.cost) == (9, 960)
+    lua.execute("time = function() return 1000000 + 301 end")
+    alloc, tot = ns.Depth.Plan(rows, 100000)                        # stale depth: out of the plan
+    assert tot.qty == 0
+
+
+def test_money_short_never_overstates():
+    lua, ns = new_client()
+    S = ns.Money.Short
+    assert [S(5), S(150), S(12345), S(-25000), S(None)] == ["5c", "1s", "1g", "-2g", "?"]
+
+
+def test_depth_flags_unknown_own_units_truncation_and_clears_on_purchase():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("""
+C_AuctionHouse.GetNumCommoditySearchResults = function() return 250 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return { unitPrice = 90 + i, quantity = 1 } end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    d = ns.Flips.found["vendor:100"].depth
+    assert d.partial is True and d.ownUnknown is True and d.qty == 60       # 91..150 at or under 150
+    assert "own auctions unknown" in log_lines(ns)[-1]
+    g.STUB.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    assert ns.Flips.found["vendor:100"].depth is None
+
+
+def test_plan_uses_the_current_minimum_profit_and_keeps_depth_on_rebrowse():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")                  # same price again
+    assert ns.Flips.found["vendor:100"].depth is not None
+    ns.db.settings.minFlipProfit = 150                                       # max buy now 100
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
+    assert tot.qty == 6                                                      # only the 90c units
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 4242)
+    assert "no deal for it" in log_lines(ns)[-1]
+
+
+def test_buy_view_shows_the_plan():
+    lua, ns = ui_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    ns.UI.Show("Buy")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any(s.startswith("Plan: spend 12s 40c for +15s 10c est. on 1 items") for s in texts), \
+        [s for s in texts if s.startswith("Plan")]
+    assert any(s == "11 = +15s" for s in texts)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
@@ -1371,7 +1492,7 @@ def test_settings_view_saves_numbers():
     g = lua.globals()
     ns.UI.Show("Settings")
     boxes = [w for w in g.STUB.frames.values() if w.template == "InputBoxTemplate"]
-    assert len(boxes) == 2
+    assert len(boxes) == 4
     box = boxes[0]
     box.SetText(box, "3")
     box.scripts["OnEnterPressed"](box)

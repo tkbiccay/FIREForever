@@ -278,8 +278,11 @@ views.Overview = function(content)
         local buy = ns.Flips.BuyRows(gold)
         cards.buy.title:SetText("BUY NOW  >")
         cards.buy.value:SetText(#buy == 0 and "Nothing yet" or (#buy .. " opportunities"))
+        local _, plan = ns.Depth.Plan(buy, gold)
         cards.buy.sub:SetText(#buy == 0 and "Search the AH or open a merchant: deals appear here."
-            or string.format("Best +%s per item: %s.", money(buy[1].profit),
+            or plan.qty > 0 and string.format("Plan: %d units for %s, +%s est. (live listings).", plan.qty,
+                money(plan.cost), money(plan.profit))
+            or string.format("Best +%s per item: %s. Click it in Buy for live depth.", money(buy[1].profit),
                 ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID)))
 
         local sell, unpriced = ns.Bags.SellRows()
@@ -320,11 +323,14 @@ local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
 views.Buy = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best profit per item first. Click a row (AH open) to search it in Auctionator; you buy. Vendor: sell "
-        .. "to any vendor. Relist: list near its 30-day median. Merchant: buy there, list on the AH.")
-    local tbl = UI.Table(v, { { "Item", 150 }, { "Type", 62 }, { "Buy", 70, "RIGHT" },
-        { "Sell at", 70, "RIGHT" }, { "Profit", 70, "RIGHT" }, { "Info", 70, "RIGHT" } })
-    tbl:SetPoint("TOPLEFT", 0, -32)
+    note(v, "Best profit per item first. Click a row (AH open): Auctionator searches it, FIREForever reads the "
+        .. "live listings and plans how many to buy with your gold. You buy.")
+    local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
+    plan:SetPoint("TOPLEFT", 0, -26)
+    plan:SetPoint("RIGHT", v, "RIGHT")
+    local tbl = UI.Table(v, { { "Item", 130 }, { "Type", 56 }, { "Buy", 62, "RIGHT" },
+        { "Sell at", 62, "RIGHT" }, { "Each", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 56, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Handoff.Buy(d) end
     local cover = UI.Text(v, "GameFontDisableSmall", C.dim)
@@ -337,8 +343,35 @@ views.Buy = function(content)
             "Last search: %d rows, %d items, %d evaluated, %d waiting for item data, %d unresolved%s.",
             s.results, s.items, s.evaluated, ns.Flips.pendingCount, s.unresolved,
             s.historyFull > 0 and string.format(", %d not added to full history", s.historyFull) or ""))
-        tbl:SetData(ns.Flips.BuyRows(GetMoney and GetMoney()), function(r, d)
+        local gold = GetMoney and GetMoney()
+        local rows = ns.Flips.BuyRows(gold)
+        local alloc, tot = ns.Depth.Plan(rows, gold)
+        local planned = 0
+        for _, a in pairs(alloc) do if a.qty > 0 then planned = planned + 1 end end
+        plan:SetText(planned == 0 and "Plan: no live depth yet. Click a Vendor or Relist row with the AH open."
+            or string.format("Plan: spend %s for +%s est. on %d items (listings from the last %d min; relist "
+                .. "if all resell at the median). %s left%s.", money(tot.cost), money(tot.profit), planned,
+                math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
+                ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold"))
+                    or ""))
+        color(plan, planned > 0 and C.good or C.dim)
+        tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
+            local deal = ns.Flips.found[d.key]
+            local a = alloc[d.key]
+            if a then
+                r.cells[6]:SetText(string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)))
+                color(r.cells[6], C.good)
+            elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
+                r.cells[6]:SetText("no gold")
+                color(r.cells[6], C.bad)
+            elseif deal and deal.depth and ns.Depth.Fresh(deal) then
+                r.cells[6]:SetText("none at price")
+                color(r.cells[6], C.dim)
+            elseif d.kind ~= "merchant" then
+                r.cells[6]:SetText(deal and deal.depth and "stale: click" or "click")
+                color(r.cells[6], C.dim)
+            end
             r.cells[2]:SetText(KIND[d.kind] or d.kind)
             color(r.cells[2], d.kind == "relist" and C.warn or C.dim)
             r.cells[3]:SetText(money(d.buy))
@@ -346,17 +379,23 @@ views.Buy = function(content)
             r.cells[4]:SetText(money(d.sellAt))
             r.cells[5]:SetText("+" .. money(d.profit))
             color(r.cells[5], C.good)
+            local dp = deal and deal.depth
+            local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
+                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinProfit()) or 0), money(dp.cost), money(dp.profit),
+                dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
+                or "", ago(dp.at)) or ""
             if d.kind == "relist" then
-                r.cells[6]:SetText(d.days .. "d data")
+                r.cells[7]:SetText(d.days .. "d data")
                 r.tip = string.format("Median lowest ask over %d days: %s. Asks are not sales: it may take "
-                    .. "time to sell at that price.", d.days, money(d.sellAt))
+                    .. "time to sell at that price.", d.days, money(d.sellAt)) .. depthTip
             elseif d.kind == "merchant" then
-                r.cells[6]:SetText(d.where or "")
+                r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",
                     money(d.buy), d.source or "?")
             else
-                r.cells[6]:SetText(d.listed and (d.listed .. " listed") or ago(d.seenAt))
+                r.cells[7]:SetText(d.listed and (d.listed .. " listed") or ago(d.seenAt))
                 r.tip = "Seen " .. ago(d.seenAt) .. ". Listing count covers all prices, not only the cheapest."
+                    .. depthTip
             end
         end, "Nothing yet. Search the AH (any search) or open a merchant: deals land here.")
     end
@@ -584,7 +623,9 @@ views.Settings = function(content)
         local function load() e:SetText(string.format("%g", ns.Setting(key) / scale)) end
         e:SetScript("OnEnterPressed", function()
             local n = tonumber(e:GetText())
-            if n and n >= (key == "staleDays" and 0 or 1) then
+            local min = (key == "staleDays" or key == "reserveGold") and 0 or 1
+            if key == "relistCapPct" and n then n = math.min(n, 100) end
+            if n and n >= min then
                 ns.db.settings[key] = n * scale
                 ns.Log("settings: %s = %d", key, n * scale)
                 ns.Changed("settings")
@@ -600,6 +641,10 @@ views.Settings = function(content)
         "Vendor flips earning less than this per item are ignored."), "minFlipProfit", 100)
     local stale = numberBox(label("Stale price after (days)",
         "Older Auctionator prices are shown amber in Sell."), "staleDays", 1)
+    local reserve = numberBox(label("Gold reserve (gold)",
+        "The buy plan never spends this much of your gold."), "reserveGold", 1)
+    local cap = numberBox(label("Relist cap (% of spendable gold)",
+        "Most one relist item may take; vendor flips are not capped."), "relistCapPct", 1)
     local openLabel = label("Open with the auction house", "Shows this window beside the AH.")
     local toggle = UI.Button(v, "", 60, 20, function()
         ns.db.settings.openWithAH = not ns.Setting("openWithAH")
@@ -614,6 +659,8 @@ views.Settings = function(content)
     function v.Refresh()
         minProfit.Load()
         stale.Load()
+        reserve.Load()
+        cap.Load()
         toggle.label:SetText(ns.Setting("openWithAH") and "On" or "Off")
         color(toggle.label, ns.Setting("openWithAH") and C.good or C.dim)
     end
@@ -772,6 +819,7 @@ local function build()
     local wait = 0
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
+        if (current == "Buy" or current == "Overview") and wait >= 30 then pending.buy = true end -- ages out depth
         if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0
             refresh()

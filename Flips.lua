@@ -45,8 +45,10 @@ function Flips.Add(deal, seenAt)
     deal.key, deal.seenAt = key, seenAt or (time and time() or nil)
     local known = Flips.found[key]
     if not known then Flips.order[#Flips.order + 1] = key end
+    local same = known and known.buy == deal.buy and known.sellAt == deal.sellAt
+    if same then deal.depth = known.depth end -- same price and target: live depth still applies
     Flips.found[key] = deal
-    return not known or known.buy ~= deal.buy or known.sellAt ~= deal.sellAt
+    return not same
 end
 
 function Flips.Remove(key)

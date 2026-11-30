@@ -100,3 +100,74 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     if not profit then return nil, why end
     return profit, stats.median
 end
+
+-- Highest unit price still worth paying: net resale per unit minus the minimum profit.
+function Deals.MaxBuy(netSell, minProfit)
+    if not positive(netSell) then return nil end
+    return netSell - (minProfit or 1)
+end
+
+-- Live depth: which listings are worth buying. listings: { { unitPrice, quantity }, ... } in any order;
+-- netSell: what one unit brings after costs (vendor price, or relist median after the cut).
+-- Returns { qty, cost, profit, worst, lots = { { unit, qty }, ... } } (cheapest first), qty 0 if none.
+function Deals.Depth(listings, netSell, minProfit)
+    local maxUnit = Deals.MaxBuy(netSell, minProfit)
+    local r = { qty = 0, cost = 0, profit = 0, lots = {} }
+    if not maxUnit or type(listings) ~= "table" then return r end
+    local sorted = {}
+    for _, l in ipairs(listings) do
+        if positive(l.unitPrice) and type(l.quantity) == "number" and l.quantity >= 1 then
+            sorted[#sorted + 1] = l
+        end
+    end
+    table.sort(sorted, function(a, b) return a.unitPrice < b.unitPrice end)
+    for _, l in ipairs(sorted) do
+        if l.unitPrice > maxUnit then break end
+        local q = math.floor(l.quantity)
+        r.qty, r.cost = r.qty + q, r.cost + q * l.unitPrice
+        r.profit = r.profit + q * (netSell - l.unitPrice)
+        r.worst = l.unitPrice
+        r.lots[#r.lots + 1] = { unit = l.unitPrice, qty = q }
+    end
+    return r
+end
+
+-- Spend gold once across competing deals. plans: { { key, kind, lots, netSell }, ... } with lots from
+-- Deals.Depth. Units are bought in order of profit per copper spent (best return first) across all
+-- deals; on a tie vendor flips come first (fixed exit). reserve: copper kept back; relistCapPct: most of
+-- the spendable gold one relist item may take.
+-- Returns { [key] = { qty, cost, profit } } (only deals that got units), totals { qty, cost, profit, left }.
+function Deals.Allocate(plans, gold, reserve, relistCapPct)
+    local spendable = math.max(0, (gold or 0) - (reserve or 0))
+    local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
+    local lots = {}
+    for _, p in ipairs(plans) do
+        for _, l in ipairs(p.lots or {}) do
+            if l.unit < p.netSell then
+                lots[#lots + 1] = { p = p, unit = l.unit, qty = l.qty, margin = p.netSell - l.unit }
+            end
+        end
+    end
+    table.sort(lots, function(a, b)
+        local x, y = a.margin * b.unit, b.margin * a.unit -- a.margin/a.unit vs b.margin/b.unit, exact
+        if x ~= y then return x > y end
+        if (a.p.kind == "vendor") ~= (b.p.kind == "vendor") then return a.p.kind == "vendor" end
+        if a.p.key ~= b.p.key then return a.p.key < b.p.key end
+        return a.unit < b.unit
+    end)
+    local cap = math.floor(spendable * (relistCapPct or 25) / 100)
+    for _, l in ipairs(lots) do
+        local a = out[l.p.key] or { qty = 0, cost = 0, profit = 0 }
+        local budget = left
+        if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost) end
+        local q = math.min(l.qty, math.floor(budget / l.unit))
+        if q > 0 then
+            a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin
+            out[l.p.key] = a
+            left = left - q * l.unit
+            tot.qty, tot.cost, tot.profit = tot.qty + q, tot.cost + q * l.unit, tot.profit + q * l.margin
+        end
+    end
+    tot.left = left
+    return out, tot
+end

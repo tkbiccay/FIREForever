@@ -262,3 +262,14 @@ Restart not needed if only Lua changed (it did: `/reload` is enough).
    blocked action here means the sell-slot handoff must be switched off.
 2. Empty AH search, wait 10 s: the Buy footer `not added to full history` should be 0 (cap is now 4000).
 3. `/fireforever debug log`: a `converted N price series` line appears once after the update.
+
+## 14. v0.6.0: live depth and buy plan
+
+Full restart (new file). Needs at least one Vendor or Relist row in Buy (search the AH first).
+
+1. AH open, click a Vendor or Relist row. Auctionator searches it. Back in FIREForever Buy, that row's Plan
+   column shows `N = +X` (or `none at price` / `no gold`), and the line above the table reads
+   `Plan: spend ... for +... est.`. Hover the row: the tooltip has `Live: N units at or under ...`.
+2. `/fireforever debug log`: a `depth: vendor|relist <itemID>: N units at or under ...` line. Compare N with
+   the listings Auctionator shows at or under that price (your own auctions excluded).
+3. Settings: set Gold reserve to most of your gold: the plan shrinks or shows `no gold`.
