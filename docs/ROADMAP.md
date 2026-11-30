@@ -150,8 +150,8 @@ No external service required for normal in-game use.
 - [~] Vendor arbitrage: items listed below what a vendor pays. Flips.lua alerts from browse results (needs check 7).
 - [ ] Repost advisor: your own auctions against the market, with a suggested relist price net of
       the cut.
-- [ ] Deals panel on our own frame beside the AH, plus chat and sound alerts. Never opens or
-      changes a Blizzard window.
+- [~] Deals panel on our own frame beside the AH, plus chat alerts (v0.1.0: Buy/Sell views; sound later).
+      Never opens or changes a Blizzard window.
 - [ ] Optional own scan for quantity depth, behind a toggle, following the throttle rules in
       CLAUDE.md. Only if Auctionator's lowest-price data proves too thin.
 

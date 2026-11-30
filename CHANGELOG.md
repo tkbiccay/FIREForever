@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-11-30
+
+- Window (`/fireforever`): Overview (gold, flips, sell value, data freshness), Buy (vendor flips with
+  quantity you can afford, cost and estimated profit), Sell (best place and price for each bag item,
+  after the AH cut, stale prices amber, unpriced items explained), Settings (min flip profit, stale
+  days, open with AH, selftest and debug log). Opens beside the AH by default.
+- Settings saved in `FIREForeverDB.settings` with defaults; existing saved data loads unchanged (dbVersion 1).
+- Core: several handlers per event, a failing handler no longer blocks the others.
+- Rollback: deploy v0.0.1; the extra `settings` table is ignored by it.
+
 - Flips.lua: chat alert when an AH browse result is at least 1s cheaper than a vendor pays; `/fireforever flips` lists this session's finds. Reads your own searches only, never queries the AH.
 
 - `/fireforever selftest` runs checks 1 to 6 and saves a report; `tools/report.ps1` copies it
