@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-30
+
+- Scan coverage (closes #19): AH results whose item data is not cached yet are kept (bounded, 15 minutes)
+  and evaluated when `GET_ITEM_INFO_RECEIVED` arrives, so cold-cache scans no longer skip most rows. No
+  extra AH queries. Buy footer shows results / evaluated / waiting / unresolved / history full.
+- Click handoff (part of #20, #21): Buy row searches that item in Auctionator's shopping tab (public
+  API); Sell row marked AH puts the item on your cursor for the AH sell slot, with the suggested price in
+  chat. Only with the AH open and out of combat; never buys or posts; vendor/hold rows only explain.
+- Roadmap: #19-#21 folded in, in priority order.
+
 ## 0.3.0 - 2026-11-30
 
 - Ledger (Ledger.lua, closes #13): AH purchases and sales with first-in-first-out cost basis and

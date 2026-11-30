@@ -97,6 +97,13 @@ checks[#checks + 1] = { "api", function()
     probe("C_AuctionHouse.IsThrottledMessageSystemReady", C_AuctionHouse, "IsThrottledMessageSystemReady")
     parts[#parts + 1] = "C_Secrets=" .. tostring(type(rawget(_G, "C_Secrets")) == "table")
     probe("C_MerchantFrame.GetItemInfo", rawget(_G, "C_MerchantFrame"), "GetItemInfo")
+    probe("C_Container.PickupContainerItem", C_Container, "PickupContainerItem")
+    local atr = rawget(_G, "Auctionator")
+    probe("Auctionator.API.v1.MultiSearchExact", type(atr) == "table" and type(atr.API) == "table" and atr.API.v1 or nil,
+        "MultiSearchExact")
+    for _, g in ipairs({ "GetCursorInfo", "InCombatLockdown" }) do
+        parts[#parts + 1] = g .. "=" .. tostring(type(rawget(_G, g)) == "function")
+    end
     for _, g in ipairs({ "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID", "UnitGUID",
         "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxText" }) do
         parts[#parts + 1] = g .. "=" .. tostring(type(rawget(_G, g)) == "function")

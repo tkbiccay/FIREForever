@@ -97,3 +97,6 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetInboxItem(i, 1)` returns `name, itemID, texture, count` for a buyer invoice's attachment. | Unverified | 2026-11-30 | 11 |
 | Invoice amount paid/received is `bid` for buyer and seller invoices (`buyout` only if bid is 0); `consignment` is the AH cut. | Unverified | 2026-11-30 | 11 |
 | `daysLeft` is fractional (needed for a stable arrival time); a sale's invoice arrives about 1 hour after the sale. | Unverified | 2026-11-30 | 11 |
+| `GET_ITEM_INFO_RECEIVED` passes `(itemID, success)` after `C_Item.GetItemInfo` was asked for an uncached item. Flips.lua re-evaluates pending rows on it. | Unverified | 2026-11-30 | 12 |
+| `Auctionator.API.v1.MultiSearchExact(callerID, { name })` opens an exact search in Auctionator's shopping tab while the AH is open. | Unverified | 2026-11-30 | 12 |
+| `C_Container.PickupContainerItem(bag, slot)` from an addon row click puts the item on the cursor without taint or a blocked-action message; `GetCursorInfo`, `InCombatLockdown` exist. | Unverified | 2026-11-30 | 12 |

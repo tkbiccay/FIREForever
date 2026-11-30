@@ -1017,6 +1017,121 @@ def test_reports_and_portfolio_show_ledger_results():
     assert any("Realised profit, 7 days: +1s 42c from 1 sales" in s for s in texts)
 
 
+COLD = """
+CACHED = {}
+C_Item = { GetItemInfo = function(id)
+  if not CACHED[id] then return nil end
+  return "Thing" .. id, nil, nil, nil, nil, nil, nil, nil, nil, nil, 250
+end }
+"""
+
+
+def test_uncached_results_are_evaluated_when_item_data_arrives():
+    lua, ns = new_client()
+    lua.execute(COLD + """C_AuctionHouse = { GetBrowseResults = function() return {
+        { itemKey = { itemID = 1 }, minPrice = 100 }, { itemKey = { itemID = 2 }, minPrice = 240 },
+        { itemKey = { itemID = 3 }, minPrice = 100 } } end }""")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    s = ns.Flips.scan
+    assert (s.results, s.evaluated, ns.Flips.pendingCount) == (3, 0, 3)
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0
+    lua.execute("CACHED[1] = true CACHED[2] = true")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, True)
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, True)      # duplicate event: nothing more
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 2, True)
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 3, False)     # failed load
+    rows = list(ns.Flips.BuyRows(1000).values())
+    assert [(r.itemID, r.profit) for r in rows] == [(1, 150)]  # 2 only makes 10c
+    assert (s.recovered, s.unresolved, s.evaluated, s.deals, ns.Flips.pendingCount) == (2, 1, 2, 1, 0)
+    assert any("FLIP Thing1" in l for l in printed(lua))
+    assert "item data done: 2 recovered, 1 unresolved; 2 of 3 results evaluated, 1 deals" in log_lines(ns)[-1]
+
+
+def test_stale_pending_rows_are_not_turned_into_deals():
+    lua, ns = new_client()
+    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("CACHED[1] = true time = function() return 1000000 + 901 end")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, True)
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0 and ns.Flips.scan.unresolved == 1
+
+
+def test_new_search_resets_coverage_and_pending():
+    lua, ns = new_client()
+    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", lua.eval("{{ itemKey = { itemID = 5 }, minPrice = 1 }}"))
+    assert (ns.Flips.scan.results, ns.Flips.pendingCount) == (2, 2)
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert (ns.Flips.scan.results, ns.Flips.pendingCount) == (1, 1)
+
+
+def handoff_client(extra=""):
+    lua, ns = ui_client()
+    lua.execute(extra)
+    return lua, ns, lua.globals()
+
+
+def test_buy_click_searches_auctionator_only_with_the_ah_open():
+    lua, ns, g = handoff_client("""
+        Auctionator.API.v1.MultiSearchExact = function(caller, names) SEARCHED = caller .. ":" .. names[1] end""")
+    row = lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }")
+    assert "Open the auction house first" in ns.Handoff.Buy(row)
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    msg = ns.Handoff.Buy(row)
+    assert g.SEARCHED == "FIREForever:Thing" and "Buy only listings at or under 1s each" in msg
+    lua.execute("InCombatLockdown = function() return true end SEARCHED = nil")
+    assert ns.Handoff.Buy(row) == "Not in combat." and g.SEARCHED is None
+
+
+def test_buy_click_without_auctionator_search_api_explains():
+    lua, ns, g = handoff_client()
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    row = lua.eval("{ kind = 'relist', itemID = 100, buy = 100, sellAt = 250, profit = 137 }")
+    assert ns.Handoff.Buy(row).startswith('Search "Thing" in the AH')
+    merchant = lua.eval("{ kind = 'merchant', itemID = 100, buy = 100, sellAt = 1234, where = 'Bob' }")
+    assert "buy it from Bob" in ns.Handoff.Buy(merchant)
+
+
+def test_sell_click_puts_the_item_on_the_cursor_only_for_ah_rows():
+    lua, ns, g = handoff_client("""
+        C_Container.PickupContainerItem = function(bag, slot) PICKED = bag .. ":" .. slot end""")
+    rows, _ = ns.Bags.SellRows()
+    ah = [r for r in rows.values() if r.where == "ah"][0]
+    vendor = [r for r in rows.values() if r.where == "vendor"][0]
+    assert "Open the auction house first" in ns.Handoff.Sell(ah)
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    assert "sell it to any vendor" in ns.Handoff.Sell(vendor) and g.PICKED is None
+    msg = ns.Handoff.Sell(ah)
+    assert g.PICKED == "0:1" and "on your cursor" in msg and "Suggested 12s 34c each (11s 72c after the cut)" in msg
+    lua.execute("GetCursorInfo = function() return 'item' end PICKED = nil")
+    assert "cursor is holding something" in ns.Handoff.Sell(ah) and g.PICKED is None
+    lua.execute("GetCursorInfo = function() return nil end C_Container.GetContainerItemID = function() return 9 end")
+    assert "no longer where it was" in ns.Handoff.Sell(ah) and g.PICKED is None
+
+
+def test_sell_click_on_hold_row_never_picks_up():
+    lua, ns, g = handoff_client("C_Container.PickupContainerItem = function() PICKED = true end")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    hold = lua.eval("{ where = 'hold', itemID = 100, unit = 1000, now = 500, slots = {{0, 1}} }")
+    assert "hold" in ns.Handoff.Sell(hold) and g.PICKED is None
+
+
+def test_table_row_click_calls_the_view_handler():
+    lua, ns, g = handoff_client("C_Container.PickupContainerItem = function(b, s) PICKED = b .. ':' .. s end")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ns.UI.Select("Sell")
+    rows = [w for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w.item.where == "ah"]
+    rows[0].scripts["OnClick"](rows[0])
+    assert g.PICKED == "0:1"
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()

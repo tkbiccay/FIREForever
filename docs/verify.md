@@ -231,3 +231,16 @@ and Realised profit counts it only if FIREForever also recorded the purchase.
 Also report: whether `daysLeft=` in the raw lines has decimals, and whether a mailbox addon (Postal,
 TSM mail, auto-loot mail) takes AH mail before you look at it (FIREForever can only read mail the
 client still holds).
+
+## 12. v0.4.0: full scan coverage and click handoff
+
+Full restart (new file). Then:
+
+1. `/fireforever selftest`: send the `INFO api:` line (new probes: PickupContainerItem, MultiSearchExact,
+   GetCursorInfo, InCombatLockdown).
+2. AH open, empty search, scroll a few pages. Buy tab footer: `Last search: N results, E evaluated, P waiting
+   for item data, U unresolved`. Wait 10 seconds: P should fall towards 0 and E rise. Send that line and the
+   `flips: item data done ...` log line.
+3. Click a Buy row: Auctionator's shopping tab searches that item. Do not buy unless you want to.
+4. Sell tab, click a row marked AH: the item is on your cursor; drop it on the AH sell slot. Post only if you
+   want to. Report any "blocked" or "interface action failed" message.

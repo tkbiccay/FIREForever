@@ -20,6 +20,28 @@ then copper maths, then a vendor or flip alert, then you buy and repost. Phases 
 every external provider, companion and lab item are parked options. Nobody starts them until
 the slice has found a profitable deal in game and the owner says go.
 
+## Trading lifecycle backlog (from #19, #20, #21; priority order)
+
+Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a verify.md check.
+
+1. [x] #19 Scan coverage: pending item data re-evaluated on arrival; coverage shown. (v0.4.0, check 12)
+2. [x] Buy click: exact Auctionator search for the row. (v0.4.0, check 12)
+3. [~] #20 Sell click: item to cursor for the AH sell slot, suggested price in chat. Prefilling price and
+   duration needs a supported, taint-free path; not built until one is verified. (v0.4.0, check 12)
+4. [ ] Live depth on Buy: after the click, read the item's listings (commodity unitPrice x quantity) to
+   show eligible quantity at or under the max buy price and the exact total. Never from browse totals.
+5. [ ] Capital allocation: spend available gold once across the ranked queue, keep a deposit reserve,
+   rank by total net profit; unknown depth stays unknown.
+6. [ ] Ledger integrity: check 11, then expired/cancelled auctions and lost deposits, returned stock,
+   vendor and merchant transactions, pending proceeds.
+7. [ ] Owned auctions: undercut / expiry / repost-or-cancel advice from C_AuctionHouse owned auctions.
+8. [ ] Protected stock: never suggest selling equipment upgrades, quest items or reserved reagents;
+   unknown binding stays review-only.
+9. [ ] Fair value v2: outlier-resistant median, regime change, confidence codes; turnover from ledger
+   (time to sell, sell-through) feeding Relist thresholds.
+10. [parked] P2 strategies (crafting, disenchant), account logistics, offline companion, replay lab:
+    only after 4-6 show realised profit in game.
+
 ## Principles
 
 - Evidence first. Every client fact is tagged in docs/forever-api.md. Nothing ships on an
