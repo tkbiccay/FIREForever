@@ -39,12 +39,14 @@ in-game check in docs/verify.md, then merge.
 
 ## Working with several AI tools (Claude Code, Codex, ChatGPT)
 
-- One rulebook: CLAUDE.md. AGENTS.md only points to it, so the rules cannot drift apart.
+- One rulebook: CLAUDE.md for technical rules. AGENTS.md adds only the shared multi-tool workflow and
+  roles; it never restates CLAUDE.md rules, so they cannot drift apart. Claude Code is the lead.
 - One task per tool per branch. Name branches area/short-name. Never two tools on the same
   file or branch at once. Rebase on main before opening a PR.
 - Shared files (CHANGELOG.md, docs/forever-api.md, docs/verify.md) are append-only. Edit only
   your own lines to avoid merge conflicts.
-- A different tool reviews each PR than the one that wrote it, and you merge it. CI must pass.
+- The lead (Claude Code) reviews and merges supporting contributors' PRs; another tool reviews the lead's
+  material changes where available. CI must pass.
   Nobody pushes to main.
 - A fact only becomes `[in-game]` in docs/forever-api.md when the owner has pasted the real
   in-game output.
