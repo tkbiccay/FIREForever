@@ -209,6 +209,7 @@ ATR_OK = """
 Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(caller, id)
     if type(caller) ~= "string" then error("bad caller") end
+    if type(id) ~= "number" then error("bad item id") end
     if id == 999 then error("boom") end
     if id == 2 then return nil end
     return 1234
@@ -307,6 +308,70 @@ def test_deals_is_pure_engine_code():
     assert deals_lua().VendorFlip(1, 2) == 1
     lua, ns = new_client()
     assert ns.Deals.VendorFlip(1, 2) == 1
+
+
+GAME_OK = ATR_OK + INFO_OK + """
+C_AddOns.IsAddOnLoaded = function(name) return name == "FIREForever" end
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 3 end return 0 end,
+  GetContainerItemID = function(bag, slot) return ({ 100, 100, 6 })[slot] end,
+}
+"""
+
+
+def selftest_client(extra=None, saved=None):
+    lua, ns = new_client(saved)
+    if extra:
+        lua.execute(extra)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+def test_selftest_all_pass_on_a_good_client():
+    lua, ns = selftest_client(GAME_OK)
+    report, failed = ns.SelfTest.Run()
+    assert failed == 0, report
+    assert "PASS build: version=0.0.0 build=00000 date=Jan 1 2026 interface=16000" in report
+    assert "PASS auctionator: priceAPI=true ageAPI=true badIdThrows=true" in report
+    assert "INFO price 100: auction=12s 34c age=3d vendor=2s 50c" in report
+    assert "INFO price 6: auction=12s 34c age=3d vendor=no vendor price" in report
+    assert report.count("INFO price 100") == 1  # duplicates skipped
+    assert ns.db.selftest.report == report
+
+
+def test_selftest_bare_client_fails_cleanly():
+    lua, ns = selftest_client()
+    lua.globals().STUB.iface = 110000
+    report, failed = ns.SelfTest.Run()
+    assert "FAIL build:" in report and "expected 16000-16999" in report
+    assert "FAIL auctionator: Auctionator not loaded" in report
+    assert "INFO prices: no bag items found" in report
+    assert failed >= 3
+
+
+def test_selftest_confirms_savedvariables_across_reloads():
+    lua, ns = selftest_client(GAME_OK)
+    ns.SelfTest.Run()
+    assert "INFO savedvariables:" in ns.db.selftest.report
+    saved = "FIREForeverDB = { dbVersion = 1, loadCount = %d, selftest = { loadCount = %d } }" % (
+        ns.db.loadCount, ns.db.loadCount)
+    lua2, ns2 = selftest_client(GAME_OK, saved)
+    report, _ = ns2.SelfTest.Run()
+    assert "PASS savedvariables: loadCount=2, was 1" in report, report
+
+
+def test_selftest_detects_replaced_error_handler():
+    lua, ns = selftest_client(GAME_OK)
+    lua.execute("seterrorhandler(function() end)")
+    report, failed = ns.SelfTest.Run()
+    assert "FAIL errorhook:" in report and failed == 1
+
+
+def test_selftest_slash_command_prints_report():
+    lua, ns = selftest_client(GAME_OK)
+    assert lua.globals().STUB.Slash("/fireforever", "selftest")
+    out = printed(lua)
+    assert any("PASS build" in l for l in out) and any("selftest done, 0 failed" in l for l in out)
 
 
 def main():
