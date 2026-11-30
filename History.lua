@@ -21,7 +21,11 @@ History.EVICT_BATCH = 100  -- evict in batches so a big browse is not O(n) per n
 -- Put a value for a day into a series. mode "min" keeps the day's lowest, "last" the latest.
 function History.Put(series, size, day, value, mode)
     local slot = day % size + 1
-    if series.d[slot] ~= day then
+    local have = series.d[slot]
+    if have and have > day then
+        return false -- an older observation must not overwrite a newer one in the same slot
+    end
+    if have ~= day then
         series.d[slot], series.v[slot] = day, value
     elseif mode == "min" then
         if value < series.v[slot] then series.v[slot] = value end
@@ -29,6 +33,7 @@ function History.Put(series, size, day, value, mode)
         series.v[slot] = value
     end
     if not series.last or day > series.last then series.last = day end
+    return true
 end
 
 -- Values within the last `size` days up to `today`, oldest first, as { day, value } pairs.
@@ -60,30 +65,37 @@ function History.RecordPrice(db, itemID, day, copper)
     local s = h.items[itemID]
     local new = not s
     if new then
+        if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
+            History.Evict(db, day)
+            if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
+                return false -- full of items seen today: keep the history we have
+            end
+        end
         s = { d = {}, v = {} }
         h.items[itemID] = s
         h.count = h.count + 1
     end
     History.Put(s, History.PRICE_DAYS, day, copper, "min")
-    -- Evict after the put, so the item just seen counts as the most recent.
-    if new and h.count > History.MAX_ITEMS + History.EVICT_BATCH then
-        History.Evict(db)
-    end
     return true
 end
 
--- Drop the least recently seen items until back at MAX_ITEMS.
-function History.Evict(db)
-    local h, all = db.history, {}
-    for id, s in pairs(h.items) do all[#all + 1] = { id, s.last or 0 } end
-    table.sort(all, function(a, b)
+-- Drop the least recently seen items until back at MAX_ITEMS. Items seen on `today` are never
+-- dropped, so one big browse cannot wipe itself or churn.
+function History.Evict(db, today)
+    local h, old, n = db.history, {}, 0
+    for id, s in pairs(h.items) do
+        n = n + 1
+        if (s.last or 0) < today then old[#old + 1] = { id, s.last or 0 } end
+    end
+    table.sort(old, function(a, b)
         if a[2] ~= b[2] then return a[2] < b[2] end
         return a[1] < b[1]
     end)
-    for i = 1, #all - History.MAX_ITEMS do
-        h.items[all[i][1]] = nil
+    local drop = math.min(#old, n - History.MAX_ITEMS)
+    for i = 1, drop do
+        h.items[old[i][1]] = nil
     end
-    h.count = math.min(#all, History.MAX_ITEMS)
+    h.count = n - math.max(drop, 0)
 end
 
 -- Summary of an item's last PRICE_DAYS days, or nil if never seen.
@@ -115,8 +127,9 @@ function History.RecordGold(db, key, name, day, copper)
 end
 
 -- Account gold today (latest balance of every character) and its change over `span` days.
--- The change uses each character's balance on or before today - span; characters with no balance
--- that old are left out of the change and counted in `partial`.
+-- The change uses each character's balance from today - span (up to SPAN_SLACK days earlier);
+-- characters with no balance in that window are left out of the change and counted in `partial`.
+History.SPAN_SLACK = 3
 function History.GoldSummary(db, today, span)
     local total, comparable, past, partial, chars = 0, 0, 0, 0, 0
     for _, g in pairs(db.gold) do
@@ -127,7 +140,7 @@ function History.GoldSummary(db, today, span)
             total = total + now
             local before
             for _, p in ipairs(pts) do
-                if p[1] <= today - span then before = p[2] end
+                if p[1] <= today - span and p[1] >= today - span - History.SPAN_SLACK then before = p[2] end
             end
             if before then
                 past, comparable = past + before, comparable + now

@@ -82,14 +82,15 @@ function Bags.SellRows()
         local ah = not e.bound and ns.Prices.Auction(e.itemID) or nil
         local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
         local vendor = ns.Prices.Vendor(e.itemID)
-        local median
-        if ah and ns.db and ns.db.history then
-            -- Auctionator's price is an observation from `age` days ago (unknown age: not recorded).
-            if age then ns.History.RecordPrice(ns.db, e.itemID, today - age, ah) end
-            local stats = ns.History.Stats(ns.db, e.itemID, today)
-            median = stats and stats.days >= ns.Flips.MIN_DAYS and stats.median or nil
+        -- Hold advice compares AH search observations with each other only (History); Auctionator
+        -- prices are not mixed into that series (their unit may differ, see verify check 10).
+        local median, recentLow
+        local stats = ns.db and ns.db.history and ns.History.Stats(ns.db, e.itemID, today)
+        if stats and stats.days >= ns.Flips.MIN_DAYS then
+            median = stats.median
+            if today - stats.lastDay <= staleDays then recentLow = stats.last end
         end
-        local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median)
+        local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
         if advice then
             advice.itemID, advice.count = e.itemID, e.count
             rows[#rows + 1] = advice

@@ -60,6 +60,18 @@ function Flips.Remove(key)
     end
 end
 
+-- History.Stats per item, reused while the day and the day's low are unchanged (browse events
+-- repeat the same rows many times).
+local statsCache = {}
+function Flips.StatsFor(db, itemID, today, low)
+    if not (db and db.history) then return nil end
+    local c = statsCache[itemID]
+    if c and c.day == today and c.low == low then return c.stats end
+    local stats = ns.History.Stats(db, itemID, today)
+    statsCache[itemID] = { day = today, low = low, stats = stats }
+    return stats
+end
+
 -- Check one batch of browse results. Returns new/changed deals and a skip tally.
 function Flips.Check(results, today)
     local deals, skipped = {}, {}
@@ -84,7 +96,7 @@ function Flips.Check(results, today)
             else
                 Flips.Remove("vendor:" .. itemID)
             end
-            local stats = db and db.history and ns.History.Stats(db, itemID, today)
+            local stats = Flips.StatsFor(db, itemID, today, r.minPrice)
             local rProfit, rInfo = ns.Deals.AHFlip(r.minPrice, stats, minProfit, Flips.MIN_DAYS)
             if rProfit and not profit then
                 if Flips.Add({ kind = "relist", itemID = itemID, buy = r.minPrice, sellAt = rInfo,
@@ -111,13 +123,18 @@ function Flips.Alert(deal)
         money(deal.buy), LABEL[deal.kind], money(deal.sellAt), extra, money(deal.profit)))
 end
 
-function Flips.OnBrowseResults()
-    local get = C_AuctionHouse and C_AuctionHouse.GetBrowseResults
-    if type(get) ~= "function" then
-        ns.Log("flips: C_AuctionHouse.GetBrowseResults missing, no alerts")
-        return
+function Flips.OnBrowseResults(event, added)
+    local ok, results
+    if event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and type(added) == "table" then
+        ok, results = true, added -- only the new page, not the whole list again
+    else
+        local get = C_AuctionHouse and C_AuctionHouse.GetBrowseResults
+        if type(get) ~= "function" then
+            ns.Log("flips: C_AuctionHouse.GetBrowseResults missing, no alerts")
+            return
+        end
+        ok, results = pcall(get)
     end
-    local ok, results = pcall(get)
     if not ok then
         ns.Log("flips: GetBrowseResults error: %s", tostring(results))
         return

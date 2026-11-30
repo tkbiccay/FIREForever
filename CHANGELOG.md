@@ -4,15 +4,17 @@
 
 ## 0.2.0 - 2026-11-30
 
-- Price history (History.lua, closes #14): every AH search records each item's lowest ask per day;
-  Auctionator prices for bag items too. 30 days per item, 750 items (least recently seen evicted),
-  under 1 MB saved.
+- Price history (History.lua, closes #14): every AH search records each item's lowest ask per day.
+  30 days per item, 750 items (least recently seen evicted, never items seen today), under 1 MB saved.
+  Auctionator prices are kept out of it until check 10 confirms both use the same unit.
 - Market tab: latest, 30-day median, low, high, days of data and change for every tracked item;
   name filter.
 - Buy: two new opportunity types. Relist: AH listing at least 20% under its 30-day median (5+ days of
-  data) with profit after the cut. Merchant: merchant item below its AH value (idea from
-  KorwinEconomy, MIT; no code copied). Tooltips explain each row.
-- Sell: "Hold" when today's ask is more than 30% under its 30-day median.
+  data) with profit after the cut. Merchant: merchant item below its Auctionator price, if that price
+  is no older than the stale setting (idea from KorwinEconomy, MIT; no code copied). Supports
+  C_MerchantFrame.GetItemInfo and the older GetMerchantItemInfo. Tooltips explain each row.
+- Sell: "Hold" when the latest AH-search low (within the stale setting) is more than 30% under its 30-day
+  median, even if a vendor pays more than today's crashed price. Hold totals are not counted.
 - Overview: account gold across characters with 7-day change (per-character daily balance, keyed by
   character GUID).
 - Window is resizable (size remembered); tables add rows and stretch the item column.

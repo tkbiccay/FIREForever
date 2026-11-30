@@ -96,6 +96,7 @@ checks[#checks + 1] = { "api", function()
     probe("C_AuctionHouse.GetOwnedAuctions", C_AuctionHouse, "GetOwnedAuctions")
     probe("C_AuctionHouse.IsThrottledMessageSystemReady", C_AuctionHouse, "IsThrottledMessageSystemReady")
     parts[#parts + 1] = "C_Secrets=" .. tostring(type(rawget(_G, "C_Secrets")) == "table")
+    probe("C_MerchantFrame.GetItemInfo", rawget(_G, "C_MerchantFrame"), "GetItemInfo")
     for _, g in ipairs({ "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID", "UnitGUID",
         "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxText" }) do
         parts[#parts + 1] = g .. "=" .. tostring(type(rawget(_G, g)) == "function")

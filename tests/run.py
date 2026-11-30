@@ -596,10 +596,27 @@ def test_history_evicts_least_recently_seen_in_batches():
     for i in range(1, 14):                               # 13 items: 10 + 3, still below the trigger
         H.RecordPrice(db, i, i, 100)
     assert db.history.count == 13
-    H.RecordPrice(db, 99, 99, 100)                       # 14th triggers eviction back to 10
-    assert db.history.count == 10
+    H.RecordPrice(db, 99, 99, 100)                       # 14th: evict 3 oldest, then add
+    assert db.history.count == 11
     kept = sorted(k for k in db.history["items"].keys())
-    assert kept == [5, 6, 7, 8, 9, 10, 11, 12, 13, 99], kept
+    assert kept == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 99], kept
+
+
+def test_history_never_evicts_items_seen_today_and_refuses_new_when_full():
+    lua, H, db = history_lua()
+    H.MAX_ITEMS, H.EVICT_BATCH = 3, 1
+    for i in range(1, 5):
+        assert H.RecordPrice(db, i, 50, 100)             # 4 items, all seen today
+    assert H.RecordPrice(db, 5, 50, 100) is False        # full of today's items: refuse
+    assert db.history.count == 4 and db.history["items"][5] is None
+
+
+def test_history_older_observation_does_not_overwrite_newer_slot():
+    lua, H, db = history_lua()
+    H.RecordPrice(db, 1, 130, 500)
+    H.RecordPrice(db, 1, 100, 1)                         # 30 days older, same ring slot
+    s = H.Stats(db, 1, 130)
+    assert (s.days, s.last, s.min) == (1, 500, 500)
 
 
 def test_history_at_the_cap_saves_under_one_megabyte():
@@ -649,11 +666,17 @@ def test_deals_ah_flip_needs_history_and_a_real_discount():
 
 def test_deals_sell_advice_holds_in_a_depressed_market():
     D = deals_lua()
-    a = D.SellAdvice(2, 600, 0, 100, False, 2, 1000)      # 40% under median: hold at median
+    a = D.SellAdvice(2, 650, 0, 100, False, 2, 1000, 600)  # recent low 40% under median: hold
     assert (a.where, a.unit, a.total, a.now) == ("hold", 1000, 1900, 600)
-    a = D.SellAdvice(2, 800, 0, 100, False, 2, 1000)      # 20% under: sell
+    a = D.SellAdvice(2, 800, 0, 100, False, 2, 1000, 800)  # 20% under: sell
     assert a.where == "ah"
-    a = D.SellAdvice(2, 600, 0, 990, False, 2, 1000)      # vendor beats even the median: vendor
+    a = D.SellAdvice(2, 600, 0, 990, False, 2, 1000, 600)  # vendor beats even the median: vendor
+    assert a.where == "vendor"
+    a = D.SellAdvice(2, 10, 0, 20, False, 2, 1000, 10)     # crash below vendor price: still hold
+    assert a.where == "hold"
+    a = D.SellAdvice(2, 650, 0, 100, False, 2, 1000, None) # no recent observation: no hold
+    assert a.where == "ah"
+    a = D.SellAdvice(2, 650, 0, 100, True, 2, 1000, 600)   # bound: never hold
     assert a.where == "vendor"
 
 
@@ -693,6 +716,7 @@ end
 
 def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     lua, ns = ui_client()
+    ns.db.settings.staleDays = 5                          # stub Auctionator ages are 3 days
     lua.execute(MERCHANT)
     lua.globals().STUB.FireEvent("MERCHANT_SHOW")
     rows = list(ns.Flips.BuyRows(100000).values())
@@ -700,6 +724,48 @@ def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
         ("merchant", 100, 100, 1234, 1072, "Bob")]
     assert any("MERCHANT" in l and "buy from merchant, list on AH" in l for l in printed(lua))
     assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
+
+
+def test_merchant_ignores_stale_auctionator_prices():
+    lua, ns = ui_client()                                 # staleDays 2, Auctionator age 3
+    lua.execute(MERCHANT)
+    lua.globals().STUB.FireEvent("MERCHANT_SHOW")
+    assert len(list(ns.Flips.BuyRows(100000).values())) == 0
+
+
+def test_merchant_uses_c_merchantframe_and_clears_old_deals():
+    lua, ns = ui_client()
+    ns.db.settings.staleDays = 5
+    lua.execute(MERCHANT + """
+GetMerchantItemInfo = nil
+C_MerchantFrame = { GetItemInfo = function(i)
+  if i == 1 then return { price = 500, stackCount = 5, numAvailable = -1, isPurchasable = true, hasExtendedCost = false } end
+  return { price = 1, stackCount = 1, numAvailable = 0, isPurchasable = true, hasExtendedCost = false }
+end }""")
+    g = lua.globals()
+    g.STUB.FireEvent("MERCHANT_SHOW")
+    assert [r.itemID for r in ns.Flips.BuyRows(100000).values()] == [100]
+    lua.execute("C_MerchantFrame.GetItemInfo = function() return { price = 99999, stackCount = 1, numAvailable = -1 } end")
+    g.STUB.FireEvent("MERCHANT_SHOW")                       # same merchant, deal gone
+    assert len(list(ns.Flips.BuyRows(100000).values())) == 0
+
+
+def test_browse_added_event_processes_only_the_new_page():
+    lua, ns = flips_client("{}")
+    lua.execute("CALLS = 0 C_AuctionHouse.GetBrowseResults = function() CALLS = CALLS + 1 return {} end")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", lua.eval("{{ itemKey = { itemID = 100 }, minPrice = 100 }}"))
+    assert g.CALLS == 0
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 1
+
+
+def test_gold_change_needs_a_balance_from_about_a_week_ago():
+    lua, H, db = history_lua()
+    H.RecordGold(db, "A", "Alpha", 40, 100)               # 60 days before: too old for "7 days"
+    H.RecordGold(db, "A", "Alpha", 100, 500)
+    assert H.GoldSummary(db, 100, 7).change is None
+    H.RecordGold(db, "A", "Alpha", 91, 300)               # 9 days before: within the slack
+    assert H.GoldSummary(db, 100, 7).change == 200
 
 
 def test_merchant_without_api_is_logged_not_fatal():

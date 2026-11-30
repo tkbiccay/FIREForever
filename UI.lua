@@ -241,7 +241,7 @@ views.Overview = function(content)
     -- Two cards per row, sized from the current width.
     local function layout()
         local w = v:GetWidth()
-        local cw = math.floor(((type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)) - 12) / 2
+        local cw = math.floor((((type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)) - 12) / 2)
         for i, key in ipairs(keys) do
             local c = cards[key]
             c:SetSize(cw, ch)
@@ -271,7 +271,7 @@ views.Overview = function(content)
             money(g.change), g.partial > 0 and string.format(" (%d new characters left out)", g.partial) or "")
             or "7-day change shows after a week of data."
         cards.gold.sub:SetText(string.format("This character %s.  %s", gold and money(gold) or "?", change))
-        if g.change then color(cards.gold.sub, g.change >= 0 and C.good or C.bad) end
+        color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
         cards.buy.title:SetText("BUY NOW  >")
@@ -363,9 +363,10 @@ views.Sell = function(content)
             if d.stale then color(r.cells[4], C.warn) end
             r.cells[5]:SetText(money(d.total))
             if d.where == "hold" then
-                r.tip = string.format("Lowest ask now %s, 30-day median %s. Listing now gives away %d%%; "
-                    .. "list near the median or wait.", money(d.now), money(d.unit),
-                    math.floor((d.unit - d.now) * 100 / d.unit))
+                color(r.cells[5], C.dim)
+                r.tip = string.format("Latest lowest ask %s, 30-day median %s. Listing now gives away %d%%; "
+                    .. "list near the median or wait. Total is at the median: not counted in estimates.",
+                    money(d.now), money(d.unit), math.floor((d.unit - d.now) * 100 / d.unit))
             end
         end, "Nothing in your bags has a price yet.")
         local parts = {}
@@ -388,6 +389,7 @@ views.Market = function(content)
     filter:SetAutoFocus(false)
     filter:SetScript("OnTextChanged", function() ns.Changed("market") end)
     filter:SetScript("OnEscapePressed", function() filter:SetText("") filter:ClearFocus() end)
+    filter:SetScript("OnEnterPressed", function() filter:ClearFocus() end)
     local hint = UI.Text(v, "GameFontDisableSmall", C.dim, "RIGHT")
     hint:SetPoint("RIGHT", filter, "LEFT", -10, 0)
     hint:SetText("Filter by name")
@@ -490,7 +492,7 @@ local frame, built, current = nil, {}, "Overview"
 local NEEDS = {
     Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true },
     Buy = { buy = true, settings = true, item = true },
-    Sell = { sell = true, settings = true, item = true },
+    Sell = { sell = true, settings = true, item = true, market = true },
     Market = { market = true, item = true },
     Settings = { settings = true },
 }
@@ -498,7 +500,7 @@ local pending = {}
 
 function UI.MarkDirty(what)
     pending[what or "all"] = true
-    if what == "settings" or what == "item" then ns.Bags.sellDirty = true end
+    if what == "settings" or what == "item" or what == "market" then ns.Bags.sellDirty = true end
 end
 
 local function needsRedraw()

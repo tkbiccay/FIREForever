@@ -54,28 +54,29 @@ end
 -- vendor: what a vendor pays per item (or nil); bound: true if it cannot go on the AH.
 -- Returns { where = "ah"|"vendor"|"hold", unit, total, stale, now? } or nil and a reason.
 -- AH totals are after the 5% cut but before the deposit (deposit is not known yet).
--- median: 30-day median low ask from History when there is enough history, else nil.
--- If the current ask is more than HOLD_BELOW % under that median, advise "hold" at the median
--- instead of dumping into a depressed market (unless a vendor pays more than the median would).
+-- median, recentLow: from History (AH search observations): the 30-day median low ask and the
+-- latest low ask if seen within staleDays. If recentLow is more than HOLD_BELOW % under the median,
+-- advise "hold" at the median instead of dumping into a depressed market, unless a vendor pays
+-- more than the median would.
 Deals.HOLD_BELOW = 30
-function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median)
+function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, recentLow)
     if type(count) ~= "number" or count < 1 then return nil, "nothing to sell" end
     local hasVendor = positive(vendor)
     local hasAH = positive(ah) and not bound
     if not hasAH and not hasVendor then
         return nil, bound and "bound, no vendor price" or "no price"
     end
+    if not bound and positive(median) and positive(recentLow)
+        and recentLow * 100 < median * (100 - Deals.HOLD_BELOW) then
+        local heldNet = math.floor(median * (1 - Deals.AH_CUT))
+        if not hasVendor or heldNet > vendor then
+            return { where = "hold", unit = median, total = heldNet * count, stale = false, now = recentLow }
+        end
+    end
     if hasAH then
         local net = math.floor(ah * (1 - Deals.AH_CUT))
         if not hasVendor or net > vendor then
             local stale = type(ageDays) ~= "number" or ageDays > (staleDays or 2)
-            if positive(median) and ah * 100 < median * (100 - Deals.HOLD_BELOW) then
-                local heldNet = math.floor(median * (1 - Deals.AH_CUT))
-                if not hasVendor or heldNet > vendor then
-                    return { where = "hold", unit = median, total = heldNet * count, stale = stale,
-                        now = ah }
-                end
-            end
             return { where = "ah", unit = ah, total = net * count, stale = stale }
         end
     end

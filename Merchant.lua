@@ -16,38 +16,60 @@ ns.Merchant = Merchant
 
 local function fn(name) return type(rawget(_G, name)) == "function" end
 
--- AH value per item: History median when trusted, else Auctionator. Returns copper and source.
-function Merchant.AHValue(itemID, today)
-    local stats = ns.db and ns.db.history and ns.History.Stats(ns.db, itemID, today)
-    if stats and stats.days >= ns.Flips.MIN_DAYS then
-        return stats.median, stats.days .. "d median"
-    end
+-- AH value per item: Auctionator's per-item price, only if seen within the stale setting.
+-- (Browse history is not used here until its unit is confirmed per item, verify check 10.)
+function Merchant.AHValue(itemID)
     local ah = ns.Prices.Auction(itemID)
-    if ah then return ah, "Auctionator" end
+    local age = ah and ns.Prices.AuctionAge(itemID)
+    if ah and age and age <= (ns.Setting and ns.Setting("staleDays") or 2) then
+        return ah, string.format("Auctionator, %d day(s) old", age)
+    end
+    return nil
+end
+
+-- One merchant slot as price, quantity, available, purchasable, extended (C_MerchantFrame first).
+local function slotInfo(i)
+    local cm = rawget(_G, "C_MerchantFrame")
+    if type(cm) == "table" and type(cm.GetItemInfo) == "function" then
+        local ok, info = pcall(cm.GetItemInfo, i)
+        if ok and type(info) == "table" then
+            return info.price, info.stackCount, info.numAvailable, info.isPurchasable, info.hasExtendedCost
+        end
+    end
+    if fn("GetMerchantItemInfo") then
+        local ok, _, _, price, quantity, available, purchasable, _, extended = pcall(GetMerchantItemInfo, i)
+        if ok then return price, quantity, available, purchasable, extended end
+    end
     return nil
 end
 
 function Merchant.Scan()
-    if not (fn("GetMerchantNumItems") and fn("GetMerchantItemInfo") and fn("GetMerchantItemID")) then
+    local cm = rawget(_G, "C_MerchantFrame")
+    local hasInfo = fn("GetMerchantItemInfo") or (type(cm) == "table" and type(cm.GetItemInfo) == "function")
+    if not (fn("GetMerchantNumItems") and hasInfo and fn("GetMerchantItemID")) then
         ns.Log("merchant: merchant API missing, no merchant deals")
         return
     end
     local okName, who = pcall(UnitName, "npc")
     who = okName and who or "merchant"
+    local removed = 0
     for _, key in ipairs({ unpack(ns.Flips.order) }) do
         local d = ns.Flips.found[key]
-        if d and d.kind == "merchant" and d.where == who then ns.Flips.Remove(key) end
+        if d and d.kind == "merchant" and d.where == who then
+            ns.Flips.Remove(key)
+            removed = removed + 1
+        end
     end
-    local today, minProfit = ns.Flips.Today(), ns.Flips.MinProfit()
+    local minProfit = ns.Flips.MinProfit()
     local okN, n = pcall(GetMerchantNumItems)
     local found, skipped = {}, 0
     for i = 1, (okN and tonumber(n) or 0) do
-        local ok, _, _, price, quantity, available, purchasable, _, extended = pcall(GetMerchantItemInfo, i)
+        local price, quantity, available, purchasable, extended = slotInfo(i)
         local okID, itemID = pcall(GetMerchantItemID, i)
-        if ok and okID and type(itemID) == "number" and type(price) == "number" and price > 0
+        if okID and type(itemID) == "number" and type(price) == "number" and price > 0
             and not extended and purchasable ~= false and available ~= 0 then
             local unit = math.ceil(price / math.max(tonumber(quantity) or 1, 1))
-            local value, source = Merchant.AHValue(itemID, today)
+            local value, source = Merchant.AHValue(itemID)
             local profit = value and ns.Deals.Relist(unit, value, minProfit)
             if profit then
                 local deal = { kind = "merchant", itemID = itemID, buy = unit, sellAt = value, profit = profit,
@@ -62,7 +84,7 @@ function Merchant.Scan()
     ns.Log("merchant: %s, %d items, %d deals, %d skipped (no gold price or unavailable)", tostring(who),
         okN and tonumber(n) or 0, #found, skipped)
     for _, d in ipairs(found) do ns.Flips.Alert(d) end
-    if #found > 0 then ns.Changed("buy") end
+    if #found > 0 or removed > 0 then ns.Changed("buy") end
 end
 
 ns.RegisterEvent("MERCHANT_SHOW", Merchant.Scan)
