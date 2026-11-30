@@ -10,3 +10,4 @@
 # Keep ## Interface on line 1, as every addon known to load on Forever does.
 
 Core.lua
+Money.lua
