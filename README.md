@@ -15,7 +15,7 @@ Status: scaffold only (namespace, SavedVariables, events, debug log). No feature
 
 ## Use
 
-- `/fireforever` opens the window (Overview, Buy, Sell, Settings). `/fireforever help` lists commands.
+- `/fireforever` opens the window (Overview, Buy, Sell, Market, Settings). `/fireforever help` lists commands.
 - `/fireforever debug log` prints what the addon did recently and any Lua errors.
 
 ## Develop

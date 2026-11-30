@@ -46,7 +46,12 @@ function W:RegisterEvent(e) self.events[e] = true end
 function W:UnregisterEvent(e) self.events[e] = nil end
 function W:CreateFontString() return STUB.Widget() end
 function W:CreateTexture() return STUB.Widget() end
-local WMeta = { __index = function(_, k) return W[k] or noop end }
+-- Unknown methods (Capitalised, as in the WoW API) are no-ops; unknown data fields stay nil.
+local WMeta = { __index = function(_, k)
+    if W[k] then return W[k] end
+    if type(k) == "string" and k:match("^%u") then return noop end
+    return nil
+end }
 
 function STUB.Widget()
     local w = setmetatable({ events = {}, scripts = {} }, WMeta)

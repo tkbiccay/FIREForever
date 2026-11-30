@@ -120,11 +120,11 @@ No external service required for normal in-game use.
 - [ ] Money.lua: copper to "1g 23s 45c" text. Pure, tested.
 - [ ] Prices.lua: safe Auctionator reader. Always pcall. Returns price and age, or "no price"
       with the reason.
-- [ ] History.lua: price snapshots per item in FIREForeverDB. Capped and compacted (keep a
+- [x] History.lua (v0.2.0): price snapshots per item in FIREForeverDB. Capped and compacted (keep a
       daily low and median). Keyed by verified market identity and account scope, never Name-Realm.
       Retention and compaction must respect source-specific permissions.
-- [ ] Watchlist: /fireforever watch, unwatch and list, by item link or ID.
-- [ ] Auto-record on AH open and after each Auctionator scan. It never queries the AH itself.
+- [x] No manual watchlist (v0.2.0): every item in the player's AH searches is tracked automatically.
+- [x] Auto-record from AH browse results and Auctionator (bag items). It never queries the AH itself.
 - [ ] Define versioned provider, observation and transaction schemas before implementing integrations.
       Use integer copper, item/variant identity, market/ruleset/region (faction only if applicable),
       observed and ingested timestamps, source, snapshot ID, price type, quantity and coverage.
@@ -142,12 +142,13 @@ No external service required for normal in-game use.
 
 ## Phase 2: find the money (P0, alert-only)
 
-- [ ] Flip detector. Compare the current lowest price with a reference (median of recent daily
+- [x] Flip detector (v0.2.0, Relist): 20% under the 30-day median, 5+ days, profit after cut.
+      Still to do: Compare the current lowest price with a reference (median of recent daily
       lows). A candidate needs net profit after the 5% cut above a minimum, fresh data, and
       stable history. Rank by expected profit after fees and probable lost deposits, time to sell,
       liquidity confidence, exposure and capital at risk. Reject stale or insufficient evidence.
       Revalidate exact price, quantity and market in game before the player clicks.
-- [~] Vendor arbitrage: items listed below what a vendor pays. Flips.lua alerts from browse results (needs check 7).
+- [x] Vendor arbitrage (v0.1.0) and merchant-to-AH (v0.2.0). Flips.lua alerts from browse results (needs check 7).
 - [ ] Repost advisor: your own auctions against the market, with a suggested relist price net of
       the cut.
 - [~] Deals panel on our own frame beside the AH, plus chat alerts (v0.1.0: Buy/Sell views; sound later).

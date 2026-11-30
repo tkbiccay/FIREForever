@@ -186,3 +186,33 @@ footer `v0.1.0 | AH results ... | bags ... | prices: Auctionator`. Then check, a
    the window closes.
 6. `/fireforever debug log` has no `LUA ERROR` lines.
 
+## 9. v0.2.0: history, Market, relist and merchant deals, gold, resize
+
+Full restart (new files in the .toc). Then:
+
+1. `/fireforever selftest`: send me the `INFO api:` line (it now lists merchant, mail and AH events;
+   the ledger is built from what it shows).
+2. Open the AH and run an empty search, scroll a few pages. Open the Market tab: items appear with
+   Latest = Median and Days = 1. Type part of a name in the filter.
+3. Talk to any merchant that sells trade goods. If a MERCHANT line appears in chat, check the AH price
+   of that item. `/fireforever debug log` has a `merchant: <name>, N items, ...` line either way.
+4. Overview: GOLD shows your gold. After a second character logs in it reads ACCOUNT GOLD.
+5. Drag the small gold corner at bottom-right: the window resizes, tables gain rows. `/reload`: the
+   size is kept.
+6. Relist and Hold need 5+ days of history, so they appear after a few days of normal AH use.
+
+## 10. Is an AH search price per item or per stack?
+
+Relist, Hold and vendor flips compare `minPrice` from AH search results with per-item prices. On the
+AH, search for a stackable trade good that is listed in stacks (cloth, herbs, ore). Then, one per line:
+
+```
+/dump C_AuctionHouse.GetBrowseResults()[1].itemKey.itemID
+/dump C_AuctionHouse.GetBrowseResults()[1].minPrice
+```
+
+Then click that first result and note the cheapest listing's stack size and its price per item
+(and per stack) as the AH window shows them. Report all four values. If `minPrice` equals the price
+per item, mark `minPrice` per item `[in-game]` in forever-api.md; if it equals the stack price, the
+lead changes Flips/History to divide by stack size before anything else ships.
+

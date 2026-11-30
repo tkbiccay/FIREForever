@@ -96,6 +96,22 @@ checks[#checks + 1] = { "api", function()
     probe("C_AuctionHouse.GetOwnedAuctions", C_AuctionHouse, "GetOwnedAuctions")
     probe("C_AuctionHouse.IsThrottledMessageSystemReady", C_AuctionHouse, "IsThrottledMessageSystemReady")
     parts[#parts + 1] = "C_Secrets=" .. tostring(type(rawget(_G, "C_Secrets")) == "table")
+    probe("C_MerchantFrame.GetItemInfo", rawget(_G, "C_MerchantFrame"), "GetItemInfo")
+    for _, g in ipairs({ "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID", "UnitGUID",
+        "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxText" }) do
+        parts[#parts + 1] = g .. "=" .. tostring(type(rawget(_G, g)) == "function")
+    end
+    -- Which events this client knows (registering an unknown one errors). Needed for the ledger.
+    local f = CreateFrame("Frame")
+    local known = {}
+    for _, e in ipairs({ "PLAYER_MONEY", "MERCHANT_SHOW", "MAIL_INBOX_UPDATE", "AUCTION_HOUSE_PURCHASE_COMPLETED",
+        "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",
+        "AUCTION_HOUSE_SHOW_NOTIFICATION", "OWNED_AUCTIONS_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED",
+        "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED" }) do
+        known[#known + 1] = e .. "=" .. tostring(pcall(f.RegisterEvent, f, e))
+    end
+    f:UnregisterAllEvents()
+    parts[#parts + 1] = "events: " .. table.concat(known, " ")
     return "INFO", table.concat(parts, " ")
 end }
 

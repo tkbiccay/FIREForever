@@ -87,7 +87,7 @@ def test_fresh_install_creates_db():
     assert g.FIREForeverDB is None  # SavedVariables arrive with ADDON_LOADED, not before
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = g.FIREForeverDB
-    assert db.loadCount == 1 and db.dbVersion == 1
+    assert db.loadCount == 1 and db.dbVersion == 2
     assert ns.version == "0.0.1-test"
 
 
@@ -112,7 +112,7 @@ def test_corrupt_db_fields_are_repaired():
     lua, ns = new_client('FIREForeverDB = { loadCount = "x" }')
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = lua.globals().FIREForeverDB
-    assert db.loadCount == 1 and db.dbVersion == 1
+    assert db.loadCount == 1 and db.dbVersion == 2
 
 
 def test_debug_log_prints_entries():
@@ -406,10 +406,10 @@ def test_flips_alert_only_on_profitable_vendor_flips():
     out = printed(lua)
     flips = [l for l in out if "FLIP " in l]
     assert len(flips) == 1, out                       # 101 makes 50c, below the 1s minimum
-    assert "AH 1s, vendor pays 2s 50c, +1s 50c each (3 listed)" in flips[0], flips
+    assert "buy 1s, sell to vendor 2s 50c, +1s 50c each" in flips[0], flips
     log = log_lines(ns)[-1]
     assert "5 results, 1 new deals" in log, log
-    for why in ("below minimum profit=1", "item not cached=1", "no vendor price=1", "no item id=1"):
+    for why in ("below minimum profit=1", "item not cached=1", "no vendor price=1", "no item id or price=1"):
         assert why in log, log
 
 
@@ -438,10 +438,10 @@ def test_flips_command_lists_session_deals():
     lua, ns = flips_client(BROWSE)
     g = lua.globals()
     g.STUB.Slash("/fireforever", "flips")
-    assert any("no vendor flips found yet" in l for l in printed(lua))
+    assert any("no buy opportunities yet" in l for l in printed(lua))
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.Slash("/fireforever", "flips")
-    assert any("1 vendor flips this session" in l for l in printed(lua))
+    assert any("1 buy opportunities this session" in l for l in printed(lua))
 
 
 def test_deals_sell_advice():
@@ -556,13 +556,266 @@ def test_sell_rows_are_cached_until_something_changes():
     assert lua.globals().CALLS > 0
 
 
+def history_lua():
+    """History.lua alone, strict globals: proves it is pure engine code."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "History.lua").read_text(encoding="ascii"), "@History.lua")("FIREForever", ns)
+    db = lua.eval("{ history = { items = {}, count = 0 }, gold = {} }")
+    return lua, ns.History, db
+
+
+def test_history_keeps_daily_low_and_wraps_the_ring():
+    lua, H, db = history_lua()
+    H.RecordPrice(db, 7, 100, 500)
+    H.RecordPrice(db, 7, 100, 400)
+    H.RecordPrice(db, 7, 100, 450)                      # same day: keep the low
+    s = H.Stats(db, 7, 100)
+    assert (s.days, s.last, s.median) == (1, 400, 400)
+    for day in range(101, 140):                         # 39 more days: ring of 30 wraps
+        H.RecordPrice(db, 7, day, 1000 + day)
+    s = H.Stats(db, 7, 139)
+    assert s.days == 30 and s.min == 1110 and s.max == 1139 and s.last == 1139
+    assert H.Stats(db, 7, 200) is None                  # nothing in the last 30 days
+    assert H.Stats(db, 8, 100) is None
+    assert H.RecordPrice(db, 7, 100, 0) is False and H.RecordPrice(db, 7, 100, float("nan")) is False
+
+
+def test_history_median_and_change():
+    lua, H, db = history_lua()
+    for day, price in enumerate([100, 300, 200, 400]):
+        H.RecordPrice(db, 1, day, price)
+    s = H.Stats(db, 1, 3)
+    assert s.median == 250 and s.change == 60           # last 400 vs median 250
+
+
+def test_history_evicts_least_recently_seen_in_batches():
+    lua, H, db = history_lua()
+    H.MAX_ITEMS, H.EVICT_BATCH = 10, 3
+    for i in range(1, 14):                               # 13 items: 10 + 3, still below the trigger
+        H.RecordPrice(db, i, i, 100)
+    assert db.history.count == 13
+    H.RecordPrice(db, 99, 99, 100)                       # 14th: evict 3 oldest, then add
+    assert db.history.count == 11
+    kept = sorted(k for k in db.history["items"].keys())
+    assert kept == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 99], kept
+
+
+def test_history_never_evicts_items_seen_today_and_refuses_new_when_full():
+    lua, H, db = history_lua()
+    H.MAX_ITEMS, H.EVICT_BATCH = 3, 1
+    for i in range(1, 5):
+        assert H.RecordPrice(db, i, 50, 100)             # 4 items, all seen today
+    assert H.RecordPrice(db, 5, 50, 100) is False        # full of today's items: refuse
+    assert db.history.count == 4 and db.history["items"][5] is None
+
+
+def test_history_older_observation_does_not_overwrite_newer_slot():
+    lua, H, db = history_lua()
+    H.RecordPrice(db, 1, 130, 500)
+    H.RecordPrice(db, 1, 100, 1)                         # 30 days older, same ring slot
+    s = H.Stats(db, 1, 130)
+    assert (s.days, s.last, s.min) == (1, 500, 500)
+
+
+def test_history_at_the_cap_saves_under_one_megabyte():
+    lua, H, db = history_lua()
+    for i in range(1, H.MAX_ITEMS + H.EVICT_BATCH + 1):   # worst case: cap plus one batch
+        for day in range(30):
+            H.RecordPrice(db, 100000 + i, 20000 + day, 9999999 + i)
+    # Same shape WoW writes: ["key"] = value, one per line.
+    size = lua.eval("""function(t)
+        local n = 0
+        local function walk(x)
+            for k, v in pairs(x) do
+                n = n + #tostring(k) + 8
+                if type(v) == "table" then n = n + 4 walk(v) else n = n + #tostring(v) + 2 end
+            end
+        end
+        walk(t)
+        return n
+    end""")(db)
+    assert size < 1000000, size
+
+
+def test_gold_summary_counts_only_characters_with_a_week_of_data():
+    lua, H, db = history_lua()
+    H.RecordGold(db, "A", "Alpha", 10, 1000)
+    H.RecordGold(db, "A", "Alpha", 17, 1500)
+    H.RecordGold(db, "B", "Beta", 17, 700)               # new this week
+    g = H.GoldSummary(db, 17, 7)
+    assert (g.total, g.chars, g.change, g.partial) == (2200, 2, 500, 1)
+    lua2, H2, db2 = history_lua()
+    H2.RecordGold(db2, "A", "Alpha", 17, 5)
+    assert H2.GoldSummary(db2, 17, 7).change is None
+
+
+def test_deals_ah_flip_needs_history_and_a_real_discount():
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Deals.lua").read_text(encoding="ascii"), "@Deals.lua")("FIREForever", ns)
+    D = ns.Deals
+    stats = lambda days, med: lua.eval("{ days = %d, median = %d }" % (days, med))
+    assert D.AHFlip(700, stats(10, 1000), 100, 5) == (250, 1000)   # 950 after cut - 700
+    assert D.AHFlip(700, stats(4, 1000), 100, 5) == (None, "not enough history")
+    assert D.AHFlip(850, stats(10, 1000), 1, 5) == (None, "not below market")
+    assert D.AHFlip(790, stats(10, 1000), 200, 5) == (None, "below minimum profit")
+    assert D.AHFlip(700, None, 1, 5) == (None, "not enough history")
+
+
+def test_deals_sell_advice_holds_in_a_depressed_market():
+    D = deals_lua()
+    a = D.SellAdvice(2, 650, 0, 100, False, 2, 1000, 600)  # recent low 40% under median: hold
+    assert (a.where, a.unit, a.total, a.now) == ("hold", 1000, 1900, 600)
+    a = D.SellAdvice(2, 800, 0, 100, False, 2, 1000, 800)  # 20% under: sell
+    assert a.where == "ah"
+    a = D.SellAdvice(2, 600, 0, 990, False, 2, 1000, 600)  # vendor beats even the median: vendor
+    assert a.where == "vendor"
+    a = D.SellAdvice(2, 10, 0, 20, False, 2, 1000, 10)     # crash below vendor price: still hold
+    assert a.where == "hold"
+    a = D.SellAdvice(2, 650, 0, 100, False, 2, 1000, None) # no recent observation: no hold
+    assert a.where == "ah"
+    a = D.SellAdvice(2, 650, 0, 100, True, 2, 1000, 600)   # bound: never hold
+    assert a.where == "vendor"
+
+
+def test_relist_flips_come_from_recorded_history():
+    lua, ns = flips_client("{}")
+    g = lua.globals()
+    for day in range(10):
+        ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - 10 + day, 1000)
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 600 }} end")
+    lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, nil, nil, nil, 5 end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    rows = list(ns.Flips.BuyRows(10000).values())
+    assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 11)]
+    assert any("relist on AH 10s (median of 11 days)" in l for l in printed(lua)), printed(lua)
+
+
+def test_browse_results_are_recorded_as_history():
+    lua, ns = flips_client(BROWSE)
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.db.history.count == 4                       # 4 results with an item id and price
+    s = ns.History.Stats(ns.db, 100, ns.Flips.Today())
+    assert s.last == 100
+
+
+MERCHANT = """
+UnitName = function() return "Bob" end
+GetMerchantNumItems = function() return 4 end
+GetMerchantItemID = function(i) return ({ 100, 101, 102, 103 })[i] end
+GetMerchantItemInfo = function(i)
+  if i == 1 then return "A", nil, 500, 5, -1, true, true, false end   -- 100c each, AH 1234: deal
+  if i == 2 then return "B", nil, 1200, 1, -1, true, true, false end  -- 1200 vs 1172 net: no
+  if i == 3 then return "C", nil, 100, 1, -1, true, true, true end    -- extended cost: skip
+  return "D", nil, 100, 1, 0, true, true, false                       -- sold out: skip
+end
+"""
+
+
+def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
+    lua, ns = ui_client()
+    ns.db.settings.staleDays = 5                          # stub Auctionator ages are 3 days
+    lua.execute(MERCHANT)
+    lua.globals().STUB.FireEvent("MERCHANT_SHOW")
+    rows = list(ns.Flips.BuyRows(100000).values())
+    assert [(r.kind, r.itemID, r.buy, r.sellAt, r.profit, r.where) for r in rows] == [
+        ("merchant", 100, 100, 1234, 1072, "Bob")]
+    assert any("MERCHANT" in l and "buy from merchant, list on AH" in l for l in printed(lua))
+    assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
+
+
+def test_merchant_ignores_stale_auctionator_prices():
+    lua, ns = ui_client()                                 # staleDays 2, Auctionator age 3
+    lua.execute(MERCHANT)
+    lua.globals().STUB.FireEvent("MERCHANT_SHOW")
+    assert len(list(ns.Flips.BuyRows(100000).values())) == 0
+
+
+def test_merchant_uses_c_merchantframe_and_clears_old_deals():
+    lua, ns = ui_client()
+    ns.db.settings.staleDays = 5
+    lua.execute(MERCHANT + """
+GetMerchantItemInfo = nil
+C_MerchantFrame = { GetItemInfo = function(i)
+  if i == 1 then return { price = 500, stackCount = 5, numAvailable = -1, isPurchasable = true, hasExtendedCost = false } end
+  return { price = 1, stackCount = 1, numAvailable = 0, isPurchasable = true, hasExtendedCost = false }
+end }""")
+    g = lua.globals()
+    g.STUB.FireEvent("MERCHANT_SHOW")
+    assert [r.itemID for r in ns.Flips.BuyRows(100000).values()] == [100]
+    lua.execute("C_MerchantFrame.GetItemInfo = function() return { price = 99999, stackCount = 1, numAvailable = -1 } end")
+    g.STUB.FireEvent("MERCHANT_SHOW")                       # same merchant, deal gone
+    assert len(list(ns.Flips.BuyRows(100000).values())) == 0
+
+
+def test_browse_added_event_processes_only_the_new_page():
+    lua, ns = flips_client("{}")
+    lua.execute("CALLS = 0 C_AuctionHouse.GetBrowseResults = function() CALLS = CALLS + 1 return {} end")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", lua.eval("{{ itemKey = { itemID = 100 }, minPrice = 100 }}"))
+    assert g.CALLS == 0
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 1
+
+
+def test_gold_change_needs_a_balance_from_about_a_week_ago():
+    lua, H, db = history_lua()
+    H.RecordGold(db, "A", "Alpha", 40, 100)               # 60 days before: too old for "7 days"
+    H.RecordGold(db, "A", "Alpha", 100, 500)
+    assert H.GoldSummary(db, 100, 7).change is None
+    H.RecordGold(db, "A", "Alpha", 91, 300)               # 9 days before: within the slack
+    assert H.GoldSummary(db, 100, 7).change == 200
+
+
+def test_merchant_without_api_is_logged_not_fatal():
+    lua, ns = ui_client()
+    lua.globals().STUB.FireEvent("MERCHANT_SHOW")
+    assert "merchant API missing" in log_lines(ns)[-1]
+
+
+def test_migration_from_v1_keeps_data_and_adds_tables():
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 1, loadCount = 9, settings = { staleDays = 4 }, ui = { w = "x" } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    db = lua.globals().FIREForeverDB
+    assert db.dbVersion == 2 and db.loadCount == 10 and db.settings.staleDays == 4
+    assert db.history.count == 0 and db.gold is not None and db.ui is None
+    assert "migrating dbVersion 1 -> 2" in " ".join(log_lines(ns))
+
+
+def test_gold_is_recorded_per_character_on_login_and_money_change():
+    lua, ns = new_client()
+    lua.execute('UnitGUID = function() return "Player-1-ABC" end UnitName = function() return "Me" end')
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("PLAYER_LOGIN")
+    g.STUB.money = 999
+    g.STUB.FireEvent("PLAYER_MONEY")
+    s = ns.History.GoldSummary(ns.db, ns.Flips.Today(), 7)
+    assert (s.total, s.chars) == (999, 1)
+
+
+def test_market_view_lists_and_filters_history():
+    lua, ns = ui_client()
+    today = ns.Flips.Today()
+    ns.History.RecordPrice(ns.db, 100, today, 500)
+    ns.History.RecordPrice(ns.db, 2, today - 1, 700)
+    ns.UI.Show("Market")
+    view_rows = lua.eval("function(ns) return ns.History.MarketRows(ns.db, ns.Flips.Today()) end")(ns)
+    assert [r.itemID for r in view_rows.values()] == [100, 2]   # most recent first
+    box = [w for w in lua.globals().STUB.frames.values() if w.template == "InputBoxTemplate"][-1]
+    box.SetText(box, "zzz")
+    box.scripts["OnTextChanged"](box)
+    lua.globals().FIREForeverFrame.scripts["OnUpdate"](lua.globals().FIREForeverFrame, 1)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
     lua.execute("ERRS = {} seterrorhandler(function(e) ERRS[#ERRS+1] = e end)")
     g.STUB.Slash("/fireforever", "")
     assert g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
-    for tab in ("Overview", "Buy", "Sell", "Settings"):
+    for tab in ("Overview", "Buy", "Sell", "Market", "Settings"):
         ns.UI.Select(tab)
     assert g.FIREForeverFrame.heading._text == "Settings"
     footer = g.FIREForeverFrame.footer._text

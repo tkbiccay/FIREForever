@@ -77,11 +77,14 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Older BugGrabber used `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)`; kept as a fallback. | Unverified | 2026-11-30 | - |
 | `C_Item.GetItemInfo(itemID)` 11th return is the vendor sell price in copper; returns nil until the item is cached. | Unverified | 2026-11-30 | 6 |
 | `C_AuctionHouse.GetBrowseResults()` returns an array of `{ itemKey = { itemID }, minPrice, totalQuantity }` after a browse search, signalled by `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED`. Flips.lua relies on it. | Unverified | 2026-11-30 | 7 |
-| Browse `minPrice` is per item, not per stack. If it is per stack, flip alerts overstate profit. | Unverified | 2026-11-30 | 7 |
+| Browse `minPrice` is per item, not per stack. If it is per stack, vendor flips, Relist and Hold are wrong. | Unverified | 2026-11-30 | 10 |
 | Selftest on 1.60.1: `C_Item.GetItemInfo`, `C_Container.GetContainerItemID`, `C_AuctionHouse.SendBrowseQuery`, `GetOwnedAuctions`, `IsThrottledMessageSystemReady` and `C_Secrets` all exist. Item 117: vendor 1c (`GetItemInfo` 11th value), Auctionator 2c, age 0d. | [in-game] | 2026-11-30 | selftest |
 | `texture:SetColorTexture(1, 1, 1, 1)` + `SetVertexColor`, `GameFont*` font objects, `UIPanelButtonTemplate`, `InputBoxTemplate` and `UIPanelScrollFrameTemplate` work on Forever (used by Polestar and OneForAll, both loaded on 1.60.1). | [addon] | 2026-11-30 | 8 |
 | `C_Container.GetContainerItemInfo(bag, slot)` returns a table with `stackCount` and `isBound`. Bags.lua falls back to count 1 / not bound if not. | Unverified | 2026-11-30 | 8 |
 | `GetMoney()` returns the character's copper. | Unverified | 2026-11-30 | 8 |
 | `AUCTION_HOUSE_SHOW` / `AUCTION_HOUSE_CLOSED` and `BAG_UPDATE_DELAYED` fire on Forever. | Unverified | 2026-11-30 | 8 |
 | Adding a frame name to `UISpecialFrames` makes Escape close it. | Unverified | 2026-11-30 | 8 |
-
+| `UnitGUID("player")` gives a stable per-character id; used to key daily gold. | Unverified | 2026-11-30 | 9 |
+| `PLAYER_MONEY` fires on every gold change. | Unverified | 2026-11-30 | 9 |
+| `GetMerchantNumItems`, `GetMerchantItemInfo(i)` (name, texture, price, quantity, numAvailable, isPurchasable, isUsable, extendedCost) and `GetMerchantItemID(i)`, on `MERCHANT_SHOW`. Price is for `quantity` items. | Unverified | 2026-11-30 | 9 |
+| `frame:SetResizable`, `SetResizeBounds` (or `SetMinResize`/`SetMaxResize`), `StartSizing`. | Unverified | 2026-11-30 | 9 |
