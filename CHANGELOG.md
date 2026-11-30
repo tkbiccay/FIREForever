@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deals.lua: pure `VendorFlip`, `Relist` (after the 5% cut) and `BreakEvenListing`.
 - Prices.lua: read-only `ns.Prices.Auction`, `AuctionAge` (Auctionator API, pcall-wrapped)
   and `Vendor` (C_Item.GetItemInfo sell price). Each returns a value or nil plus a reason.
 - Money.lua: `ns.Money.Format(copper)` gives "1g 23s 45c" text, "no price" for
