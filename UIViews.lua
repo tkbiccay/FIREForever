@@ -328,7 +328,7 @@ views.Portfolio = function(content)
             local id = l.itemID or ns.Prices.IDFromName(l.item)
             local unit, source = unitValue(id, today)
             l.value = unit and unit * l.qty or nil
-            l.net = unit and (math.floor(unit * (1 - ns.Deals.AH_CUT)) * l.qty - l.cost) or nil
+            l.net = unit and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
             l.source = source
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end

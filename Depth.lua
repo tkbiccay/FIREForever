@@ -20,7 +20,7 @@ Depth.FRESH_SECONDS = 300 -- depth older than this is shown as stale and left ou
 -- Net resale per unit for a deal: vendor price, or relist median after the cut.
 function Depth.NetSell(d)
     if d.kind == "vendor" then return d.sellAt end
-    if d.kind == "relist" then return math.floor(d.sellAt * (1 - ns.Deals.AH_CUT)) end
+    if d.kind == "relist" then return ns.Deals.Net(d.sellAt) end
     return nil
 end
 

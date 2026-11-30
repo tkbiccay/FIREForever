@@ -13,6 +13,12 @@ ns.Deals = Deals
 
 Deals.AH_CUT = 0.05 -- auction house cut on a sale
 
+-- What a sale at `price` pays after the cut. The client rounds the cut down (in-game, check 11:
+-- 187 -> 9, 750 -> 37, 2260 -> 113), so net = price - floor(price * 5 / 100). Integer maths.
+function Deals.Net(price)
+    return price - math.floor(price * 5 / 100)
+end
+
 local function positive(n)
     return type(n) == "number" and n == n and n > 0 and n < math.huge
 end
@@ -32,7 +38,7 @@ end
 function Deals.Relist(buyPrice, sellPrice, minProfit)
     if not positive(buyPrice) then return nil, "no buy price" end
     if not positive(sellPrice) then return nil, "no sell price" end
-    local profit = math.floor(sellPrice * (1 - Deals.AH_CUT)) - buyPrice
+    local profit = Deals.Net(sellPrice) - buyPrice
     if profit < (minProfit or 1) then return nil, "below minimum profit" end
     return profit
 end
@@ -42,9 +48,12 @@ end
 function Deals.BreakEvenListing(buyPrice, minProfit)
     if not positive(buyPrice) then return nil, "no buy price" end
     local need = buyPrice + (minProfit or 0)
-    local price = math.ceil(need / (1 - Deals.AH_CUT))
-    while math.floor(price * (1 - Deals.AH_CUT)) < need do
+    local price = math.floor(need * 100 / 95)
+    while Deals.Net(price) < need do
         price = price + 1
+    end
+    while price > 1 and Deals.Net(price - 1) >= need do
+        price = price - 1
     end
     return price
 end
@@ -68,13 +77,13 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     end
     if not bound and positive(median) and positive(recentLow)
         and recentLow * 100 < median * (100 - Deals.HOLD_BELOW) then
-        local heldNet = math.floor(median * (1 - Deals.AH_CUT))
+        local heldNet = Deals.Net(median)
         if not hasVendor or heldNet > vendor then
             return { where = "hold", unit = median, total = heldNet * count, stale = false, now = recentLow }
         end
     end
     if hasAH then
-        local net = math.floor(ah * (1 - Deals.AH_CUT))
+        local net = Deals.Net(ah)
         if not hasVendor or net > vendor then
             local stale = type(ageDays) ~= "number" or ageDays > (staleDays or 2)
             return { where = "ah", unit = ah, total = net * count, stale = stale }

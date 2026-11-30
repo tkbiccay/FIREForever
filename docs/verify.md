@@ -232,6 +232,18 @@ Also report: whether `daysLeft=` in the raw lines has decimals, and whether a ma
 TSM mail, auto-loot mail) takes AH mail before you look at it (FIREForever can only read mail the
 client still holds).
 
+Result 2026-11-30 (v0.6.1): three seller invoices read (raw lines above in forever-api.md); all skipped as
+`quantity unknown` because the 10th return is 0, not a count. daysLeft fractional. No purchases yet. The
+cut matches floor(5%). 0.6.2 takes the quantity from the subject count, bid / buyout and the 11th return,
+which must agree.
+
+## 11b. Ledger records sales (v0.6.2)
+
+`/reload`, open the mailbox with AH sale mail still in it, then `/fireforever debug log`. Send the `mail raw
+invoice:` lines (they now include `r11=` and `subject=`) and the `mail: N new ledger entries` line. Open
+Reports: each sale with its quantity. Compare one quantity with the mail subject. Also: does a mailbox addon
+(Mailworthy, Postal) take AH mail automatically?
+
 ## 12. v0.4.0: full scan coverage and click handoff
 
 Full restart (new file). Then:
