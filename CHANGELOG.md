@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Flips.lua: chat alert when an AH browse result is at least 1s cheaper than a vendor pays; `/fireforever flips` lists this session's finds. Reads your own searches only, never queries the AH.
+
 - `/fireforever selftest` runs checks 1 to 6 and saves a report; `tools/report.ps1` copies it
   to the clipboard. Subcommands now register through `ns.AddCommand`.
 - CI runs luacheck (.luacheckrc lists every allowed client global). Dependabot for Actions.

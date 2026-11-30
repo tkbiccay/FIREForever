@@ -76,3 +76,6 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Installed BugGrabber has no `RegisterCallback`; it fires `EventRegistry:TriggerEvent("BugGrabber.BugGrabbed", tostring(errorObject))`, and `BugGrabber:GetErrorByID(id)` returns the error table with `.message`. Hook confirmed working. | [in-game] | 2026-11-30 | 5 |
 | Older BugGrabber used `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)`; kept as a fallback. | Unverified | 2026-11-30 | - |
 | `C_Item.GetItemInfo(itemID)` 11th return is the vendor sell price in copper; returns nil until the item is cached. | Unverified | 2026-11-30 | 6 |
+| `C_AuctionHouse.GetBrowseResults()` returns an array of `{ itemKey = { itemID }, minPrice, totalQuantity }` after a browse search, signalled by `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED`. Flips.lua relies on it. | Unverified | 2026-11-30 | 7 |
+| Browse `minPrice` is per item, not per stack. If it is per stack, flip alerts overstate profit. | Unverified | 2026-11-30 | 7 |
+| Selftest on 1.60.1: `C_Item.GetItemInfo`, `C_Container.GetContainerItemID`, `C_AuctionHouse.SendBrowseQuery`, `GetOwnedAuctions`, `IsThrottledMessageSystemReady` and `C_Secrets` all exist. Item 117: vendor 1c (`GetItemInfo` 11th value), Auctionator 2c, age 0d. | [in-game] | 2026-11-30 | selftest |

@@ -363,6 +363,68 @@ def test_deals_is_pure_engine_code():
     assert ns.Deals.VendorFlip(1, 2) == 1
 
 
+def flips_client(results_lua):
+    lua, ns = new_client(None)
+    lua.execute(INFO_OK)
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + results_lua + " end }")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+# Vendor pays 250c for every cached item in INFO_OK; id 5 is uncached, id 6 vendors for 0.
+BROWSE = """{
+  { itemKey = { itemID = 100 }, minPrice = 100, totalQuantity = 3 },
+  { itemKey = { itemID = 101 }, minPrice = 200 },
+  { itemKey = { itemID = 5 },   minPrice = 1 },
+  { itemKey = { itemID = 6 },   minPrice = 1 },
+  { itemKey = {},               minPrice = 1 },
+}"""
+
+
+def test_flips_alert_only_on_profitable_vendor_flips():
+    lua, ns = flips_client(BROWSE)
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    out = printed(lua)
+    flips = [l for l in out if "FLIP " in l]
+    assert len(flips) == 1, out                       # 101 makes 50c, below the 1s minimum
+    assert "AH 1s, vendor pays 2s 50c, +1s 50c each (3 listed)" in flips[0], flips
+    log = log_lines(ns)[-1]
+    assert "5 results, 1 new deals" in log, log
+    for why in ("below minimum profit=1", "item not cached=1", "no vendor price=1", "no item id=1"):
+        assert why in log, log
+
+
+def test_flips_do_not_repeat_until_the_price_changes():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    assert sum("FLIP " in l for l in printed(lua)) == 1
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 90 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert sum("FLIP " in l for l in printed(lua)) == 2
+
+
+def test_flips_survive_missing_or_broken_ah_api():
+    lua, ns = flips_client("nil")
+    lua.execute("C_AuctionHouse = nil")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert "GetBrowseResults missing" in log_lines(ns)[-1]
+    lua.execute('C_AuctionHouse = { GetBrowseResults = function() error("ah boom") end }')
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert "GetBrowseResults error" in log_lines(ns)[-1]
+
+
+def test_flips_command_lists_session_deals():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.Slash("/fireforever", "flips")
+    assert any("no vendor flips found yet" in l for l in printed(lua))
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.Slash("/fireforever", "flips")
+    assert any("1 vendor flips this session" in l for l in printed(lua))
+
+
 GAME_OK = ATR_OK + INFO_OK + """
 C_AddOns.IsAddOnLoaded = function(name) return name == "FIREForever" end
 C_Container = {

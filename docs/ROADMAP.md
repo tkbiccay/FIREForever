@@ -147,7 +147,7 @@ No external service required for normal in-game use.
       stable history. Rank by expected profit after fees and probable lost deposits, time to sell,
       liquidity confidence, exposure and capital at risk. Reject stale or insufficient evidence.
       Revalidate exact price, quantity and market in game before the player clicks.
-- [ ] Vendor arbitrage: items listed below what a vendor pays.
+- [~] Vendor arbitrage: items listed below what a vendor pays. Flips.lua alerts from browse results (needs check 7).
 - [ ] Repost advisor: your own auctions against the market, with a suggested relist price net of
       the cut.
 - [ ] Deals panel on our own frame beside the AH, plus chat and sound alerts. Never opens or
