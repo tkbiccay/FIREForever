@@ -13,3 +13,4 @@ Core.lua
 Money.lua
 Prices.lua
 Deals.lua
+SelfTest.lua

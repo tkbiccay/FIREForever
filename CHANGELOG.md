@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `/fireforever selftest` runs checks 1 to 6 and saves a report; `tools/report.ps1` copies it
+  to the clipboard. Subcommands now register through `ns.AddCommand`.
+- CI runs luacheck (.luacheckrc lists every allowed client global). Dependabot for Actions.
 - Deals.lua: pure `VendorFlip`, `Relist` (after the 5% cut) and `BreakEvenListing`.
 - Prices.lua: read-only `ns.Prices.Auction`, `AuctionAge` (Auctionator API, pcall-wrapped)
   and `Vendor` (C_Item.GetItemInfo sell price). Each returns a value or nil plus a reason.

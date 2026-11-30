@@ -12,6 +12,21 @@ Before you start: deploy with `deploy.ps1`, then **fully exit and restart the ga
 `FIREForever.toc` is set, enable "Load out of date AddOns" on the character-select AddOns screen,
 or FIREForever will not load.
 
+## Quick path: one command
+
+Checks 1 to 6 are automated. After deploying and logging in:
+
+1. `/fireforever selftest`, then `/reload`, then `/fireforever selftest` again
+   (the second run confirms saved data survives a reload).
+2. `/reload` once more so the game writes the report to disk.
+3. In PowerShell, from the repo folder:
+   `.\tools\report.ps1 -Wow "E:\Games\World of Warcraft\_forever_"`
+4. Paste the clipboard into the chat.
+
+It prices up to 5 items from your bags, so carry a few tradeable items. The manual checks
+below remain the reference and cover error display (check 5), which the selftest only
+checks for the handler, not the popup.
+
 ## 1. Client build and interface number
 
 ```

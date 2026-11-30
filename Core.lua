@@ -92,12 +92,14 @@ local function installErrorHook()
         end
         seterrorhandler(ns.errorHandler)
         if geterrorhandler() == ns.errorHandler then
+            ns.errorHookMode = "seterrorhandler"
             ns.Log("error hook installed (seterrorhandler)")
             return
         end
         ns.Log("error hook: seterrorhandler did not take (another addon owns it)")
     end
     if hookBugGrabber() then
+        ns.errorHookMode = "buggrabber"
         ns.Log("error hook installed (BugGrabber callback)")
     else
         ns.Log("error hook: none available, Lua errors not captured")
@@ -158,9 +160,22 @@ end)
 ---------------------------------------------------------------------------
 -- Slash command
 ---------------------------------------------------------------------------
+-- Other files add subcommands with ns.AddCommand(name, help, fn); fn gets the remaining words.
+ns.commands = {}
+ns.commandOrder = {}
+
+function ns.AddCommand(name, help, fn)
+    if not ns.commands[name] then
+        ns.commandOrder[#ns.commandOrder + 1] = name
+    end
+    ns.commands[name] = { help = help, fn = fn }
+end
+
 local function printHelp()
     ns.Print("commands:")
-    ns.Print("  /fireforever debug log  - show recent actions and Lua errors")
+    for _, name in ipairs(ns.commandOrder) do
+        ns.Print(string.format("  /fireforever %s %s", name, ns.commands[name].help))
+    end
 end
 
 function ns.HandleSlash(input)
@@ -168,16 +183,26 @@ function ns.HandleSlash(input)
     for word in string.gmatch(string.lower(input or ""), "%S+") do
         args[#args + 1] = word
     end
-    if args[1] == "debug" and args[2] == "log" then
-        local log = ns.log
-        ns.Print(string.format("debug log (%d entries):", #log))
-        for i = 1, #log do
-            print("  " .. log[i])
-        end
+    local cmd = args[1] and ns.commands[args[1]]
+    if cmd then
+        table.remove(args, 1)
+        cmd.fn(args)
         return
     end
     printHelp()
 end
+
+ns.AddCommand("debug", "log  - show recent actions and Lua errors", function(args)
+    if args[1] ~= "log" then
+        printHelp()
+        return
+    end
+    local log = ns.log
+    ns.Print(string.format("debug log (%d entries):", #log))
+    for i = 1, #log do
+        print("  " .. log[i])
+    end
+end)
 
 SLASH_FIREFOREVER1 = "/fireforever"
 SlashCmdList["FIREFOREVER"] = ns.HandleSlash
