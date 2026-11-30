@@ -1,0 +1,84 @@
+# In-game verification checks
+
+Things that cannot be tested offline. Run them in the Forever client chat box, in order,
+and report the actual output for each number. When a check passes, update the matching
+fact in [forever-api.md](forever-api.md) to `[in-game]` with the date.
+
+Before you start: deploy with `deploy.ps1`, then log in. Until the `## Interface:` line in
+`FIREForever.toc` is set, enable "Load out of date AddOns" on the character-select AddOns screen,
+or FIREForever will not load.
+
+## 1. Client build and interface number
+
+```
+/dump GetBuildInfo()
+```
+
+Expected: four values, version string, build number, build date, interface number.
+Value `[4]` is a number between 16000 and 16999.
+
+Report: all four values. Value `[4]` goes into the `## Interface:` line of the .toc.
+
+## 2. Addon loaded, slash command and metadata
+
+```
+/dump C_AddOns.IsAddOnLoaded("FIREForever")
+/dump FIREForever.version
+/fireforever
+```
+
+Expected:
+- first command: `[1]=true`
+- second: `"0.0.1"`
+- third: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
+
+## 3. Auctionator price for one item
+
+Auctionator must be enabled. Replace `ITEMID` with the item ID you supply (a number, no quotes).
+Open the AH and let Auctionator finish a scan first if it has no data yet.
+
+```
+/dump C_AddOns.IsAddOnLoaded("Auctionator")
+/dump pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "FIREForever", ITEMID)
+/dump pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "FIREForever", "notanitem")
+/dump type(Auctionator.API.v1.GetAuctionAgeByItemID)
+```
+
+Expected:
+- first: `[1]=true`
+- second: `[1]=true, [2]=<number>`, the price in copper (for example 12345 = 1g 23s 45c).
+  If Auctionator has never seen the item, only `[1]=true` (meaning nil = no price).
+- third: `[1]=false, [2]="<an error message>"`, which confirms bad input throws and needs `pcall`.
+- fourth: `"function"` on newer Auctionator, `"nil"` on older.
+
+Report: all four outputs, plus the item ID and what Auctionator's own tooltip shows for it.
+
+## 4. SavedVariables load counter across two /reload
+
+```
+/dump FIREForeverDB.loadCount
+/reload
+/dump FIREForeverDB.loadCount
+/reload
+/dump FIREForeverDB.loadCount
+```
+
+Expected: three numbers N, N+1, N+2 (N is 1 on a first-ever load).
+Then:
+
+```
+/fireforever debug log
+```
+
+Expected: lines including `SavedVariables: dbVersion=1 loadCount=<N+2>`,
+`loaded v0.0.1, interface <the value from check 1>`, `error hook installed`, and no `LUA ERROR` lines.
+
+## 5. Lua errors reach the debug log
+
+```
+/run error("FIREForever verify 5")
+/fireforever debug log
+```
+
+Expected: the normal error display (popup or BugSack) still appears, and the log's last
+entry contains `LUA ERROR:` and `FIREForever verify 5`.

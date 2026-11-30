@@ -1,0 +1,67 @@
+# Forever client API facts
+
+Every client fact FIREForever relies on, with how it was established.
+
+Tags:
+
+- `[in-game]` confirmed on the real Forever client with `/dump` or `/run` (give date and the check).
+- `[addon]` read from another addon's working code for Forever.
+- `[web]` from a web source (give the link).
+- `Unverified` believed true but not yet confirmed. Do not claim it works in game.
+
+When a fact is confirmed, change its tag and date in place. The "Check" column points
+to the numbered check in [verify.md](verify.md) that would confirm it.
+
+All facts below were seeded on 2026-11-30 from the project notes in `CLAUDE.md`.
+Those notes say to verify them before relying on them, so every one starts as `Unverified`.
+
+## Client and language
+
+| Fact | Tag | Since | Check |
+|---|---|---|---|
+| Addon Lua is 5.1: no `goto`, no `//`, no bitwise operators. | Unverified | 2026-11-30 | - |
+| Forever reports interface 16xxx: `select(4, GetBuildInfo())` is in `[16000, 17000)`. | Unverified | 2026-11-30 | 1 |
+| Forever-only files can be gated in the .toc with `file.lua [AllowLoadGameType camelot]`. | Unverified | 2026-11-30 | - |
+| A `_Camelot.toc` suffixed .toc takes precedence over the plain .toc on Forever. | Unverified | 2026-11-30 | - |
+| Many classic globals are removed; use `C_Item.GetItemInfo`, `C_Container.*`, `C_AddOns.*`, `C_Spell.GetSpellInfo`. | Unverified | 2026-11-30 | 2 (`C_AddOns` only) |
+| Characters have a surname, not a realm. Text after `-` in a name is not a realm. | Unverified | 2026-11-30 | - |
+
+## Money and auction house
+
+| Fact | Tag | Since | Check |
+|---|---|---|---|
+| Money values are in copper. | Unverified | 2026-11-30 | - |
+| The AH cut is 5%. | Unverified | 2026-11-30 | - |
+| Auction durations are 2, 8 and 24 hours. | Unverified | 2026-11-30 | - |
+| Browse scan: `C_AuctionHouse.SendBrowseQuery` with an empty query, then `RequestMoreBrowseResults()` on each `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED` until `HasFullBrowseResults()`. | Unverified | 2026-11-30 | - |
+| Send one AH request at a time, only when `IsThrottledMessageSystemReady()`. | Unverified | 2026-11-30 | - |
+| All AH queries share one throttle, including the Sell tab's item query. | Unverified | 2026-11-30 | - |
+| `SearchForItemKeys` can return empty on the first try; resending up to 3 times helps. | Unverified | 2026-11-30 | - |
+
+## Auctionator public API
+
+| Fact | Tag | Since | Check |
+|---|---|---|---|
+| `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` returns copper or nil. | Unverified | 2026-11-30 | 3 |
+| `Auctionator.API.v1.GetAuctionAgeByItemID` exists only in newer versions and returns days since seen; probe for it. | Unverified | 2026-11-30 | 3 |
+| Both functions throw on a bad callerID or itemID, so wrap calls in `pcall`. | Unverified | 2026-11-30 | 3 |
+
+## Taint, secrets and frames
+
+| Fact | Tag | Since | Check |
+|---|---|---|---|
+| Opening Blizzard windows from addon code (`ToggleCharacter`, `OpenAllBags`, `ShowUIPanel`, ...) causes taint. | Unverified | 2026-11-30 | - |
+| In combat some values are secret; `issecretvalue` / `C_Secrets` detect them before arithmetic or comparison. | Unverified | 2026-11-30 | - |
+| Anchoring frames to nameplate base frames is unsafe. | Unverified | 2026-11-30 | - |
+| `AuctionHouseFrame` and `ProfessionsFrame` are load-on-demand; hook them on `ADDON_LOADED` after checking they exist. | Unverified | 2026-11-30 | - |
+
+## APIs the scaffold itself uses
+
+Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
+
+| Fact | Tag | Since | Check |
+|---|---|---|---|
+| `## SavedVariables:` tables are present when our `ADDON_LOADED` fires and are written on `/reload` and logout. | Unverified | 2026-11-30 | 4 |
+| `SLASH_<KEY>1` + `SlashCmdList["<KEY>"]` registers a slash command. | Unverified | 2026-11-30 | 2 |
+| `C_AddOns.GetAddOnMetadata(name, "Version")` reads the .toc `## Version:`. | Unverified | 2026-11-30 | 2 |
+| `geterrorhandler` / `seterrorhandler` exist and see every Lua error. | Unverified | 2026-11-30 | 5 |

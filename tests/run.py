@@ -1,0 +1,175 @@
+"""FIREForever offline tests: runs the addon in embedded Lua 5.1 (lupa) with a WoW stub.
+
+Copyright (C) 2026 tkbiccay. GPL-3.0-or-later, see LICENSE.
+
+Usage: py -3 tests/run.py
+"""
+import re
+import sys
+import traceback
+from pathlib import Path
+
+from lupa import lua51
+
+ROOT = Path(__file__).resolve().parent.parent
+TESTS = Path(__file__).resolve().parent
+TOC = ROOT / "FIREForever.toc"
+
+
+def toc_files():
+    files = []
+    for line in TOC.read_text(encoding="ascii").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        files.append(re.sub(r"\s*\[.*\]$", "", line))  # drop [AllowLoadGameType ...]
+    return files
+
+
+def new_client(saved=None):
+    """Fresh Lua state with the stub, optional SavedVariables, and the addon files loaded."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((TESTS / "wow_stub.lua").read_text(encoding="ascii"))
+    if saved is not None:
+        lua.execute(saved)
+    ns = lua.table()
+    for name in toc_files():
+        chunk = lua.eval("loadstring")((ROOT / name).read_text(encoding="ascii"), "@" + name)
+        if isinstance(chunk, tuple):  # loadstring returned nil, err
+            raise AssertionError(f"{name} failed to compile: {chunk[1]}")
+        chunk("FIREForever", ns)
+    return lua, ns
+
+
+def printed(lua):
+    return list(lua.globals().STUB.printed.values())
+
+
+def log_lines(ns):
+    return list(ns.log.values())
+
+
+# ---------------------------------------------------------------- tests
+
+def test_runtime_is_lua51():
+    lua = lua51.LuaRuntime()
+    assert lua.eval("_VERSION") == "Lua 5.1", lua.eval("_VERSION")
+
+
+def test_sources_are_ascii():
+    for path in [TOC, *ROOT.glob("*.lua"), TESTS / "wow_stub.lua"]:
+        data = path.read_bytes()
+        bad = [i for i, b in enumerate(data) if b > 127]
+        assert not bad, f"{path.name} has non-ASCII bytes at {bad[:5]}"
+
+
+def test_toc_lists_existing_files_and_savedvariables():
+    text = TOC.read_text(encoding="ascii")
+    assert "## SavedVariables: FIREForeverDB" in text
+    assert re.search(r"^## Interface:", text, re.M), "Interface line missing"
+    for name in toc_files():
+        assert (ROOT / name).is_file(), f"{name} listed in .toc but missing"
+
+
+def test_namespace_and_slash_registered():
+    lua, ns = new_client()
+    g = lua.globals()
+    assert lua.eval("rawequal")(g.FIREForever, ns)
+    assert g.SLASH_FIREFOREVER1 == "/fireforever"
+    assert g.SlashCmdList["FIREFOREVER"] is not None
+
+
+def test_fresh_install_creates_db():
+    lua, ns = new_client()
+    g = lua.globals()
+    assert g.FIREForeverDB is None  # SavedVariables arrive with ADDON_LOADED, not before
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    db = g.FIREForeverDB
+    assert db.loadCount == 1 and db.dbVersion == 1
+    assert ns.version == "0.0.1-test"
+
+
+def test_other_addons_loaded_event_is_ignored():
+    lua, ns = new_client()
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "Auctionator")
+    assert g.FIREForeverDB is None
+
+
+def test_load_counter_survives_reloads():
+    # Simulate two /reload: each one is a new Lua state seeded with the saved table.
+    count = 5
+    for expected in (6, 7, 8):
+        lua, ns = new_client(f"FIREForeverDB = {{ dbVersion = 1, loadCount = {count} }}")
+        lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+        count = lua.globals().FIREForeverDB.loadCount
+        assert count == expected, (count, expected)
+
+
+def test_corrupt_db_fields_are_repaired():
+    lua, ns = new_client('FIREForeverDB = { loadCount = "x" }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    db = lua.globals().FIREForeverDB
+    assert db.loadCount == 1 and db.dbVersion == 1
+
+
+def test_debug_log_prints_entries():
+    lua, ns = new_client()
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert g.STUB.Slash("/fireforever", "Debug  LOG")
+    out = printed(lua)
+    assert any("debug log (" in line for line in out), out
+    assert any("loadCount=1" in line for line in out), out
+    assert any("interface 16000" in line for line in out), out
+
+
+def test_unknown_subcommand_prints_help():
+    lua, ns = new_client()
+    lua.globals().STUB.Slash("/fireforever", "")
+    assert any("/fireforever debug log" in line for line in printed(lua))
+
+
+def test_lua_errors_are_logged_and_passed_on():
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((TESTS / "wow_stub.lua").read_text(encoding="ascii"))
+    lua.execute("PREV_CALLS = {} STUB.errorhandler = function(e) PREV_CALLS[#PREV_CALLS+1] = e end")
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Core.lua").read_text(encoding="ascii"), "@Core.lua")("FIREForever", ns)
+    lua.execute("geterrorhandler()('boom')")
+    assert any("LUA ERROR: boom" in line for line in log_lines(ns))
+    assert lua.globals().PREV_CALLS[1] == "boom"
+
+
+def test_log_is_capped():
+    lua, ns = new_client()
+    for i in range(ns.LOG_MAX + 50):
+        ns.Log("entry %d", i)
+    lines = log_lines(ns)
+    assert len(lines) == ns.LOG_MAX
+    assert lines[-1].endswith(f"entry {ns.LOG_MAX + 49}")
+
+
+def test_log_survives_bad_format():
+    lua, ns = new_client()
+    ns.Log("%d broken")  # missing argument must not raise
+    assert log_lines(ns)[-1].endswith("%d broken")
+
+
+def main():
+    tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
+    failed = 0
+    for name, fn in tests:
+        try:
+            fn()
+            print(f"PASS {name}")
+        except Exception:
+            failed += 1
+            print(f"FAIL {name}")
+            traceback.print_exc()
+    print(f"\n{len(tests) - failed}/{len(tests)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
