@@ -83,7 +83,9 @@ Flips.seenThisSearch = {} -- itemID -> lowest minPrice evaluated in the current 
 
 -- Counters restart with each new search; pending rows are kept (they expire by age), so a small
 -- search, such as the one a Buy click starts, cannot throw away a big search's pending work.
+Flips.gen = 0
 function Flips.ResetScan()
+    Flips.gen = Flips.gen + 1
     Flips.scan = { results = 0, items = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
         historyFull = 0 }
     Flips.seenThisSearch = {}
@@ -132,15 +134,18 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt)
     return (vendorPending or rInfo == "not enough history") and vWhy or rInfo, vendorPending
 end
 
+-- A pending row is the latest observation of the item (this search's lowest price), never an
+-- older cheaper one, and remembers which search (generation) it belongs to.
 local function addPending(itemID, price, listed)
-    if Flips.pending[itemID] then
-        Flips.pending[itemID].price = math.min(Flips.pending[itemID].price, price)
-        return true
+    local p = Flips.pending[itemID]
+    if not p then
+        if Flips.pendingCount >= Flips.PENDING_MAX then return false end
+        p = {}
+        Flips.pending[itemID] = p
+        Flips.pendingCount = Flips.pendingCount + 1
+        Flips.scan.pending = Flips.scan.pending + 1
     end
-    if Flips.pendingCount >= Flips.PENDING_MAX then return false end
-    Flips.pending[itemID] = { price = price, listed = listed, at = time and time() or 0 }
-    Flips.pendingCount = Flips.pendingCount + 1
-    Flips.scan.pending = Flips.scan.pending + 1
+    p.price, p.listed, p.at, p.gen = price, listed, time and time() or 0, Flips.gen
     return true
 end
 
@@ -196,12 +201,14 @@ function Flips.OnItemInfo(_, itemID, success)
         local deals = {}
         Flips.Evaluate(itemID, p.price, p.listed, Flips.Today(), deals, p.at)
         local v, vWhy = ns.Prices.Vendor(itemID)
-        if v or vWhy ~= "item not cached" then
-            scan.recovered, scan.evaluated = scan.recovered + 1, scan.evaluated + 1
-        else
-            scan.unresolved = scan.unresolved + 1
+        if p.gen == Flips.gen then -- counters describe the current search only
+            if v or vWhy ~= "item not cached" then
+                scan.recovered, scan.evaluated = scan.recovered + 1, scan.evaluated + 1
+            else
+                scan.unresolved = scan.unresolved + 1
+            end
+            scan.deals = scan.deals + #deals
         end
-        scan.deals = scan.deals + #deals
         for _, d in ipairs(deals) do Flips.Alert(d) end
         if #deals > 0 and ns.Changed then ns.Changed("buy") end
     end

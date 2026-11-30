@@ -4,7 +4,8 @@
 -- terms of the GNU General Public License v3 or later. See LICENSE for details.
 --
 -- Engine code: pure, no WoW API calls. Callers pass the day number (days since epoch).
--- Storage per series: two fixed-size rings, d[slot] = day and v[slot] = value, slot = day % size + 1.
+-- Gold series: two fixed-size rings, d[slot] = day and v[slot] = value, slot = day % size + 1.
+-- Price series: a compact string per item (see decode/encode).
 -- Lua 5.1, plain ASCII.
 
 local _, ns = ...
@@ -15,8 +16,8 @@ ns.History = History
 
 History.PRICE_DAYS = 30
 History.GOLD_DAYS = 90
-History.MAX_ITEMS = 750    -- under 1 MB saved at the cap (measured in tests)
-History.EVICT_BATCH = 100  -- evict in batches so a big browse is not O(n) per new item
+History.MAX_ITEMS = 4000   -- worst case (30 days each) about 2 MB saved; typical far less
+History.EVICT_BATCH = 200  -- evict in batches so a big browse is not O(n) per new item
 
 -- Put a value for a day into a series. mode "min" keeps the day's lowest, "last" the latest.
 function History.Put(series, size, day, value, mode)
@@ -56,27 +57,77 @@ local function median(sorted)
     return math.floor((sorted[n / 2] + sorted[n / 2 + 1]) / 2)
 end
 
--- Price observations: lowest ask seen per item per day (from AH browse results or Auctionator).
+-- Price series, compact: { last = day, p = "0:120,1:118,4:130" } where each pair is
+-- (days before `last`):(lowest ask that day). Only observed days are stored, so an item seen on one
+-- day costs a few dozen bytes instead of two 30-slot tables. Kept to the last PRICE_DAYS days.
+local function decode(s)
+    local map = {}
+    if type(s) ~= "table" or type(s.p) ~= "string" or type(s.last) ~= "number" then return map end
+    for o, v in s.p:gmatch("(%d+):(%d+)") do map[s.last - tonumber(o)] = tonumber(v) end
+    return map
+end
+
+local function encode(s, map)
+    local days = {}
+    for day in pairs(map) do
+        if day > s.last - History.PRICE_DAYS then days[#days + 1] = day end
+    end
+    table.sort(days, function(a, b) return a > b end)
+    local parts = {}
+    for i, day in ipairs(days) do parts[i] = (s.last - day) .. ":" .. map[day] end
+    s.p = table.concat(parts, ",")
+end
+
+-- Older ring format (0.2.0 - 0.4.0) to the compact one. Used by the dbVersion 4 migration.
+function History.FromRing(old)
+    local s, map = { last = 0, p = "" }, {}
+    for slot, day in pairs(old.d or {}) do
+        local v = old.v and old.v[slot]
+        if type(day) == "number" and type(v) == "number" then
+            map[day] = v
+            if day > s.last then s.last = day end
+        end
+    end
+    encode(s, map)
+    return s
+end
+
+-- Lowest ask seen per item per day, from AH search results.
 function History.RecordPrice(db, itemID, day, copper)
     if type(copper) ~= "number" or copper <= 0 or copper ~= copper or type(day) ~= "number" then
         return false
     end
+    copper = math.floor(copper)
     local h = db.history
     local s = h.items[itemID]
-    local new = not s
-    if new then
+    if not s then
         if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
             History.Evict(db, day)
             if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
                 return false -- full of items seen today: keep the history we have
             end
         end
-        s = { d = {}, v = {} }
+        s = { last = day, p = "" }
         h.items[itemID] = s
         h.count = h.count + 1
     end
-    History.Put(s, History.PRICE_DAYS, day, copper, "min")
+    if day <= s.last - History.PRICE_DAYS then return true end -- too old to keep
+    local map = decode(s)
+    if map[day] and map[day] <= copper then return true end
+    map[day] = copper
+    if day > s.last then s.last = day end
+    encode(s, map)
     return true
+end
+
+-- An item's observations within the last PRICE_DAYS days up to today, oldest first: { day, price }.
+function History.PricePoints(s, today)
+    local pts = {}
+    for day, v in pairs(decode(s)) do
+        if day <= today and day > today - History.PRICE_DAYS then pts[#pts + 1] = { day, v } end
+    end
+    table.sort(pts, function(a, b) return a[1] < b[1] end)
+    return pts
 end
 
 -- Drop the least recently seen items until back at MAX_ITEMS. Items seen on `today` are never
@@ -102,7 +153,8 @@ end
 -- { median, min, max, days, last, lastDay, change } ; change = last vs median, in percent.
 function History.Stats(db, itemID, today)
     local s = db.history and db.history.items[itemID]
-    local pts = History.Points(s, History.PRICE_DAYS, today)
+    if not s then return nil end
+    local pts = History.PricePoints(s, today)
     if #pts == 0 then return nil end
     local vals = {}
     for i, p in ipairs(pts) do vals[i] = p[2] end

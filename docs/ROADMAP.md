@@ -26,8 +26,9 @@ Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a 
 
 1. [x] #19 Scan coverage: pending item data re-evaluated on arrival; coverage shown. (v0.4.0, check 12)
 2. [x] Buy click: exact Auctionator search for the row. (v0.4.0, check 12)
-3. [~] #20 Sell click: item to cursor for the AH sell slot, suggested price in chat. Prefilling price and
-   duration needs a supported, taint-free path; not built until one is verified. (v0.4.0, check 12)
+3. [~] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13), cursor fallback.
+   Price/duration prefill only via a verified supported path.
+3b. [x] History capacity: compact series, 4000 items (v0.5.0).
 4. [ ] Live depth on Buy: after the click, read the item's listings (commodity unitPrice x quantity) to
    show eligible quantity at or under the max buy price and the exact total. Never from browse totals.
 5. [ ] Capital allocation: spend available gold once across the ranked queue, keep a deposit reserve,

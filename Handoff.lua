@@ -5,8 +5,9 @@
 --
 -- Adapter. Never buys, posts or cancels. Buy rows: search the exact item in Auctionator's
 -- shopping tab (public API MultiSearchExact) with the AH already open. Sell rows recommended for
--- the AH: put that item from your bags on the cursor so you drop it on the AH sell slot and post
--- it yourself. Nothing happens in combat or with the AH closed. Lua 5.1, plain ASCII.
+-- the AH: put that item into the AH's own sell slot (SetPostItem) or, failing that, on the cursor;
+-- you check the price and press Post. Nothing happens in combat or with the AH closed.
+-- Lua 5.1, plain ASCII.
 
 local _, ns = ...
 ns = ns or {}
@@ -56,6 +57,44 @@ function Handoff.Buy(row)
         money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or "relist")
 end
 
+-- One bag slot that still holds this item, tradeable and not locked. Fails closed: if binding or
+-- lock state cannot be read, the slot is not used.
+local function sellableSlot(row)
+    local c = C_Container
+    if type(c) ~= "table" or type(c.GetContainerItemInfo) ~= "function" then return nil, "unknown" end
+    for _, s in ipairs(row.slots or {}) do
+        local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
+        local okI, info = pcall(c.GetContainerItemInfo, s[1], s[2])
+        if ok and id == row.itemID and okI and type(info) == "table" and info.isBound == false
+            and not info.isLocked then
+            return s
+        end
+    end
+    return nil, "gone"
+end
+
+-- Put the item into the AH's own sell slot (Blizzard AuctionHouseFrame:SetPostItem). Returns true
+-- if the call exists and succeeded. You still set the price and press Post.
+local function toSellSlot(s)
+    local ah, IL = rawget(_G, "AuctionHouseFrame"), rawget(_G, "ItemLocation")
+    if type(ah) ~= "table" or type(ah.SetPostItem) ~= "function" or type(IL) ~= "table"
+        or type(IL.CreateFromBagAndSlot) ~= "function" then
+        return false
+    end
+    local okL, loc = pcall(IL.CreateFromBagAndSlot, IL, s[1], s[2])
+    if not okL or not loc then return false end
+    local cah = C_AuctionHouse
+    if type(cah) == "table" and type(cah.IsSellItemValid) == "function" then
+        local okV, valid = pcall(cah.IsSellItemValid, loc, false)
+        if okV and valid == false then return false, "not sellable" end
+    end
+    local ok, err = pcall(ah.SetPostItem, ah, loc)
+    if not ok then ns.Log("handoff: SetPostItem error: %s", tostring(err)) end
+    return ok
+end
+
+local lastClick = { id = nil, at = 0 }
+
 -- Sell row clicked. Returns the message shown (for tests).
 function Handoff.Sell(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
@@ -65,33 +104,36 @@ function Handoff.Sell(row)
     end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end
     if inCombat() then return say("Not in combat.") end
-    local c = C_Container
-    if type(c) ~= "table" or type(c.PickupContainerItem) ~= "function" then
-        return say("Drag %s from your bags to the AH sell slot. Suggested %s each.", name, money(row.unit))
-    end
-    local cursor = rawget(_G, "GetCursorInfo")
-    if type(cursor) == "function" and cursor() then return say("Your cursor is holding something; clear it first.") end
-    -- Revalidate: the slot must still hold this item, tradeable and not locked (sell slot, mail, trade).
-    for _, s in ipairs(row.slots or {}) do
-        local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
-        local info
-        if ok and id == row.itemID and type(c.GetContainerItemInfo) == "function" then
-            local okI, i = pcall(c.GetContainerItemInfo, s[1], s[2])
-            info = okI and type(i) == "table" and i or nil
+    local now = type(rawget(_G, "GetTime")) == "function" and GetTime() or 0
+    if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
+    lastClick.id, lastClick.at = row.itemID, now
+    local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
+        money(math.floor(row.unit * (1 - ns.Deals.AH_CUT))), row.stale and ", price may be stale" or "")
+    local s, why = sellableSlot(row)
+    if not s then
+        ns.Bags.dirty = true
+        ns.Changed("sell")
+        if why == "unknown" then
+            return say("Cannot confirm %s is tradeable; drag it to the AH sell slot yourself. %s.", name, price)
         end
-        if ok and id == row.itemID and not (info and (info.isBound or info.isLocked)) then
-            pcall(c.PickupContainerItem, s[1], s[2])
-            if type(cursor) ~= "function" or cursor() == "item" then
-                return say("%s on your cursor: drop it on the AH sell slot. Suggested %s each (%s after the cut)%s.",
-                    name, money(row.unit), money(math.floor(row.unit * (1 - ns.Deals.AH_CUT))),
-                    row.stale and ", price may be stale" or "")
-            end
-            return say("Could not pick up %s; drag it from your bags.", name)
-        end
+        return say("%s is no longer in your bags, or is bound or locked; the list will refresh.", name)
     end
-    ns.Bags.dirty = true
-    ns.Changed("sell")
-    return say("%s is no longer where it was in your bags (or is locked); the list will refresh.", name)
+    local placed, reason = toSellSlot(s)
+    if placed then
+        return say("%s is in the AH sell slot. %s. Check the price, then press Post.", name, price)
+    end
+    if reason == "not sellable" then return say("The AH says %s cannot be sold there.", name) end
+    -- Fallback: the cursor, only if it is known to be empty and the pickup is confirmed.
+    local c, cursor = C_Container, rawget(_G, "GetCursorInfo")
+    if type(c.PickupContainerItem) ~= "function" or type(cursor) ~= "function" then
+        return say("Drag %s from your bags to the AH sell slot. %s.", name, price)
+    end
+    if cursor() then return say("Your cursor is holding something; clear it first.") end
+    pcall(c.PickupContainerItem, s[1], s[2])
+    if cursor() == "item" then
+        return say("%s on your cursor: drop it on the AH sell slot. %s.", name, price)
+    end
+    return say("Could not pick up %s; drag it from your bags.", name)
 end
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", function() Handoff.ahOpen = true end)

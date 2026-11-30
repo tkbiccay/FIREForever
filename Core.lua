@@ -11,7 +11,7 @@ ns = ns or {}
 _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 
 ns.name = addonName or "FIREForever"
-ns.DB_VERSION = 3
+ns.DB_VERSION = 4
 ns.LOG_MAX = 200
 ns.DEFAULTS = {
     minFlipProfit = 100, -- copper per item before a vendor flip is shown
@@ -129,14 +129,26 @@ end
 -- Schema migrations, oldest first. Each is additive so older addon versions still load the file.
 -- v2 (0.2.0): history = { items = { [itemID] = series }, count }, gold = { [charKey] = series }.
 -- v3 (0.3.0): ledger = { events = { ... }, ids = { [id] = true } } (Ledger.lua).
+-- v4 (0.5.0): price series become compact strings { last, p } (History.lua); old rings converted.
 function ns.Migrate(db)
-    if db.dbVersion < 3 then
-        ns.Log("SavedVariables: migrating dbVersion %d -> 3", db.dbVersion)
-        db.dbVersion = 3
+    local from = db.dbVersion
+    if from < 4 then
+        ns.Log("SavedVariables: migrating dbVersion %d -> 4", from)
+        db.dbVersion = 4
     end
     -- Repair shapes every load: a damaged table must not break the addon.
     if type(db.history) ~= "table" or type(db.history.items) ~= "table" then
         db.history = { items = {}, count = 0 }
+    end
+    if from < 4 and ns.History then
+        local n = 0
+        for id, s in pairs(db.history.items) do
+            if type(s) == "table" and s.d then
+                db.history.items[id] = ns.History.FromRing(s)
+                n = n + 1
+            end
+        end
+        if n > 0 then ns.Log("SavedVariables: converted %d price series to the compact format", n) end
     end
     if type(db.history.count) ~= "number" then
         local n = 0
