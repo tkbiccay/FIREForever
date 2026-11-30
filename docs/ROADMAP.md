@@ -12,6 +12,13 @@ The addon remains usable without the companion or any external service.
 
 Key: `[x]` done, `[ ]` todo, `[v]` needs an in-game check before code can rely on it.
 
+## Current focus (everything else is parked)
+
+Build one vertical slice, Phases 0 to 2 only: verified load, then an Auctionator price,
+then copper maths, then a vendor or flip alert, then you buy and repost. Phases 3 to 5 and
+every external provider, companion and lab item are parked options. Nobody starts them until
+the slice has found a profitable deal in game and the owner says go.
+
 ## Principles
 
 - Evidence first. Every client fact is tagged in docs/forever-api.md. Nothing ships on an
