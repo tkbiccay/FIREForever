@@ -115,3 +115,20 @@ uses `EventRegistry` "BugGrabber.BugGrabbed", not `RegisterCallback`. Hooked tha
 
 Result 2026-11-30 (EventRegistry hook): log showed `error hook installed (BugGrabber callback)` and
 `LUA ERROR: [string "error("FIREForever verify 5")"]:1: FIREForever verify 5`. PASS.
+
+## 6. Prices.lua reads Auctionator and vendor prices
+
+Use the item ID from check 3, then an item that vendors for nothing (a quest item), then a bad ID.
+
+```
+/dump FIREForever.Prices.Auction(2447)
+/dump FIREForever.Prices.AuctionAge(2447)
+/dump FIREForever.Prices.Vendor(2447)
+/dump FIREForever.Prices.Vendor(QUESTITEMID)
+/dump FIREForever.Prices.Auction(0)
+```
+
+Expected: a copper number for the first (or `nil, "no auction price"`), days or a reason for the
+second, the vendor price in copper for the third (`nil, "item not cached"` on a first ask: run it
+again), `nil, "no vendor price"` for the quest item, and `nil, "bad item id"` for the last.
+Compare the third with the sell price on the item tooltip.
