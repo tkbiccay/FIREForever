@@ -110,8 +110,10 @@ end
 -- Live depth: which listings are worth buying. listings: { { unitPrice, quantity }, ... } in any order;
 -- netSell: what one unit brings after costs (vendor price, or relist median after the cut).
 -- Returns { qty, cost, profit, worst, lots = { { unit, qty }, ... } } (cheapest first), qty 0 if none.
-function Deals.Depth(listings, netSell, minProfit)
+-- maxCap (optional): a further ceiling, e.g. the relist discount rule (20% under the median).
+function Deals.Depth(listings, netSell, minProfit, maxCap)
     local maxUnit = Deals.MaxBuy(netSell, minProfit)
+    if maxUnit and maxCap then maxUnit = math.min(maxUnit, maxCap) end
     local r = { qty = 0, cost = 0, profit = 0, lots = {} }
     if not maxUnit or type(listings) ~= "table" then return r end
     local sorted = {}
@@ -135,7 +137,7 @@ end
 -- Spend gold once across competing deals. plans: { { key, kind, lots, netSell }, ... } with lots from
 -- Deals.Depth. Units are bought in order of profit per copper spent (best return first) across all
 -- deals; on a tie vendor flips come first (fixed exit). reserve: copper kept back; relistCapPct: most of
--- the spendable gold one relist item may take.
+-- the spendable gold one relist item may take, counting stock already held (plan.held, copper).
 -- Returns { [key] = { qty, cost, profit } } (only deals that got units), totals { qty, cost, profit, left }.
 function Deals.Allocate(plans, gold, reserve, relistCapPct)
     local spendable = math.max(0, (gold or 0) - (reserve or 0))
@@ -159,7 +161,7 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct)
     for _, l in ipairs(lots) do
         local a = out[l.p.key] or { qty = 0, cost = 0, profit = 0 }
         local budget = left
-        if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost) end
+        if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost - (l.p.held or 0)) end
         local q = math.min(l.qty, math.floor(budget / l.unit))
         if q > 0 then
             a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin

@@ -43,7 +43,14 @@ function Ledger.Add(db, ev)
         local keep = {}
         for i = #L.events - Ledger.MAX_EVENTS + 1, #L.events do keep[#keep + 1] = L.events[i] end
         dropped = #L.events - #keep
-        L.events = keep -- ids stay, so a dropped event is never re-imported
+        L.events = keep
+        -- Ids of events older than the oldest kept one by more than a mail lifetime cannot come back
+        -- from the mailbox, so they are pruned; newer ids stay, so a dropped event is never re-imported.
+        local limit = keep[1].t - 31 * 86400
+        for id in pairs(L.ids) do
+            local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
+            if hour and hour * 3600 < limit then L.ids[id] = nil end
+        end
     end
     Ledger.lastDropped = dropped -- the adapter logs it
     return true
