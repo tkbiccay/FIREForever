@@ -12,6 +12,9 @@
   price and press Post. Falls back to a confirmed cursor pickup. Fails closed when binding, lock or cursor
   state is unknown; respects IsSellItemValid; ignores double clicks.
 - Pending scan rows keep the latest observation and their search generation (ChatGPT review on #21).
+- Independent review applied: history written by an older version after a rollback is merged back on load;
+  a damaged series cannot break the migration; "in the AH sell slot" only after the bag item is confirmed
+  locked, otherwise the cursor fallback; Market rows cached until prices change; pending counts per search.
 
 ## 0.4.0 - 2026-11-30
 

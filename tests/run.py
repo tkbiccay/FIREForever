@@ -1179,7 +1179,17 @@ def test_variant_rows_of_one_item_are_evaluated_once_at_the_lowest_price():
 SELL_SLOT = """
 GetTime = function() return CLOCK or 0 end
 ItemLocation = { CreateFromBagAndSlot = function(self, b, s) return { bag = b, slot = s } end }
-AuctionHouseFrame = { SetPostItem = function(self, loc) POSTED = loc.bag .. ":" .. loc.slot end }
+LOCKED = {}
+AuctionHouseFrame = { SetPostItem = function(self, loc)
+  POSTED = loc.bag .. ":" .. loc.slot
+  if not NO_LOCK then LOCKED[POSTED] = true end
+end }
+local f = C_Container.GetContainerItemInfo
+C_Container.GetContainerItemInfo = function(b, s)
+  local i = f(b, s)
+  if i and LOCKED[b .. ":" .. s] then i.isLocked = true end
+  return i
+end
 """
 
 
@@ -1243,6 +1253,51 @@ def test_sell_click_falls_back_to_a_confirmed_cursor_pickup():
     assert "cursor is holding something" in ns.Handoff.Sell(ah)
     lua.execute("CLOCK = 9 PICKED = nil GetCursorInfo = nil")
     assert "Drag Thing from your bags" in ns.Handoff.Sell(ah) and g.PICKED is None
+
+
+def test_sell_slot_success_is_only_claimed_when_the_item_is_taken():
+    lua, ns, g = handoff_client(SELL_SLOT + "NO_LOCK = true")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ah, _ = sell_rows(ns)
+    msg = ns.Handoff.Sell(ah)
+    assert g.POSTED == "0:1" and "in the AH sell slot" not in msg and "Drag Thing" in msg
+    assert "not confirmed in the sell slot" in " ".join(log_lines(ns))
+
+
+def test_history_written_by_an_older_version_after_rollback_is_merged():
+    lua, ns = new_client("""FIREForeverDB = { dbVersion = 4, loadCount = 1,
+        prices = { count = 1, items = { [42] = { last = 20001, p = "0:450" } } },
+        history = { count = 2, items = { [42] = { d = { [1] = 20002 }, v = { [1] = 400 }, last = 20002 },
+                                        [43] = { d = 5, v = 6 } } } }""")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    s = ns.History.Stats(ns.db, 42, 20002)
+    assert (s.days, s.last) == (2, 400)
+    assert len(list(ns.db.history["items"].values())) == 0     # emptied; damaged 43 skipped, no error
+    assert "converted 1 price series (1 days)" in " ".join(log_lines(ns))
+
+
+def test_market_rows_are_cached_until_a_price_changes():
+    lua, H, db = history_lua()
+    H.RecordPrice(db, 1, 100, 50)
+    same = lua.eval("rawequal")
+    a = H.MarketRows(db, 100)
+    assert same(H.MarketRows(db, 100), a)
+    H.RecordPrice(db, 2, 100, 60)
+    b = H.MarketRows(db, 100)
+    assert not same(b, a) and len(list(b.values())) == 2
+
+
+def test_pending_counts_belong_to_the_search_they_were_seen_in():
+    lua, ns = new_client()
+    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 2 }, minPrice = 100 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # new search: item 1 from search 1
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, False)
+    s = ns.Flips.scan
+    assert (s.pending, s.unresolved) == (1, 0)                       # item 1 not counted in search 2
 
 
 def test_table_row_click_calls_the_view_handler():

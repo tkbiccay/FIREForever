@@ -74,22 +74,22 @@ local function encode(s, map)
     end
     table.sort(days, function(a, b) return a > b end)
     local parts = {}
-    for i, day in ipairs(days) do parts[i] = (s.last - day) .. ":" .. map[day] end
+    for i, day in ipairs(days) do parts[i] = string.format("%d:%d", s.last - day, map[day]) end
     s.p = table.concat(parts, ",")
 end
 
--- Older ring format (0.2.0 - 0.4.0) to the compact one. Used by the dbVersion 4 migration.
-function History.FromRing(old)
-    local s, map = { last = 0, p = "" }, {}
-    for slot, day in pairs(old.d or {}) do
-        local v = old.v and old.v[slot]
-        if type(day) == "number" and type(v) == "number" then
-            map[day] = v
-            if day > s.last then s.last = day end
+-- Merge an older ring series (0.2.0 - 0.4.0, or written by one after a rollback) into db.prices,
+-- keeping the lowest price per day. Returns the number of days merged; a damaged series merges 0.
+function History.MergeRing(db, itemID, old)
+    if type(old) ~= "table" or type(old.d) ~= "table" or type(old.v) ~= "table" then return 0 end
+    local n = 0
+    for slot, day in pairs(old.d) do
+        local v = old.v[slot]
+        if type(day) == "number" and type(v) == "number" and History.RecordPrice(db, itemID, day, v) then
+            n = n + 1
         end
     end
-    encode(s, map)
-    return s
+    return n
 end
 
 -- Lowest ask seen per item per day, from AH search results.
@@ -117,6 +117,7 @@ function History.RecordPrice(db, itemID, day, copper)
     map[day] = copper
     if day > s.last then s.last = day end
     encode(s, map)
+    History.version = (History.version or 0) + 1
     return true
 end
 
@@ -205,10 +206,16 @@ function History.GoldSummary(db, today, span)
         partial = partial }
 end
 
--- Market view rows: stats for every tracked item, most recently seen first.
+-- Market view rows: stats for every tracked item, most recently seen first. Cached until a price
+-- changes or the day rolls over (decoding thousands of series on every redraw would hitch).
+local marketCache
 function History.MarketRows(db, today)
     local rows = {}
     if not (db and db.prices) then return rows end
+    if marketCache and marketCache.db == db and marketCache.version == (History.version or 0)
+        and marketCache.today == today then
+        return marketCache.rows
+    end
     for itemID in pairs(db.prices.items) do
         local s = History.Stats(db, itemID, today)
         if s then
@@ -221,5 +228,6 @@ function History.MarketRows(db, today)
         if a.days ~= b.days then return a.days > b.days end
         return a.itemID < b.itemID
     end)
+    marketCache = { db = db, version = History.version or 0, today = today, rows = rows }
     return rows
 end

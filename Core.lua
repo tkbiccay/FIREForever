@@ -143,25 +143,22 @@ function ns.Migrate(db)
     end
     if type(db.prices) ~= "table" or type(db.prices.items) ~= "table" then
         db.prices = { items = {}, count = 0 }
-        -- v4: move ring series (0.2.0-0.4.0) out of db.history into compact db.prices. db.history stays as
-        -- an empty table so an older version, after a rollback, still loads (and starts history again).
-        if ns.History then
-            local n = 0
-            for id, s in pairs(db.history.items) do
-                if type(s) == "table" and s.d then
-                    db.prices.items[id] = ns.History.FromRing(s)
-                    n = n + 1
-                end
-            end
-            db.prices.count = n
-            if n > 0 then ns.Log("SavedVariables: converted %d price series to the compact format", n) end
-        end
-        db.history = { items = {}, count = 0 }
     end
     if type(db.prices.count) ~= "number" then
         local n = 0
         for _ in pairs(db.prices.items) do n = n + 1 end
         db.prices.count = n
+    end
+    -- v4: ring series in db.history (0.2.0-0.4.0, or written by one after a rollback) are merged into the
+    -- compact db.prices on every load, then db.history is emptied, so an older version still loads.
+    if ns.History and next(db.history.items) then
+        local items, n = 0, 0
+        for id, s in pairs(db.history.items) do
+            local ok, days = pcall(ns.History.MergeRing, db, id, s)
+            if ok and days > 0 then items, n = items + 1, n + days end
+        end
+        ns.Log("SavedVariables: converted %d price series (%d days) to the compact format", items, n)
+        db.history = { items = {}, count = 0 }
     end
     if type(db.gold) ~= "table" then db.gold = {} end
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then

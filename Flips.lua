@@ -98,7 +98,7 @@ function Flips.SweepPending()
         if now - p.at > Flips.PENDING_SECONDS then
             Flips.pending[id] = nil
             Flips.pendingCount = Flips.pendingCount - 1
-            Flips.scan.unresolved = Flips.scan.unresolved + 1
+            if p.gen == Flips.gen then Flips.scan.unresolved = Flips.scan.unresolved + 1 end
         end
     end
 end
@@ -145,6 +145,7 @@ local function addPending(itemID, price, listed)
         Flips.pendingCount = Flips.pendingCount + 1
         Flips.scan.pending = Flips.scan.pending + 1
     end
+    if p.gen and p.gen ~= Flips.gen then Flips.scan.pending = Flips.scan.pending + 1 end -- now this search's
     p.price, p.listed, p.at, p.gen = price, listed, time and time() or 0, Flips.gen
     return true
 end
@@ -196,7 +197,7 @@ function Flips.OnItemInfo(_, itemID, success)
     Flips.pendingCount = Flips.pendingCount - 1
     local scan = Flips.scan
     if success == false or (time and time() or 0) - p.at > Flips.PENDING_SECONDS then
-        scan.unresolved = scan.unresolved + 1
+        if p.gen == Flips.gen then scan.unresolved = scan.unresolved + 1 end
     else
         local deals = {}
         Flips.Evaluate(itemID, p.price, p.listed, Flips.Today(), deals, p.at)

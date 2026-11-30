@@ -89,8 +89,15 @@ local function toSellSlot(s)
         if okV and valid == false then return false, "not sellable" end
     end
     local ok, err = pcall(ah.SetPostItem, ah, loc)
-    if not ok then ns.Log("handoff: SetPostItem error: %s", tostring(err)) end
-    return ok
+    if not ok then
+        ns.Log("handoff: SetPostItem error: %s", tostring(err))
+        return false
+    end
+    -- Confirm: an item taken into the sell slot is locked in the bag. Unconfirmed = not placed.
+    local okI, info = pcall(C_Container.GetContainerItemInfo, s[1], s[2])
+    if okI and type(info) == "table" and info.isLocked then return true end
+    ns.Log("handoff: SetPostItem returned but the item is not locked: not confirmed in the sell slot")
+    return false
 end
 
 local lastClick = { id = nil, at = 0 }
@@ -104,9 +111,11 @@ function Handoff.Sell(row)
     end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end
     if inCombat() then return say("Not in combat.") end
-    local now = type(rawget(_G, "GetTime")) == "function" and GetTime() or 0
-    if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
-    lastClick.id, lastClick.at = row.itemID, now
+    if type(rawget(_G, "GetTime")) == "function" then
+        local now = GetTime()
+        if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
+        lastClick.id, lastClick.at = row.itemID, now
+    end
     local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
         money(math.floor(row.unit * (1 - ns.Deals.AH_CUT))), row.stale and ", price may be stale" or "")
     local s, why = sellableSlot(row)
