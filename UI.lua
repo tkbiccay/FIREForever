@@ -206,7 +206,7 @@ local function color(fs, c) fs:SetTextColor(c[1], c[2], c[3], c[4]) end
 ---------------------------------------------------------------------------
 -- Views
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Sell", "Market", "Settings" }
+local views, order = {}, { "Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings" }
 
 local function note(parent, text)
     local fs = UI.Text(parent, "GameFontDisableSmall", C.dim)
@@ -257,8 +257,7 @@ views.Overview = function(content)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("TOPLEFT", 0, -2 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")
-    foot:SetText("Realised P&L and ROI arrive with the transaction ledger. "
-        .. "Figures marked est. are estimates from current prices, not results.")
+
 
     function v.Refresh()
         local gold = GetMoney and GetMoney()
@@ -291,6 +290,18 @@ views.Overview = function(content)
         cards.sell.value:SetText(money(ah + vendor) .. " est.")
         cards.sell.sub:SetText(string.format("AH %s, vendor %s.  %d to hold, %d without a price.",
             money(ah), money(vendor), hold, unpriced.count))
+
+        local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
+        if rep.sales > 0 or rep.buys > 0 then
+            foot:SetText(string.format("Realised profit, 7 days: %s%s from %d sales (ROI %s). est. = estimate "
+                .. "from current prices, not a result.", rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales,
+                rep.roi and (rep.roi .. "%") or "n/a"))
+            color(foot, rep.profit >= 0 and C.good or C.bad)
+        else
+            foot:SetText("No AH sales recorded yet: open your mailbox after AH activity and Reports fills in. "
+                .. "est. = estimate from current prices, not a result.")
+            color(foot, C.dim)
+        end
 
         local tracked = ns.db and ns.db.history and ns.db.history.count or 0
         cards.data.title:SetText("MARKET DATA  >")
@@ -425,6 +436,115 @@ views.Market = function(content)
     return v
 end
 
+-- Per-item value for open stock: fresh Auctionator, else 30-day median of AH-search lows.
+local function unitValue(itemID, today)
+    if not itemID then return nil end
+    local ah = ns.Prices.Auction(itemID)
+    local age = ah and ns.Prices.AuctionAge(itemID)
+    if ah and age and age <= ns.Setting("staleDays") then return ah, "Auctionator" end
+    local s = ns.db.history and ns.History.Stats(ns.db, itemID, today)
+    if s and s.days >= ns.Flips.MIN_DAYS then return s.median, s.days .. "d median" end
+    return nil
+end
+
+local function ledgerItemCell(r, e)
+    local id = e.itemID or ns.Prices.IDFromName(e.item)
+    if id then
+        itemCell(r, id)
+    else
+        r.cells[1]:SetText(e.item)
+    end
+end
+
+views.Portfolio = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    local head = note(v, "")
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Qty", 44, "RIGHT" }, { "Cost", 80, "RIGHT" },
+        { "Value est.", 80, "RIGHT" }, { "If sold est.", 90, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -32)
+    tbl:SetPoint("BOTTOMRIGHT")
+    function v.Refresh()
+        local today = ns.Flips.Today()
+        local rows, cost, value, unvalued = ns.Ledger.OpenLots(ns.db), 0, 0, 0
+        for _, l in ipairs(rows) do
+            local id = l.itemID or ns.Prices.IDFromName(l.item)
+            local unit, source = unitValue(id, today)
+            l.value = unit and unit * l.qty or nil
+            l.net = unit and (math.floor(unit * (1 - ns.Deals.AH_CUT)) * l.qty - l.cost) or nil
+            l.source = source
+            cost = cost + l.cost
+            if l.value then value = value + l.value else unvalued = unvalued + 1 end
+        end
+        head:SetText(string.format("Stock bought on the AH and not yet sold: cost %s, value est. %s%s. "
+            .. "If sold = value after the 5%% cut minus cost.", money(cost), money(value),
+            unvalued > 0 and string.format(" (%d items without a price)", unvalued) or ""))
+        tbl:SetData(rows, function(r, l)
+            ledgerItemCell(r, l)
+            r.cells[2]:SetText(l.qty)
+            r.cells[3]:SetText(money(l.cost))
+            r.cells[4]:SetText(l.value and money(l.value) or "no price")
+            if not l.value then color(r.cells[4], C.dim) end
+            if l.net then
+                r.cells[5]:SetText((l.net >= 0 and "+" or "") .. money(l.net))
+                color(r.cells[5], l.net >= 0 and C.good or C.bad)
+            end
+            r.tip = l.source and ("Value from " .. l.source .. ".") or "No fresh price for this item."
+        end, "Nothing held from recorded purchases. Purchases are recorded from AH invoice mail.")
+    end
+    return v
+end
+
+views.Reports = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    local period = 7
+    local buttons = {}
+    for i, p in ipairs({ { 7, "7 days" }, { 30, "30 days" }, { 0, "All" } }) do
+        local b = UI.Button(v, p[2], 64, 18, function()
+            period = p[1]
+            ns.Changed("ledger")
+        end)
+        b:SetPoint("TOPLEFT", (i - 1) * 70, 0)
+        buttons[p[1]] = b
+    end
+    local lines = {}
+    for i = 1, 3 do
+        lines[i] = UI.Text(v, i == 1 and "GameFontNormal" or "GameFontHighlightSmall", i == 1 and C.text or C.dim)
+        lines[i]:SetPoint("TOPLEFT", 0, -24 - (i - 1) * 18)
+        lines[i]:SetPoint("RIGHT", v, "RIGHT")
+    end
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Type", 44 }, { "Qty", 40, "RIGHT" },
+        { "Amount", 80, "RIGHT" }, { "When", 90, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -84)
+    tbl:SetPoint("BOTTOMRIGHT")
+    function v.Refresh()
+        for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
+        local fromT = period > 0 and (time() - period * 86400) or nil
+        local r = ns.Ledger.Report(ns.db, fromT, nil)
+        lines[1]:SetText(string.format("Realised profit %s%s   |   ROI %s   |   %d sales",
+            r.profit >= 0 and "+" or "", money(r.profit), r.roi and (r.roi .. "%") or "n/a", r.sales))
+        color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
+        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut paid %s.  Bought %d times for %s.",
+            money(r.proceeds), money(r.cogs), money(r.fees), r.buys, money(r.spent)))
+        lines[3]:SetText(r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
+            .. "proceeds (not counted as profit).", r.unknownUnits, money(r.unknownProceeds))
+            or "Every sale in this period is matched to a recorded purchase (first in, first out).")
+        tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
+            ledgerItemCell(row, e)
+            row.cells[2]:SetText(e.kind == "buy" and "Buy" or "Sale")
+            color(row.cells[2], e.kind == "buy" and C.dim or C.accent)
+            row.cells[3]:SetText(e.qty)
+            row.cells[4]:SetText(money(e.kind == "buy" and e.gross or (e.gross - e.fee)))
+            row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
+            row.tip = e.kind == "sell" and string.format("Sold for %s, AH cut %s.", money(e.gross), money(e.fee))
+                or nil
+        end, "No AH purchases or sales recorded yet. Open your mailbox after AH activity: "
+            .. "FIREForever reads the invoices.")
+    end
+    return v
+end
+
 views.Settings = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
@@ -490,10 +610,12 @@ end
 local frame, built, current = nil, {}, "Overview"
 -- Which data kinds each view shows; a view redraws only when one of them changed.
 local NEEDS = {
-    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true },
+    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true },
     Buy = { buy = true, settings = true, item = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Market = { market = true, item = true },
+    Portfolio = { ledger = true, item = true, market = true, settings = true },
+    Reports = { ledger = true, item = true },
     Settings = { settings = true },
 }
 local pending = {}

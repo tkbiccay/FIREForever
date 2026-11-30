@@ -11,7 +11,7 @@ ns = ns or {}
 _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 
 ns.name = addonName or "FIREForever"
-ns.DB_VERSION = 2
+ns.DB_VERSION = 3
 ns.LOG_MAX = 200
 ns.DEFAULTS = {
     minFlipProfit = 100, -- copper per item before a vendor flip is shown
@@ -128,10 +128,11 @@ end
 ---------------------------------------------------------------------------
 -- Schema migrations, oldest first. Each is additive so older addon versions still load the file.
 -- v2 (0.2.0): history = { items = { [itemID] = series }, count }, gold = { [charKey] = series }.
+-- v3 (0.3.0): ledger = { events = { ... }, ids = { [id] = true } } (Ledger.lua).
 function ns.Migrate(db)
-    if db.dbVersion < 2 then
-        ns.Log("SavedVariables: migrating dbVersion %d -> 2", db.dbVersion)
-        db.dbVersion = 2
+    if db.dbVersion < 3 then
+        ns.Log("SavedVariables: migrating dbVersion %d -> 3", db.dbVersion)
+        db.dbVersion = 3
     end
     -- Repair shapes every load: a damaged table must not break the addon.
     if type(db.history) ~= "table" or type(db.history.items) ~= "table" then
@@ -143,6 +144,9 @@ function ns.Migrate(db)
         db.history.count = n
     end
     if type(db.gold) ~= "table" then db.gold = {} end
+    if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
+        db.ledger = { events = {}, ids = {} }
+    end
     if type(db.ui) ~= "table" or type(db.ui.w) ~= "number" or type(db.ui.h) ~= "number" then db.ui = nil end
 end
 

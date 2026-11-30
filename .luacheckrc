@@ -14,4 +14,5 @@ read_globals = {
     "BugGrabber", "EventRegistry",
     "UIParent", "GameTooltip", "UISpecialFrames", "GetMoney",
     "UnitGUID", "UnitName", "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID",
+    "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem",
 }

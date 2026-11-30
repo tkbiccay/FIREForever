@@ -211,3 +211,19 @@ Relist, Hold and vendor flips compare `minPrice` from AH search results with per
    size and price as the AH window shows them.
 
 First attempt 2026-11-30: manual `/dump` gave no output (no results loaded). Replaced by unitcheck.
+
+Result 2026-11-30: item 2589 browse minPrice=18 totalQuantity=34659; commodity listing 1 unitPrice=18
+quantity=20. PASS: per item.
+
+## 11. Ledger from AH mail (v0.3.0)
+
+After at least one AH sale or purchase has mailed you an invoice (open the mail once so the client loads
+it; FIREForever never opens mail itself):
+
+```
+/fireforever debug log
+```
+
+Send the `mail raw invoice:` lines and the `mail: N new ledger entries ...` line. For one sale, also
+send what the mail itself says: item, quantity, sale price, AH cut. Then open Reports: the sale is listed,
+and Realised profit counts it only if FIREForever also recorded the purchase.

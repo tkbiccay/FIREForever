@@ -137,7 +137,7 @@ No external service required for normal in-game use.
 - [parked] Bootstrap useful available 7/30/90-day history (and 180/365-day history where justified, permitted and
       available); normalise and deduplicate overlapping upstream feeds. Preserve provenance,
       distinguish bid/ask/sale/inferred trade, show gaps and stale data, quarantine conflicts.
-- [ ] Establish a minimal personal purchase/sale/expense ledger schema now, before trading
+- [x] (v0.3.0) Establish a minimal personal purchase/sale/expense ledger schema now, before trading
       advice ships. Keep personal records separate from external market snapshots.
 
 ## Phase 2: find the money (P0, alert-only)
@@ -158,7 +158,7 @@ No external service required for normal in-game use.
 
 ## Phase 3: learn from results (P0 ledger; P1 reporting)
 
-- [ ] Sales ledger from auction mail (sold, expired, cancelled). Read-only. Mail text and
+- [~] Sales ledger from auction mail (v0.3.0: sold and bought; expired/cancelled and lost deposits next). Read-only. Mail text and
       return values are unverified on Forever, so this starts with a probe.
 - [ ] Profit per item, sell-through and time to sell, fed back into the flip thresholds.
 - [ ] Weekly in-game summary.

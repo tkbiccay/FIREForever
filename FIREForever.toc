@@ -2,7 +2,7 @@
 ## Title: FIREForever
 ## Notes: Personal auction-house helper for World of Warcraft: Forever. Read-only, alert-only.
 ## Author: tkbiccay
-## Version: 0.2.0
+## Version: 0.3.0
 ## SavedVariables: FIREForeverDB
 ## OptionalDeps: Auctionator
 
@@ -14,8 +14,10 @@ Money.lua
 Prices.lua
 Deals.lua
 History.lua
+Ledger.lua
 SelfTest.lua
 Flips.lua
 Merchant.lua
+Mail.lua
 Bags.lua
 UI.lua
