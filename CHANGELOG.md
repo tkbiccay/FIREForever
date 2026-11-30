@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Error capture: hook current BugGrabber via `EventRegistry` "BugGrabber.BugGrabbed".
+
 - Error capture: confirm `seterrorhandler` took; fall back to BugGrabber's `BugGrabber_BugGrabbed` callback (check 5 failed with BugSack installed). Check 4 passed.
 
 - verify.md: check 2 passed, the addon loads on Forever 1.60.1 after a client restart.

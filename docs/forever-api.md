@@ -72,4 +72,6 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | A changed .toc needs a full client restart; `/reload` alone did not load the addon after the Interface fix. (The same restart also moved `## Interface` to line 1, so which change mattered is not isolated.) | [in-game] | 2026-11-30 | 2 |
 | `C_AddOns.GetAddOnMetadata(name, "Version")` reads the .toc `## Version:`. | Unverified | 2026-11-30 | 2 |
 | `geterrorhandler` / `seterrorhandler` exist and see every Lua error. With BugSack/BugGrabber installed, a handler set via `seterrorhandler` saw no `/run error(...)`. | [in-game] | 2026-11-30 | 5 |
-| BugGrabber blocks `seterrorhandler`; `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)` delivers each error as a table with `.message`. | Unverified | 2026-11-30 | 5 |
+| BugGrabber blocks `seterrorhandler` (`geterrorhandler() == ours` was false; its source replaces `seterrorhandler` with a no-op). | [in-game] | 2026-11-30 | 5 |
+| Installed BugGrabber has no `RegisterCallback`; it fires `EventRegistry:TriggerEvent("BugGrabber.BugGrabbed", tostring(errorObject))`, and `BugGrabber:GetErrorByID(id)` returns the error table with `.message`. | [addon] | 2026-11-30 | 5 |
+| Older BugGrabber used `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)`; kept as a fallback. | Unverified | 2026-11-30 | - |

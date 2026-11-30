@@ -166,6 +166,22 @@ def test_blocked_seterrorhandler_falls_back_to_buggrabber():
     assert any("LUA ERROR: boom2" in l for l in log_lines(ns))
 
 
+def test_blocked_seterrorhandler_uses_buggrabber_eventregistry():
+    # Shape read from BugGrabber.lua on the Forever install: EventRegistry "BugGrabber.BugGrabbed"
+    # with a tostring(errorObject) ID, resolved by BugGrabber:GetErrorByID.
+    lua, ns = _client_with(BLOCKED_HANDLER + """
+        local errs = { { message = "boom3" } }
+        BugGrabber = { GetErrorByID = function(self, id)
+            for _, e in ipairs(errs) do if tostring(e) == id then return e end end end }
+        ERR_ID = tostring(errs[1])
+        EventRegistry = { RegisterCallback = function(self, event, fn, owner)
+            ER_EVENT = event ER_FN = fn ER_OWNER = owner end }""")
+    assert any("installed (BugGrabber callback)" in l for l in log_lines(ns))
+    assert lua.globals().ER_EVENT == "BugGrabber.BugGrabbed"
+    lua.execute("ER_FN(ER_OWNER, ERR_ID)")
+    assert any("LUA ERROR: boom3" in l for l in log_lines(ns)), log_lines(ns)
+
+
 def test_blocked_seterrorhandler_without_buggrabber_says_so():
     lua, ns = _client_with(BLOCKED_HANDLER)
     assert any("none available" in l for l in log_lines(ns))

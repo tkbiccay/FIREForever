@@ -50,7 +50,25 @@ end
 -- BugGrabber may block seterrorhandler; then use its BugGrabber_BugGrabbed callback.
 local function hookBugGrabber()
     local bg = BugGrabber
-    if type(bg) ~= "table" or type(bg.RegisterCallback) ~= "function" then
+    if type(bg) ~= "table" then
+        return false
+    end
+    -- Current BugGrabber: EventRegistry "BugGrabber.BugGrabbed" passes a table ID.
+    if type(EventRegistry) == "table" and type(EventRegistry.RegisterCallback) == "function"
+        and type(bg.GetErrorByID) == "function" then
+        local ok, err = pcall(EventRegistry.RegisterCallback, EventRegistry, "BugGrabber.BugGrabbed",
+            function(_, tableID)
+                local okGet, bug = pcall(bg.GetErrorByID, bg, tableID)
+                local msg = okGet and type(bug) == "table" and bug.message or tableID
+                ns.Log("LUA ERROR: %s", tostring(msg))
+            end, ns)
+        if ok then
+            return true
+        end
+        ns.Log("error hook: EventRegistry callback failed: %s", tostring(err))
+    end
+    -- Older BugGrabber: CallbackHandler "BugGrabber_BugGrabbed".
+    if type(bg.RegisterCallback) ~= "function" then
         return false
     end
     local ok, err = pcall(bg.RegisterCallback, ns, "BugGrabber_BugGrabbed", function(_, bug)
