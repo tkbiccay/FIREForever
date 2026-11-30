@@ -1,0 +1,53 @@
+# FIREForever design
+
+Read this before adding any file. The aim is the smallest addon that finds gold.
+
+## Shape: engine in the middle, thin adapters around it
+
+- **Engine** (pure Lua, no WoW globals): Money.lua (copper text), History.lua (price ring
+  maths), Deals.lua (flip, vendor and repost rules). Tested offline.
+- **Adapters** (touch the WoW client): Core.lua (events, saved data, slash commands, log),
+  Prices.lua (Auctionator reader and client item info), UI.lua later (one small frame).
+- **Rule:** engine files never call the WoW API, and adapters never hold business rules.
+  If a rule needs a frame, the design is wrong.
+
+## Data stays small
+
+- Record only watched items. Never mirror Auctionator's database.
+- Per item, keep roughly 30 daily lows as compact number arrays. Cap the watchlist.
+- Target: FIREForeverDB under 1 MB at the cap. A test should measure it once History exists.
+- Settings are a handful of numbers. No options panel until a setting is changed weekly.
+- The saved schema has a dbVersion. A change to it needs a migration and a test.
+
+## Anti-bloat rules
+
+- No libraries (Ace, LibStub and the like) unless a feature cannot work without one. The PR
+  must say why.
+- Soft budget: about 1500 lines of addon Lua until in-game results justify more. Going over
+  needs a reason in the PR.
+- No minimap button, localisation or options UI until there is a real need.
+- No abstraction until its second use. No setting for a thing with one sensible value.
+- A feature must be expected to find or save gold. Phase 3 and 4 only get built if Phase 2
+  results show the need.
+- Delete code that no feature uses.
+
+## Adding a feature
+
+Roadmap item, then branch from main, then the engine function and its test first, then the
+adapter, then a PR (one feature, roughly 300 changed lines at most), then CI green, then the
+in-game check in docs/verify.md, then merge.
+
+## Working with several AI tools (Claude Code, Codex, ChatGPT)
+
+- One rulebook: CLAUDE.md. AGENTS.md only points to it, so the rules cannot drift apart.
+- One task per tool per branch. Name branches area/short-name. Never two tools on the same
+  file or branch at once. Rebase on main before opening a PR.
+- Shared files (CHANGELOG.md, docs/forever-api.md, docs/verify.md) are append-only. Edit only
+  your own lines to avoid merge conflicts.
+- A different tool reviews each PR than the one that wrote it, and you merge it. CI must pass.
+  Nobody pushes to main.
+- A fact only becomes `[in-game]` in docs/forever-api.md when the owner has pasted the real
+  in-game output.
+- A chat tool without repo access (ChatGPT, for example) is for ideas and drafts. Its output
+  reaches the repo only as a PR from an agent that can run the tests.
+- Keep prompts short: name the files, ask for a diff, not a rewrite.
