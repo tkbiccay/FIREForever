@@ -47,20 +47,63 @@ end
 
 -- Record every Lua error, then hand it on to whatever handler was there
 -- (Blizzard's, BugGrabber, ...) so normal error display is unchanged.
-local function installErrorHook()
-    if not (geterrorhandler and seterrorhandler) then
-        ns.Log("error hook: geterrorhandler/seterrorhandler missing, Lua errors not captured")
-        return
+-- BugGrabber may block seterrorhandler; then use its BugGrabber_BugGrabbed callback.
+local function hookBugGrabber()
+    local bg = BugGrabber
+    if type(bg) ~= "table" then
+        return false
     end
-    local previous = geterrorhandler()
-    ns.errorHandler = function(err, ...)
-        ns.Log("LUA ERROR: %s", tostring(err))
-        if previous then
-            return previous(err, ...)
+    -- Current BugGrabber: EventRegistry "BugGrabber.BugGrabbed" passes a table ID.
+    if type(EventRegistry) == "table" and type(EventRegistry.RegisterCallback) == "function"
+        and type(bg.GetErrorByID) == "function" then
+        local ok, err = pcall(EventRegistry.RegisterCallback, EventRegistry, "BugGrabber.BugGrabbed",
+            function(_, tableID)
+                local okGet, bug = pcall(bg.GetErrorByID, bg, tableID)
+                local msg = okGet and type(bug) == "table" and bug.message or tableID
+                ns.Log("LUA ERROR: %s", tostring(msg))
+            end, ns)
+        if ok then
+            return true
         end
+        ns.Log("error hook: EventRegistry callback failed: %s", tostring(err))
     end
-    seterrorhandler(ns.errorHandler)
-    ns.Log("error hook installed")
+    -- Older BugGrabber: CallbackHandler "BugGrabber_BugGrabbed".
+    if type(bg.RegisterCallback) ~= "function" then
+        return false
+    end
+    local ok, err = pcall(bg.RegisterCallback, ns, "BugGrabber_BugGrabbed", function(_, bug)
+        local msg = type(bug) == "table" and bug.message or bug
+        ns.Log("LUA ERROR: %s", tostring(msg))
+    end)
+    if not ok then
+        ns.Log("error hook: BugGrabber.RegisterCallback failed: %s", tostring(err))
+    end
+    return ok
+end
+
+local function installErrorHook()
+    if geterrorhandler and seterrorhandler then
+        local previous = geterrorhandler()
+        ns.errorHandler = function(err, ...)
+            ns.Log("LUA ERROR: %s", tostring(err))
+            if previous then
+                return previous(err, ...)
+            end
+        end
+        seterrorhandler(ns.errorHandler)
+        if geterrorhandler() == ns.errorHandler then
+            ns.errorHookMode = "seterrorhandler"
+            ns.Log("error hook installed (seterrorhandler)")
+            return
+        end
+        ns.Log("error hook: seterrorhandler did not take (another addon owns it)")
+    end
+    if hookBugGrabber() then
+        ns.errorHookMode = "buggrabber"
+        ns.Log("error hook installed (BugGrabber callback)")
+    else
+        ns.Log("error hook: none available, Lua errors not captured")
+    end
 end
 
 ---------------------------------------------------------------------------

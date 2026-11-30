@@ -1,10 +1,14 @@
 # In-game verification checks
 
 Things that cannot be tested offline. Run them in the Forever client chat box, in order,
-and report the actual output for each number. When a check passes, update the matching
+and report the actual output for each number.
+
+**Type or paste one command per chat line and press Enter after each.** Pasting several
+lines at once joins them into one line and `/dump` fails with `'<eof>' expected`. When a check passes, update the matching
 fact in [forever-api.md](forever-api.md) to `[in-game]` with the date.
 
-Before you start: deploy with `deploy.ps1`, then log in. Until the `## Interface:` line in
+Before you start: deploy with `deploy.ps1`, then **fully exit and restart the game** if the .toc changed
+(`/reload` does not re-read .toc files), then log in. Until the `## Interface:` line in
 `FIREForever.toc` is set, enable "Load out of date AddOns" on the character-select AddOns screen,
 or FIREForever will not load.
 
@@ -34,18 +38,27 @@ Value `[4]` is a number between 16000 and 16999.
 
 Report: all four values. Value `[4]` goes into the `## Interface:` line of the .toc.
 
+Result 2026-11-30: `"1.60.1", "71139", "Nov 24 2026", 16001, "", " "`. PASS, .toc set to 16001.
+
 ## 2. Addon loaded, slash command and metadata
 
 ```
+/dump C_AddOns.GetAddOnInfo("FIREForever")
 /dump C_AddOns.IsAddOnLoaded("FIREForever")
 /dump FIREForever.version
 /fireforever
 ```
 
 Expected:
-- first command: `[1]=true`
-- second: `"0.0.1"`
-- third: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
+- first command: `[1]="FIREForever"`, `[2]="FIREForever"` (title), notes, then `[4]=true` (loadable) and
+  `[5]` empty or nil. If `[5]` is a word like `"INTERFACE_VERSION"`, `"DISABLED"` or `"DEP_MISSING"`,
+  that is why it did not load: report it and stop here.
+- second: `[1]=true`
+- third: `"0.0.1"`
+- fourth: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
+
+Result 2026-11-30 (after a full client restart): GetAddOnInfo `"FIREForever", "FIREForever", "<notes>", true, "", "INSECURE"`;
+IsAddOnLoaded `true, true`; `/fireforever` printed the help. PASS. `FIREForever.version` not yet run.
 
 ## 3. Auctionator price for one item
 
@@ -68,6 +81,9 @@ Expected:
 
 Report: all four outputs, plus the item ID and what Auctionator's own tooltip shows for it.
 
+Result 2026-11-30, item 2447: `true`; `true, 90`; `false, "...Internal.lua:2: Contact the maintainer of FIREForever
+to resolve this problem. Details: Usage Auctionator.API.v1.GetAuctionPriceByItemID(string, number)"`; `"function"`. PASS.
+
 ## 4. SavedVariables load counter across two /reload
 
 ```
@@ -88,6 +104,8 @@ Then:
 Expected: lines including `SavedVariables: dbVersion=1 loadCount=<N+2>`,
 `loaded v0.0.1, interface <the value from check 1>`, `error hook installed`, and no `LUA ERROR` lines.
 
+Result 2026-11-30: loadCount 1, 2, 3; log showed `loadCount=3`, `interface 16001`. PASS.
+
 ## 5. Lua errors reach the debug log
 
 ```
@@ -95,17 +113,32 @@ Expected: lines including `SavedVariables: dbVersion=1 loadCount=<N+2>`,
 /fireforever debug log
 ```
 
-Expected: the normal error display (popup or BugSack) still appears, and the log's last
-entry contains `LUA ERROR:` and `FIREForever verify 5`.
+```
+/dump geterrorhandler() == FIREForever.errorHandler
+```
+
+Expected: the normal error display (popup or BugSack) still appears; the log contains a line
+`error hook installed (seterrorhandler)` or `error hook installed (BugGrabber callback)`, and its last
+entry contains `LUA ERROR:` and `FIREForever verify 5`. The `/dump` shows `true` or `false`: report it
+(false means another addon, probably BugGrabber, owns the error handler).
+
+Result 2026-11-30 (v0.0.1, BugSack installed): no `LUA ERROR` entry. FAIL. Likely cause: BugGrabber
+blocks `seterrorhandler`. Fixed with a BugGrabber callback fallback; re-run.
+
+Result 2026-11-30 (callback fallback v1): `false`; log said `none available`. FAIL. Installed BugGrabber
+uses `EventRegistry` "BugGrabber.BugGrabbed", not `RegisterCallback`. Hooked that; re-run.
+
+Result 2026-11-30 (EventRegistry hook): log showed `error hook installed (BugGrabber callback)` and
+`LUA ERROR: [string "error("FIREForever verify 5")"]:1: FIREForever verify 5`. PASS.
 
 ## 6. Prices.lua reads Auctionator and vendor prices
 
 Use the item ID from check 3, then an item that vendors for nothing (a quest item), then a bad ID.
 
 ```
-/dump FIREForever.Prices.Auction(ITEMID)
-/dump FIREForever.Prices.AuctionAge(ITEMID)
-/dump FIREForever.Prices.Vendor(ITEMID)
+/dump FIREForever.Prices.Auction(2447)
+/dump FIREForever.Prices.AuctionAge(2447)
+/dump FIREForever.Prices.Vendor(2447)
 /dump FIREForever.Prices.Vendor(QUESTITEMID)
 /dump FIREForever.Prices.Auction(0)
 ```

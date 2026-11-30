@@ -11,4 +11,5 @@ globals = {
 read_globals = {
     "Auctionator", "C_AddOns", "C_AuctionHouse", "C_Container", "C_Item",
     "CreateFrame", "GetBuildInfo", "date", "time", "geterrorhandler", "seterrorhandler",
+    "BugGrabber", "EventRegistry",
 }

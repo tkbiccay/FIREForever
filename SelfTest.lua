@@ -59,10 +59,16 @@ end }
 
 checks[#checks + 1] = { "errorhook", function()
     if type(geterrorhandler) ~= "function" then return "FAIL", "geterrorhandler missing" end
-    if ns.errorHandler and geterrorhandler() == ns.errorHandler then
-        return "PASS", "our handler is active"
+    if ns.errorHookMode == "seterrorhandler" and geterrorhandler() == ns.errorHandler then
+        return "PASS", "our error handler is active"
     end
-    return "FAIL", "another addon replaced the error handler after us"
+    if ns.errorHookMode == "buggrabber" then
+        return "PASS", "errors captured via BugGrabber callback"
+    end
+    if ns.errorHookMode == "seterrorhandler" then
+        return "FAIL", "another addon replaced the error handler after us"
+    end
+    return "FAIL", "no error hook installed"
 end }
 
 checks[#checks + 1] = { "auctionator", function()

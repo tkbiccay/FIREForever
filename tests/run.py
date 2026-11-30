@@ -66,7 +66,9 @@ def test_sources_are_ascii():
 def test_toc_lists_existing_files_and_savedvariables():
     text = TOC.read_text(encoding="ascii")
     assert "## SavedVariables: FIREForeverDB" in text
-    assert re.search(r"^## Interface:", text, re.M), "Interface line missing"
+    m = re.search(r"^## Interface:\s*(\d+)\s*$", text, re.M)
+    assert m, "Interface line missing or not a number"
+    assert 16000 <= int(m.group(1)) < 17000, f"Interface {m.group(1)} is not a Forever 16xxx number"
     for name in toc_files():
         assert (ROOT / name).is_file(), f"{name} listed in .toc but missing"
 
@@ -139,6 +141,57 @@ def test_lua_errors_are_logged_and_passed_on():
     lua.execute("geterrorhandler()('boom')")
     assert any("LUA ERROR: boom" in line for line in log_lines(ns))
     assert lua.globals().PREV_CALLS[1] == "boom"
+
+
+def _client_with(setup):
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((TESTS / "wow_stub.lua").read_text(encoding="ascii"))
+    lua.execute(setup)
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Core.lua").read_text(encoding="ascii"), "@Core.lua")("FIREForever", ns)
+    return lua, ns
+
+
+BLOCKED_HANDLER = "STUB.errorhandler = function() end seterrorhandler = function() end"
+
+
+def test_blocked_seterrorhandler_falls_back_to_buggrabber():
+    lua, ns = _client_with(BLOCKED_HANDLER + """
+        BugGrabber = { RegisterCallback = function(target, event, fn) BG_EVENT = event BG_FN = fn end }""")
+    lines = log_lines(ns)
+    assert any("did not take" in l for l in lines), lines
+    assert any("installed (BugGrabber callback)" in l for l in lines), lines
+    assert lua.globals().BG_EVENT == "BugGrabber_BugGrabbed"
+    lua.execute('BG_FN("BugGrabber_BugGrabbed", { message = "boom2" })')
+    assert any("LUA ERROR: boom2" in l for l in log_lines(ns))
+
+
+def test_blocked_seterrorhandler_uses_buggrabber_eventregistry():
+    # Shape read from BugGrabber.lua on the Forever install: EventRegistry "BugGrabber.BugGrabbed"
+    # with a tostring(errorObject) ID, resolved by BugGrabber:GetErrorByID.
+    lua, ns = _client_with(BLOCKED_HANDLER + """
+        local errs = { { message = "boom3" } }
+        BugGrabber = { GetErrorByID = function(self, id)
+            for _, e in ipairs(errs) do if tostring(e) == id then return e end end end }
+        ERR_ID = tostring(errs[1])
+        EventRegistry = { RegisterCallback = function(self, event, fn, owner)
+            ER_EVENT = event ER_FN = fn ER_OWNER = owner end }""")
+    assert any("installed (BugGrabber callback)" in l for l in log_lines(ns))
+    assert lua.globals().ER_EVENT == "BugGrabber.BugGrabbed"
+    lua.execute("ER_FN(ER_OWNER, ERR_ID)")
+    assert any("LUA ERROR: boom3" in l for l in log_lines(ns)), log_lines(ns)
+
+
+def test_blocked_seterrorhandler_without_buggrabber_says_so():
+    lua, ns = _client_with(BLOCKED_HANDLER)
+    assert any("none available" in l for l in log_lines(ns))
+
+
+def test_buggrabber_register_error_is_logged_not_raised():
+    lua, ns = _client_with(BLOCKED_HANDLER + ' BugGrabber = { RegisterCallback = function() error("nope") end }')
+    lines = log_lines(ns)
+    assert any("RegisterCallback failed" in l for l in lines), lines
+    assert any("none available" in l for l in lines), lines
 
 
 def test_log_is_capped():
@@ -365,6 +418,17 @@ def test_selftest_detects_replaced_error_handler():
     lua.execute("seterrorhandler(function() end)")
     report, failed = ns.SelfTest.Run()
     assert "FAIL errorhook:" in report and failed == 1
+
+
+def test_selftest_passes_errorhook_with_buggrabber():
+    # As on the owner's client: BugGrabber blocks seterrorhandler, we hook its EventRegistry event.
+    pre = BLOCKED_HANDLER + """
+        BugGrabber = { GetErrorByID = function() return nil end }
+        EventRegistry = { RegisterCallback = function() end }"""
+    lua, ns = selftest_client(GAME_OK, pre)
+    report, failed = ns.SelfTest.Run()
+    assert "PASS errorhook: errors captured via BugGrabber callback" in report, report
+    assert failed == 0, report
 
 
 def test_selftest_slash_command_prints_report():

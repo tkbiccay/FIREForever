@@ -47,6 +47,9 @@ Not published. Correctness and in-game verification matter more than polish.
 
 ## Workflow
 
+- Follow [AGENTS.md](AGENTS.md) for the shared ChatGPT / Claude / optional Codex workflow.
+  Check open work and current revisions before editing; coordinate ownership and handoffs in GitHub.
+
 - Tests: `py -3 tests/run.py` (embedded Lua 5.1 via `lupa`, with a stand-in for the WoW client). Run before every commit.
   New logic ships with tests. Keep pricing math pure (no frames) so it is testable.
 - Deploy: `deploy.ps1 -Path "<WoW folder>\<flavor>\Interface\AddOns"` copies only the addon files into `...\AddOns\FIREForever`; then `/reload`.
