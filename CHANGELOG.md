@@ -11,6 +11,9 @@
 - Reports tab: realised profit, ROI, proceeds, cost, AH cut, purchases for 7 days / 30 days / all, and
   the transaction list. Portfolio tab: stock bought and not yet sold, at cost and at an estimated value.
 - Overview shows realised profit over 7 days.
+- Independent accounting review applied: identical trades in one hour stay separate; amount paid = bid;
+  sale time set before its invoice; implausible quantities and imprecise mail ages are refused, not
+  guessed; Reports states the FIFO assumption and that lost deposits are not included yet.
 - Check 10 passed: AH search prices are per item (commodities).
 - Saved data: dbVersion 3 (adds ledger). Rollback: 0.2.0 loads it and ignores the ledger.
 

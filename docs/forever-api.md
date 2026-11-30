@@ -95,4 +95,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetInboxInvoiceInfo(i)` returns `invoiceType ("buyer"/"seller"/"seller_temp_invoice"), itemName, playerName, bid, buyout, deposit, consignment, moneyDelay, etherealCut, count` for AH mail the client has loaded. Mail.lua relies on positions 1-7 and 10. | Unverified | 2026-11-30 | 11 |
 | `GetInboxHeaderInfo(i)` 7th return is `daysLeft`; AH mail lasts 30 days. Used for a stable arrival time. | Unverified | 2026-11-30 | 11 |
 | `GetInboxItem(i, 1)` returns `name, itemID, texture, count` for a buyer invoice's attachment. | Unverified | 2026-11-30 | 11 |
-| Seller invoice: sale price is `bid` (or `buyout` when bid is 0) and `consignment` is the AH cut. | Unverified | 2026-11-30 | 11 |
+| Invoice amount paid/received is `bid` for buyer and seller invoices (`buyout` only if bid is 0); `consignment` is the AH cut. | Unverified | 2026-11-30 | 11 |
+| `daysLeft` is fractional (needed for a stable arrival time); a sale's invoice arrives about 1 hour after the sale. | Unverified | 2026-11-30 | 11 |

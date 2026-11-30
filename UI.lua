@@ -515,8 +515,9 @@ views.Reports = function(content)
         lines[i]:SetPoint("RIGHT", v, "RIGHT")
     end
     local tbl = UI.Table(v, { { "Item", 170 }, { "Type", 44 }, { "Qty", 40, "RIGHT" },
-        { "Amount", 80, "RIGHT" }, { "When", 90, "RIGHT" } })
-    tbl:SetPoint("TOPLEFT", 0, -84)
+        { "Amount", 80, "RIGHT" }, { "When (est.)", 90, "RIGHT" } })
+    lines[3]:SetWordWrap(true)
+    tbl:SetPoint("TOPLEFT", 0, -96)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
@@ -527,9 +528,10 @@ views.Reports = function(content)
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
         lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut paid %s.  Bought %d times for %s.",
             money(r.proceeds), money(r.cogs), money(r.fees), r.buys, money(r.spent)))
-        lines[3]:SetText(r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
-            .. "proceeds (not counted as profit).", r.unknownUnits, money(r.unknownProceeds))
-            or "Every sale in this period is matched to a recorded purchase (first in, first out).")
+        lines[3]:SetText((r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
+            .. "proceeds (not profit). ", r.unknownUnits, money(r.unknownProceeds)) or "")
+            .. "Sales are matched to your AH purchases first in, first out, so farmed or crafted stock of "
+            .. "the same item counts against them. Lost deposits are not included yet.")
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
             row.cells[2]:SetText(e.kind == "buy" and "Buy" or "Sale")

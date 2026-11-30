@@ -227,3 +227,7 @@ it; FIREForever never opens mail itself):
 Send the `mail raw invoice:` lines and the `mail: N new ledger entries ...` line. For one sale, also
 send what the mail itself says: item, quantity, sale price, AH cut. Then open Reports: the sale is listed,
 and Realised profit counts it only if FIREForever also recorded the purchase.
+
+Also report: whether `daysLeft=` in the raw lines has decimals, and whether a mailbox addon (Postal,
+TSM mail, auto-loot mail) takes AH mail before you look at it (FIREForever can only read mail the
+client still holds).

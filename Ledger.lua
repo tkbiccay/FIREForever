@@ -34,6 +34,7 @@ function Ledger.Add(db, ev)
     L.events[#L.events + 1] = { id = ev.id, t = ev.t, kind = ev.kind, item = ev.item, itemID = ev.itemID,
         qty = ev.qty, gross = ev.gross, fee = ev.fee or 0 }
     L.ids[ev.id] = true
+    local dropped = 0
     if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then
         table.sort(L.events, function(a, b)
             if a.t ~= b.t then return a.t < b.t end
@@ -41,8 +42,10 @@ function Ledger.Add(db, ev)
         end)
         local keep = {}
         for i = #L.events - Ledger.MAX_EVENTS + 1, #L.events do keep[#keep + 1] = L.events[i] end
+        dropped = #L.events - #keep
         L.events = keep -- ids stay, so a dropped event is never re-imported
     end
+    Ledger.lastDropped = dropped -- the adapter logs it
     return true
 end
 

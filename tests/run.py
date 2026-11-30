@@ -913,10 +913,10 @@ def mail_client(inbox_lua):
 INBOX = """
 MAIL = {
   { days = 29.5, inv = { "seller", "Linen Cloth", "Buyer", 360, 360, 30, 18, 0, 0, 20 } },
-  { days = 28.0, inv = { "buyer", "Linen Cloth", "Seller", 0, 200, 0, 0, 0, 0, 20 }, attach = { "Linen Cloth", 2589, nil, 20 } },
-  { days = 27.0, inv = { "seller_temp_invoice", "Linen Cloth", "X", 1, 1, 0, 0 } },
-  { days = 26.0 },                                                   -- not an invoice
-  { days = 25.0, inv = { "seller", "Silk", "Y", 500, 500, 0, 25 } },  -- no count: quantity unknown
+  { days = 28.3, inv = { "buyer", "Linen Cloth", "Seller", 200, 250, 0, 0, 0, 0, 20 }, attach = { "Linen Cloth", 2589, nil, 20 } },
+  { days = 27.2, inv = { "seller_temp_invoice", "Linen Cloth", "X", 1, 1, 0, 0 } },
+  { days = 26.2 },                                                   -- not an invoice
+  { days = 25.2, inv = { "seller", "Silk", "Y", 500, 500, 0, 25 } },  -- no count: quantity unknown
 }
 GetInboxNumItems = function() return #MAIL end
 GetInboxHeaderInfo = function(i) return nil, nil, "Auction House", "subj", 0, 0, MAIL[i].days end
@@ -946,6 +946,55 @@ def test_mail_same_mail_across_an_hour_boundary_is_not_duplicated():
     lua.execute("time = function() return 1000000 + 1810 end MAIL[1].days = MAIL[1].days - 20 / 86400")
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")
     assert len(list(ns.db.ledger.events.values())) == 2
+
+
+def test_mail_identical_trades_in_one_hour_stay_separate():
+    lua, ns = mail_client("""
+MAIL = {}
+for i = 1, 5 do MAIL[i] = { days = 29.5, inv = { "seller", "Linen Cloth", nil, 360, 360, 30, 18, 0, 0, 20 } } end
+GetInboxNumItems = function() return #MAIL end
+GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv) end
+""")
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert len(list(ns.db.ledger.events.values())) == 5
+
+
+def test_mail_rejects_imprecise_age_and_implausible_quantities():
+    lua, ns = mail_client("""
+MAIL = {
+  { days = 29, inv = { "seller", "A", "p", 100, 100, 0, 5, 0, 0, 1 } },                  -- whole days
+  { days = 29.5, inv = { "seller", "B", "p", 100, 100, 0, 5, 3600, 0, 3600 } },          -- qty 3600
+  { days = 29.5, inv = { "buyer", "C", "p", 100, 100, 0, 0, 0, 0, 5 }, attach = { "C", 7, nil, 4 } },
+}
+GetInboxNumItems = function() return #MAIL end
+GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv) end
+GetInboxItem = function(i) if MAIL[i].attach then return unpack(MAIL[i].attach) end end
+""")
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert len(list(ns.db.ledger.events.values())) == 0
+    log = " ".join(log_lines(ns))
+    for why in ("mail age not precise=1", "quantity unknown=1", "quantity mismatch=1"):
+        assert why in log, log
+
+
+def test_mail_sale_time_is_before_its_invoice_arrives():
+    lua, ns = mail_client(INBOX)
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    ev = {e.kind: e.t for e in ns.db.ledger.events.values()}
+    hour = round((1000000 - 0.5 * 86400) / 3600)
+    assert ev["sell"] == hour * 3600 - 3600
+
+
+def test_ledger_reports_how_many_events_it_dropped():
+    lua, L, db, add = ledger_lua()
+    L.MAX_EVENTS, L.DROP_BATCH = 2, 1
+    for i in range(4):
+        add(id="e%d" % i, t=i, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.lastDropped == 2
 
 
 def test_mail_without_inbox_api_is_logged():
