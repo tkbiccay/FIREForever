@@ -1,0 +1,27 @@
+# WoW client data: SavedVariables hold character names and prices. Never commit.
+WTF/
+SavedVariables/
+FIREForeverDB*.lua
+*.lua.bak
+*.lua.old
+Logs/
+Errors/
+*.zip
+
+# Secrets
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS / editors
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
