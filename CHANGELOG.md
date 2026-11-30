@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Money.lua: `ns.Money.Format(copper)` gives "1g 23s 45c" text, "no price" for
+  anything that is not a finite number. Pure engine code with offline tests.
 - Scaffold: FIREForever.toc (Interface number still TODO), Core.lua with namespace,
   SavedVariables (`FIREForeverDB`, load counter), event dispatch, debug log with Lua error
   capture, and `/fireforever debug log`.

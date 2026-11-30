@@ -156,6 +156,45 @@ def test_log_survives_bad_format():
     assert log_lines(ns)[-1].endswith("%d broken")
 
 
+def money_lua():
+    """Money.lua alone in a strict state: no stub, and reading an undefined global is an error."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Money.lua").read_text(encoding="ascii"), "@Money.lua")("FIREForever", ns)
+    return ns.Money
+
+
+def test_money_format_values():
+    fmt = money_lua().Format
+    cases = {
+        0: "0c", 1: "1c", 99: "99c", 100: "1s", 101: "1s 1c", 9999: "99s 99c",
+        10000: "1g", 10001: "1g 1c", 10100: "1g 1s", 12345: "1g 23s 45c",
+        123456789: "12345g 67s 89c", -12345: "-1g 23s 45c", -1: "-1c",
+    }
+    for copper, text in cases.items():
+        assert fmt(copper) == text, (copper, fmt(copper), text)
+
+
+def test_money_format_rounds_to_nearest_copper():
+    fmt = money_lua().Format
+    assert fmt(0.4) == "0c" and fmt(-0.4) == "0c"
+    assert fmt(0.5) == "1c" and fmt(1234.4) == "12s 34c"
+
+
+def test_money_format_never_invents_a_price():
+    fmt = money_lua().Format
+    for bad in (None, "x", True, float("nan"), float("inf"), float("-inf")):
+        assert fmt(bad) == "no price", bad
+
+
+def test_money_is_pure_engine_code():
+    # money_lua() loads Money.lua with no WoW stub and errors on any undefined global.
+    assert money_lua().Format(12345) == "1g 23s 45c"
+    lua, ns = new_client()
+    assert ns.Money.Format(12345) == "1g 23s 45c"
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
