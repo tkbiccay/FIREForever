@@ -10,7 +10,8 @@ own the intelligence, strategy and results. A separate desktop companion may col
 analyse permitted market data while WoW is closed, preparing advice for the next session.
 The addon remains usable without the companion or any external service.
 
-Key: `[x]` done, `[ ]` todo, `[v]` needs an in-game check before code can rely on it.
+Key: `[x]` done, `[ ]` todo, `[v]` needs an in-game check before code can rely on it,
+`[parked]` not started until the owner says go (see Current focus).
 
 ## Current focus (everything else is parked)
 
@@ -127,13 +128,13 @@ No external service required for normal in-game use.
 - [ ] Define versioned provider, observation and transaction schemas before implementing integrations.
       Use integer copper, item/variant identity, market/ruleset/region (faction only if applicable),
       observed and ingested timestamps, source, snapshot ID, price type, quantity and coverage.
-- [ ] Start with Auctionator/local observations. Discover permitted external historical feeds;
+- [parked] Start with Auctionator/local observations. Discover permitted external historical feeds;
       implement the first external adapter only when a useful consumer and import contract exist.
       Verify Forever support, market mapping, freshness, credentials, rate limits, redistribution,
       attribution and retention rights before enabling any provider. Candidate research only:
       Blizzard Developer API, AHledger, TK Auction House, AuctionHouse.fyi, Grimlight's Depot,
       Forever AH. Do not assume availability or a licence from public access.
-- [ ] Bootstrap useful available 7/30/90-day history (and 180/365-day history where justified, permitted and
+- [parked] Bootstrap useful available 7/30/90-day history (and 180/365-day history where justified, permitted and
       available); normalise and deduplicate overlapping upstream feeds. Preserve provenance,
       distinguish bid/ask/sale/inferred trade, show gaps and stale data, quarantine conflicts.
 - [ ] Establish a minimal personal purchase/sale/expense ledger schema now, before trading
