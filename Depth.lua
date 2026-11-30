@@ -32,7 +32,7 @@ end
 
 -- Store depth for both deal kinds of an item from listings read just now. Empty listings (none left,
 -- or an error) still replace older depth, so a quote that vanished cannot stay in the plan.
-local function apply(itemID, listings, full, own, ownUnknown, source)
+local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
     local minProfit, changed = ns.Flips.MinProfit(), false
     for _, kind in ipairs({ "vendor", "relist" }) do
         local d = ns.Flips.found[kind .. ":" .. itemID]
@@ -41,12 +41,17 @@ local function apply(itemID, listings, full, own, ownUnknown, source)
             local depth = ns.Deals.Depth(listings, net, minProfit, Depth.MaxCap(d))
             depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
             depth.own, depth.ownUnknown, depth.net, depth.source = own, ownUnknown, net, source
+            depth.unreadable = unreadable or 0
+            if depth.unreadable > 0 then depth.partial = true end
             d.depth, changed = depth, true
             local maxUnit = math.min(ns.Deals.MaxBuy(net, minProfit) or 0, Depth.MaxCap(d) or math.huge)
             ns.Log("depth: %s %d (%s): %d units at or under %s, cost %s, profit %s%s%s", kind, itemID, source,
                 depth.qty, ns.Money.Format(maxUnit),
                 ns.Money.Format(depth.cost), ns.Money.Format(depth.profit), depth.partial and " (partial list)" or "",
                 ownUnknown and " (own auctions unknown: not planned)" or "")
+            if depth.unreadable > 0 then
+                ns.Log("depth: %d %s listing rows unreadable (missing price or quantity)", depth.unreadable, source)
+            end
         end
     end
     if changed then ns.Changed("buy") end
@@ -66,14 +71,17 @@ function Depth.OnCommodityResults(_, itemID)
     if not hasDeal(itemID) then return end
     local okN, n = pcall(ah.GetNumCommoditySearchResults, itemID)
     n = okN and tonumber(n) or 0
-    local listings, own, ownUnknown = {}, 0, false
+    local listings, own, ownUnknown, bad = {}, 0, false, 0
     for i = 1, math.min(n, Depth.MAX_LISTINGS) do
         local ok, info = pcall(ah.GetCommoditySearchResultInfo, itemID, i)
-        if ok and type(info) == "table" then
-            local q = tonumber(info.quantity) or 0
+        local q = ok and type(info) == "table" and tonumber(info.quantity)
+        local price = ok and type(info) == "table" and tonumber(info.unitPrice)
+        if q and price then
             local mine = tonumber(info.numOwnerItems) -- your own units are not for sale to you
             if mine then own = own + mine else ownUnknown = true end
-            listings[#listings + 1] = { unitPrice = info.unitPrice, quantity = q - (mine or 0) }
+            listings[#listings + 1] = { unitPrice = price, quantity = q - (mine or 0) }
+        else
+            bad = bad + 1
         end
     end
     local full = okN and n <= Depth.MAX_LISTINGS and type(ah.HasFullCommoditySearchResults) == "function"
@@ -81,7 +89,7 @@ function Depth.OnCommodityResults(_, itemID)
         local okF, f = pcall(ah.HasFullCommoditySearchResults, itemID)
         full = okF and f and true or false
     end
-    apply(itemID, listings, full, own, ownUnknown, "commodity")
+    apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
 end
 
 -- Gear and other non-commodity items: only single-item listings are used (price per item is then the
@@ -93,21 +101,34 @@ function Depth.OnItemResults(_, itemKey)
         return
     end
     if not hasDeal(itemID) then return end
+    -- Gear variants (item level, suffix) are different items: only the deal's own variant counts.
+    for _, kind in ipairs({ "vendor", "relist" }) do
+        local d = ns.Flips.found[kind .. ":" .. itemID]
+        local k = d and d.itemKey
+        if type(k) == "table" and ((k.itemLevel or 0) ~= (itemKey.itemLevel or 0)
+            or (k.itemSuffix or 0) ~= (itemKey.itemSuffix or 0)) then
+            ns.Log("depth: item %d listings are for another variant than the deal: ignored", itemID)
+            return
+        end
+    end
     local okN, n = pcall(ah.GetNumItemSearchResults, itemKey)
     n = okN and tonumber(n) or 0
-    local listings, own, ownUnknown, multi = {}, 0, false, 0
+    local listings, own, ownUnknown, multi, bad = {}, 0, false, 0, 0
     for i = 1, math.min(n, Depth.MAX_LISTINGS) do
         local ok, info = pcall(ah.GetItemSearchResultInfo, itemKey, i)
-        if ok and type(info) == "table" then
+        local q = ok and type(info) == "table" and tonumber(info.quantity)
+        if not q then
+            bad = bad + 1
+        else
             local mine = info.containsOwnerItem
             if mine == nil then ownUnknown = true end
             if mine == true then
-                own = own + (tonumber(info.quantity) or 1)
-            elseif tonumber(info.quantity) == 1 and (tonumber(info.buyoutAmount) or 0) > 0 then
+                own = own + q
+            elseif q == 1 and (tonumber(info.buyoutAmount) or 0) > 0 then
                 listings[#listings + 1] = { unitPrice = info.buyoutAmount, quantity = 1 }
-            elseif tonumber(info.quantity) and info.quantity > 1 then
+            elseif q > 1 then
                 multi = multi + 1
-            end
+            end -- q == 1 without a buyout: bid-only, not buyable now
         end
     end
     local full = okN and n <= Depth.MAX_LISTINGS and multi == 0 and type(ah.HasFullItemSearchResults) == "function"
@@ -115,7 +136,7 @@ function Depth.OnItemResults(_, itemKey)
         local okF, f = pcall(ah.HasFullItemSearchResults, itemKey)
         full = okF and f and true or false
     end
-    apply(itemID, listings, full, own, ownUnknown, multi > 0 and (multi .. " stacked listings skipped") or "item")
+    apply(itemID, listings, full, own, ownUnknown, multi > 0 and (multi .. " stacked listings skipped") or "item", bad)
 end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
@@ -143,16 +164,20 @@ function Depth.Plan(rows, gold)
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
         -- Unknown own auctions: the count may include your own listings, so it is shown, not planned.
-        if d and Depth.Fresh(d) and not d.depth.ownUnknown then
+        local readable = d and d.depth and not (d.depth.qty == 0 and (d.depth.unreadable or 0) > 0)
+        if d and Depth.Fresh(d) and not d.depth.ownUnknown and readable then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
             local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinProfit(), Depth.MaxCap(d))
             if depth.qty > 0 then
+                -- Exposure already taken: tradeable copies in bags plus your own auctions, at resale value.
                 local held = 0
                 if r.kind == "relist" then
-                    for _, e in ipairs(ns.Bags and ns.Bags.items or {}) do
-                        if e.itemID == d.itemID then held = held + e.count * d.buy end
+                    local units = d.depth.own or 0
+                    for _, e in ipairs(ns.Bags and ns.Bags.Get() or {}) do
+                        if e.itemID == d.itemID and not e.bound then units = units + e.count end
                     end
+                    held = units * math.max(d.buy, net)
                 end
                 plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held }
             end

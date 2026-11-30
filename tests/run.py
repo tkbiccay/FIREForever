@@ -1512,6 +1512,40 @@ def test_ledger_prunes_ids_only_beyond_a_mail_lifetime():
     assert "buy|A|p|1|1|0#1" not in ids and "buy|A|p|1|1|960#1" in ids, ids
 
 
+def test_history_eviction_prefers_dead_then_thin_history_over_price():
+    lua, H, db = history_lua()
+    H.MAX_ITEMS, H.EVICT_BATCH = 3, 1
+    H.RecordPrice(db, 1, 10, 999999)                      # expensive but unseen for 40 days: dead
+    for d in range(41, 50):
+        H.RecordPrice(db, 2, d, 300)                      # cheap commodity, 9 days of data
+    H.RecordPrice(db, 3, 50, 50000)                       # expensive, seen once
+    H.RecordPrice(db, 4, 50, 40000)                       # expensive, seen once
+    H.RecordPrice(db, 5, 50, 60000)                       # full: evict 1 (dead) -> 2,3,4 + 5
+    kept = sorted(k for k in db.prices["items"].keys())
+    assert kept == [2, 3, 4, 5], kept
+    H.RecordPrice(db, 6, 50, 70000)                       # evict thinnest+cheapest: 4 (40000, 1 day)
+    kept = sorted(k for k in db.prices["items"].keys())
+    assert kept == [2, 3, 5, 6], kept                     # the 9-day cheap commodity survives
+
+
+def test_gear_depth_ignores_other_variants_and_unreadable_rows_are_not_planned():
+    lua, ns = flips_client("""{ { itemKey = { itemID = 100, itemLevel = 20 }, minPrice = 100 } }""")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("""
+C_AuctionHouse.GetNumItemSearchResults = function() return 1 end
+C_AuctionHouse.GetItemSearchResultInfo = function() return { buyoutAmount = 100, quantity = 1, containsOwnerItem = false } end""")
+    g.STUB.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 100, itemLevel = 25 }"))
+    assert ns.Flips.found["vendor:100"].depth is None
+    assert "another variant" in log_lines(ns)[-1]
+    lua.execute("C_AuctionHouse.GetItemSearchResultInfo = function() return { price = 1 } end")
+    g.STUB.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 100, itemLevel = 20 }"))
+    d = ns.Flips.found["vendor:100"].depth
+    assert d.qty == 0 and d.unreadable == 1 and d.partial is True
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
+    assert tot.qty == 0 and "unreadable" in " ".join(log_lines(ns))
+
+
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)

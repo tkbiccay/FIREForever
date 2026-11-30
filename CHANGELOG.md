@@ -10,6 +10,10 @@
   per-item minimum profit on a relist.
 - Live depth for gear: single-item listings (buyout = price per item); stacked gear listings are skipped and
   marked partial.
+- Independent review applied: eviction drops items unseen for 30 days first, then those with the fewest days
+  of data, then the cheapest; unreadable listing rows mark depth partial and an all-unreadable read is not
+  planned; gear depth only for the deal's own variant; held exposure = tradeable bag copies plus own
+  auctions at resale value.
 - ChatGPT v0.6.0 review: vanished/empty listings clear old depth; depth with unknown own auctions is shown but
   not planned; unknown completeness is partial; relist max buy keeps the 20% discount rule; the relist cap counts
   stock already held; ledger ids older than a mail lifetime beyond the oldest kept event are pruned.

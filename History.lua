@@ -104,7 +104,7 @@ function History.RecordPrice(db, itemID, day, copper, protected)
     local s = h.items[itemID]
     if not s then
         if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
-            History.Evict(db, protected)
+            History.Evict(db, protected, day)
             if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
                 return false -- everything left is protected
             end
@@ -133,22 +133,33 @@ function History.PricePoints(s, today)
     return pts
 end
 
--- Drop items until back at MAX_ITEMS, cheapest latest price first (oldest first on a tie), never a
--- protected one. A full Auctionator scan shows 8000+ items; the valuable ones are where a relist can
--- clear the minimum profit per item, so those are the ones worth a month of history.
+-- Drop items until back at MAX_ITEMS, never a protected one. Order: items not seen for PRICE_DAYS
+-- first (their history is unusable), then fewest days observed (a month of data on a commodity is worth
+-- more than one sighting of an expensive item), then cheapest latest price, then oldest.
 local function latest(s)
     return tonumber(type(s.p) == "string" and s.p:match("^0:(%d+)")) or 0
 end
 
-function History.Evict(db, protected)
+local function daysObserved(s)
+    if type(s.p) ~= "string" or s.p == "" then return 0 end
+    local _, commas = s.p:gsub(",", ",")
+    return commas + 1
+end
+
+function History.Evict(db, protected, today)
     local h, cand, n = db.prices, {}, 0
+    today = today or 0
     for id, s in pairs(h.items) do
         n = n + 1
-        if not (protected and protected[id]) then cand[#cand + 1] = { id, latest(s), s.last or 0 } end
+        if not (protected and protected[id]) then
+            local dead = (s.last or 0) <= today - History.PRICE_DAYS
+            cand[#cand + 1] = { id, dead and 0 or 1, dead and 0 or daysObserved(s), latest(s), s.last or 0 }
+        end
     end
     table.sort(cand, function(a, b)
-        if a[2] ~= b[2] then return a[2] < b[2] end
-        if a[3] ~= b[3] then return a[3] < b[3] end
+        for k = 2, 5 do
+            if a[k] ~= b[k] then return a[k] < b[k] end
+        end
         return a[1] < b[1]
     end)
     local drop = math.max(0, math.min(#cand, n - History.MAX_ITEMS))

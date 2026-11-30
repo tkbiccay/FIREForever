@@ -108,14 +108,14 @@ end
 -- Evaluate one observed listing (itemID at minPrice). Appends new/changed deals to `deals`.
 -- Returns the skip reason (nil when a deal was found) and whether the vendor check still waits for
 -- item data. seenAt: when the listing was observed (default now).
-function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt)
+function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey)
     local db, minProfit = ns.db, Flips.MinProfit()
     local vendor, venWhy = ns.Prices.Vendor(itemID)
     local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, minProfit)
     vWhy = (not vendor and venWhy) or vWhy
     if profit then
         if Flips.Add({ kind = "vendor", itemID = itemID, buy = minPrice, sellAt = vendor,
-            profit = profit, listed = listed }, seenAt) then
+            profit = profit, listed = listed, itemKey = itemKey }, seenAt) then
             deals[#deals + 1] = Flips.found["vendor:" .. itemID]
         end
     elseif venWhy ~= "item not cached" then
@@ -125,7 +125,7 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt)
     local rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
     if rProfit and not profit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
-            profit = rProfit, listed = listed, days = stats.days }, seenAt) then
+            profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
         end
     else
@@ -187,7 +187,7 @@ function Flips.Check(results, today)
                 scan.historyFull = scan.historyFull + 1
             end
             local vendorPending
-            why, vendorPending = Flips.Evaluate(itemID, r.minPrice, r.totalQuantity, today, deals)
+            why, vendorPending = Flips.Evaluate(itemID, r.minPrice, r.totalQuantity, today, deals, nil, r.itemKey)
             if vendorPending then
                 if not addPending(itemID, r.minPrice, r.totalQuantity) then why = "pending list full" end
             else

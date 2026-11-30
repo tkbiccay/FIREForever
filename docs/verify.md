@@ -281,3 +281,5 @@ Full restart (new file). Needs at least one Vendor or Relist row in Buy (search 
 3. Settings: set Gold reserve to most of your gold: the plan shrinks or shows `no gold`.
 4. (0.6.1) Gear works too: click a gear Vendor/Relist row; the depth line says `(item)` or
    `(N stacked listings skipped)`. If it says `own auctions unknown: not planned`, report it.
+   Also report any `listing rows unreadable` or `another variant than the deal` lines. If every gear depth
+   line says `own auctions unknown`, Forever lacks `containsOwnerItem` and gear never enters the plan.
