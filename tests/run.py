@@ -66,7 +66,9 @@ def test_sources_are_ascii():
 def test_toc_lists_existing_files_and_savedvariables():
     text = TOC.read_text(encoding="ascii")
     assert "## SavedVariables: FIREForeverDB" in text
-    assert re.search(r"^## Interface:", text, re.M), "Interface line missing"
+    m = re.search(r"^## Interface:\s*(\d+)\s*$", text, re.M)
+    assert m, "Interface line missing or not a number"
+    assert 16000 <= int(m.group(1)) < 17000, f"Interface {m.group(1)} is not a Forever 16xxx number"
     for name in toc_files():
         assert (ROOT / name).is_file(), f"{name} listed in .toc but missing"
 

@@ -20,7 +20,8 @@ Those notes say to verify them before relying on them, so every one starts as `U
 | Fact | Tag | Since | Check |
 |---|---|---|---|
 | Addon Lua is 5.1: no `goto`, no `//`, no bitwise operators. | Unverified | 2026-11-30 | - |
-| Forever reports interface 16xxx: `select(4, GetBuildInfo())` is in `[16000, 17000)`. | Unverified | 2026-11-30 | 1 |
+| Forever reports interface 16xxx: `select(4, GetBuildInfo())` is in `[16000, 17000)`. Seen: 16001 on 1.60.1 build 71139 (Nov 24 2026). | [in-game] | 2026-11-30 | 1 |
+| `GetBuildInfo()` returns 6 values on Forever; `[5]=""`, `[6]=" "` (meaning unknown). | [in-game] | 2026-11-30 | 1 |
 | Forever-only files can be gated in the .toc with `file.lua [AllowLoadGameType camelot]`. | Unverified | 2026-11-30 | - |
 | A `_Camelot.toc` suffixed .toc takes precedence over the plain .toc on Forever. | Unverified | 2026-11-30 | - |
 | Many classic globals are removed; use `C_Item.GetItemInfo`, `C_Container.*`, `C_AddOns.*`, `C_Spell.GetSpellInfo`. | Unverified | 2026-11-30 | 2 (`C_AddOns` only) |

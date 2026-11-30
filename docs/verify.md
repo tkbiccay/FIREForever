@@ -1,7 +1,10 @@
 # In-game verification checks
 
 Things that cannot be tested offline. Run them in the Forever client chat box, in order,
-and report the actual output for each number. When a check passes, update the matching
+and report the actual output for each number.
+
+**Type or paste one command per chat line and press Enter after each.** Pasting several
+lines at once joins them into one line and `/dump` fails with `'<eof>' expected`. When a check passes, update the matching
 fact in [forever-api.md](forever-api.md) to `[in-game]` with the date.
 
 Before you start: deploy with `deploy.ps1`, then log in. Until the `## Interface:` line in
@@ -19,18 +22,24 @@ Value `[4]` is a number between 16000 and 16999.
 
 Report: all four values. Value `[4]` goes into the `## Interface:` line of the .toc.
 
+Result 2026-11-30: `"1.60.1", "71139", "Nov 24 2026", 16001, "", " "`. PASS, .toc set to 16001.
+
 ## 2. Addon loaded, slash command and metadata
 
 ```
+/dump C_AddOns.GetAddOnInfo("FIREForever")
 /dump C_AddOns.IsAddOnLoaded("FIREForever")
 /dump FIREForever.version
 /fireforever
 ```
 
 Expected:
-- first command: `[1]=true`
-- second: `"0.0.1"`
-- third: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
+- first command: `[1]="FIREForever"`, `[2]="FIREForever"` (title), notes, then `[4]=true` (loadable) and
+  `[5]` empty or nil. If `[5]` is a word like `"INTERFACE_VERSION"`, `"DISABLED"` or `"DEP_MISSING"`,
+  that is why it did not load: report it and stop here.
+- second: `[1]=true`
+- third: `"0.0.1"`
+- fourth: chat lines starting `FIREForever: commands:` and listing `/fireforever debug log`.
 
 ## 3. Auctionator price for one item
 
