@@ -108,9 +108,9 @@ No external service required for normal in-game use.
 
 ## Phase 0: verify the platform (you, in game)
 
-- [v] docs/verify.md checks 1 to 5: build number, addon loads, Auctionator price call,
+- [x] docs/verify.md checks 1 to 5 (passed 2026-11-30, client 1.60.1, interface 16001): build number, addon loads, Auctionator price call,
       SavedVariables counter across reloads, Lua error capture.
-- [v] Probe what Auctionator exposes: its price table, how much history it keeps, the age call.
+- [v] Probe what Auctionator exposes: its price table and how much history it keeps. (Age call exists: done.)
 - [v] Probe a browse query on Forever: what a result holds (price, quantity).
 - [v] Probe owned auctions (needed for repost advice).
 - [v] Probe vendor sell price through C_Item.GetItemInfo.
