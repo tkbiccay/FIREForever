@@ -20,7 +20,8 @@ Those notes say to verify them before relying on them, so every one starts as `U
 | Fact | Tag | Since | Check |
 |---|---|---|---|
 | Addon Lua is 5.1: no `goto`, no `//`, no bitwise operators. | Unverified | 2026-11-30 | - |
-| Forever reports interface 16xxx: `select(4, GetBuildInfo())` is in `[16000, 17000)`. | Unverified | 2026-11-30 | 1 |
+| Forever reports interface 16xxx: `select(4, GetBuildInfo())` is in `[16000, 17000)`. Seen: 16001 on 1.60.1 build 71139 (Nov 24 2026). | [in-game] | 2026-11-30 | 1 |
+| `GetBuildInfo()` returns 6 values on Forever; `[5]=""`, `[6]=" "` (meaning unknown). | [in-game] | 2026-11-30 | 1 |
 | Forever-only files can be gated in the .toc with `file.lua [AllowLoadGameType camelot]`. | Unverified | 2026-11-30 | - |
 | A `_Camelot.toc` suffixed .toc takes precedence over the plain .toc on Forever. | Unverified | 2026-11-30 | - |
 | Many classic globals are removed; use `C_Item.GetItemInfo`, `C_Container.*`, `C_AddOns.*`, `C_Spell.GetSpellInfo`. | Unverified | 2026-11-30 | 2 (`C_AddOns` only) |
@@ -42,9 +43,12 @@ Those notes say to verify them before relying on them, so every one starts as `U
 
 | Fact | Tag | Since | Check |
 |---|---|---|---|
-| `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` returns copper or nil. | Unverified | 2026-11-30 | 3 |
-| `Auctionator.API.v1.GetAuctionAgeByItemID` exists only in newer versions and returns days since seen; probe for it. | Unverified | 2026-11-30 | 3 |
-| Both functions throw on a bad callerID or itemID, so wrap calls in `pcall`. | Unverified | 2026-11-30 | 3 |
+| `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` returns a copper number for a seen item: item 2447 gave `90` (Auctionator 357). | [in-game] | 2026-11-30 | 3 |
+| `GetAuctionPriceByItemID` returns nil for an item Auctionator has never seen. | Unverified | 2026-11-30 | - |
+| `Auctionator.API.v1.GetAuctionAgeByItemID` exists in Auctionator 357 (`type` is `"function"`). Return value (days since seen) not yet checked; still probe for it. | [in-game] | 2026-11-30 | 3 |
+| A bad itemID throws: `"...Auctionator/Source/API/Internal.lua:2: Contact the maintainer of FIREForever to resolve this problem. Details: Usage Auctionator.API.v1.GetAuctionPriceByItemID(string, number)"`. Wrap calls in `pcall`. | [in-game] | 2026-11-30 | 3 |
+| A bad callerID throws too. | Unverified | 2026-11-30 | - |
+| Auctionator 357 ships one `Auctionator.toc` whose `## Interface:` list includes 16001. | [addon] | 2026-11-30 | - |
 
 ## Taint, secrets and frames
 
@@ -61,8 +65,14 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 
 | Fact | Tag | Since | Check |
 |---|---|---|---|
-| `## SavedVariables:` tables are present when our `ADDON_LOADED` fires and are written on `/reload` and logout. | Unverified | 2026-11-30 | 4 |
-| `SLASH_<KEY>1` + `SlashCmdList["<KEY>"]` registers a slash command. | Unverified | 2026-11-30 | 2 |
+| `## SavedVariables:` tables are present when our `ADDON_LOADED` fires and are written on `/reload` (loadCount went 1, 2, 3). Logout not checked. | [in-game] | 2026-11-30 | 4 |
+| `SLASH_<KEY>1` + `SlashCmdList["<KEY>"]` registers a slash command (`/fireforever` printed its help). | [in-game] | 2026-11-30 | 2 |
+| `C_AddOns.GetAddOnInfo(name)` returns 6 values: name, title, notes, loadable, reason, security. A loaded third-party addon gave `true, "", "INSECURE"`. | [in-game] | 2026-11-30 | 2 |
+| `C_AddOns.IsAddOnLoaded(name)` returns 2 booleans (loaded, finished loading). | [in-game] | 2026-11-30 | 2 |
+| A changed .toc needs a full client restart; `/reload` alone did not load the addon after the Interface fix. (The same restart also moved `## Interface` to line 1, so which change mattered is not isolated.) | [in-game] | 2026-11-30 | 2 |
 | `C_AddOns.GetAddOnMetadata(name, "Version")` reads the .toc `## Version:`. | Unverified | 2026-11-30 | 2 |
-| `geterrorhandler` / `seterrorhandler` exist and see every Lua error. | Unverified | 2026-11-30 | 5 |
+| `geterrorhandler` / `seterrorhandler` exist and see every Lua error. With BugSack/BugGrabber installed, a handler set via `seterrorhandler` saw no `/run error(...)`. | [in-game] | 2026-11-30 | 5 |
+| BugGrabber blocks `seterrorhandler` (`geterrorhandler() == ours` was false; its source replaces `seterrorhandler` with a no-op). | [in-game] | 2026-11-30 | 5 |
+| Installed BugGrabber has no `RegisterCallback`; it fires `EventRegistry:TriggerEvent("BugGrabber.BugGrabbed", tostring(errorObject))`, and `BugGrabber:GetErrorByID(id)` returns the error table with `.message`. Hook confirmed working. | [in-game] | 2026-11-30 | 5 |
+| Older BugGrabber used `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)`; kept as a fallback. | Unverified | 2026-11-30 | - |
 | `C_Item.GetItemInfo(itemID)` 11th return is the vendor sell price in copper; returns nil until the item is cached. | Unverified | 2026-11-30 | 6 |
