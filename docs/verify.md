@@ -203,16 +203,11 @@ Full restart (new files in the .toc). Then:
 
 ## 10. Is an AH search price per item or per stack?
 
-Relist, Hold and vendor flips compare `minPrice` from AH search results with per-item prices. On the
-AH, search for a stackable trade good that is listed in stacks (cloth, herbs, ore). Then, one per line:
+Relist, Hold and vendor flips compare `minPrice` from AH search results with per-item prices.
 
-```
-/dump C_AuctionHouse.GetBrowseResults()[1].itemKey.itemID
-/dump C_AuctionHouse.GetBrowseResults()[1].minPrice
-```
+1. Open the AH, search a stackable trade good listed in stacks (for example `linen cloth`).
+2. Click the first result so its listings show.
+3. `/fireforever unitcheck` and send the two `unitcheck:` lines, plus the cheapest listing's stack
+   size and price as the AH window shows them.
 
-Then click that first result and note the cheapest listing's stack size and its price per item
-(and per stack) as the AH window shows them. Report all four values. If `minPrice` equals the price
-per item, mark `minPrice` per item `[in-game]` in forever-api.md; if it equals the stack price, the
-lead changes Flips/History to divide by stack size before anything else ships.
-
+First attempt 2026-11-30: manual `/dump` gave no output (no results loaded). Replaced by unitcheck.

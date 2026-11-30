@@ -88,3 +88,7 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `PLAYER_MONEY` fires on every gold change. | Unverified | 2026-11-30 | 9 |
 | `GetMerchantNumItems`, `GetMerchantItemInfo(i)` (name, texture, price, quantity, numAvailable, isPurchasable, isUsable, extendedCost) and `GetMerchantItemID(i)`, on `MERCHANT_SHOW`. Price is for `quantity` items. | Unverified | 2026-11-30 | 9 |
 | `frame:SetResizable`, `SetResizeBounds` (or `SetMinResize`/`SetMaxResize`), `StartSizing`. | Unverified | 2026-11-30 | 9 |
+| Selftest 2026-11-30 (v0.2.0): `GetMerchantItemInfo` is **missing**; `C_MerchantFrame.GetItemInfo`, `GetMerchantNumItems`, `GetMerchantItemID` exist. Merchant.lua uses `C_MerchantFrame`. | [in-game] | 2026-11-30 | selftest |
+| Selftest: `UnitGUID`, `GetInboxNumItems`, `GetInboxHeaderInfo`, `GetInboxInvoiceInfo`, `GetInboxText` exist. | [in-game] | 2026-11-30 | selftest |
+| Selftest: events `PLAYER_MONEY`, `MERCHANT_SHOW`, `MAIL_INBOX_UPDATE`, `AUCTION_HOUSE_PURCHASE_COMPLETED`, `AUCTION_HOUSE_AUCTION_CREATED`, `AUCTION_CANCELED`, `AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION`, `AUCTION_HOUSE_SHOW_NOTIFICATION`, `OWNED_AUCTIONS_UPDATED`, `COMMODITY_PURCHASE_SUCCEEDED`, `GET_ITEM_INFO_RECEIVED`, `BAG_UPDATE_DELAYED` all register. Payloads not yet checked. | [in-game] | 2026-11-30 | selftest |
+

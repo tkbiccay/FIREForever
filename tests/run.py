@@ -809,6 +809,26 @@ def test_market_view_lists_and_filters_history():
     lua.globals().FIREForeverFrame.scripts["OnUpdate"](lua.globals().FIREForeverFrame, 1)
 
 
+def test_unitcheck_reports_browse_and_listing_prices():
+    lua, ns = new_client()
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute("""C_AuctionHouse = {
+      GetBrowseResults = function() return { { itemKey = { itemID = 1 }, minPrice = 50, totalQuantity = 9 },
+                                             { itemKey = { itemID = 2 }, minPrice = 400, totalQuantity = 40 } } end,
+      GetNumCommoditySearchResults = function(id) return id == 2 and 3 or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) return { unitPrice = 20, quantity = 20 } end,
+      GetNumItemSearchResults = function() return 0 end,
+    }""")
+    g.STUB.Slash("/fireforever", "unitcheck")
+    out = " ".join(printed(lua))
+    assert "item 2 browse minPrice=400 totalQuantity=40" in out, out
+    assert "commodity listing 1: unitPrice=20 buyoutAmount=nil quantity=20" in out, out
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {} end")
+    g.STUB.Slash("/fireforever", "unitcheck")
+    assert "no AH search results" in printed(lua)[-1]
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
