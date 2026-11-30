@@ -1069,7 +1069,7 @@ def test_new_search_resets_coverage_and_pending():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", lua.eval("{{ itemKey = { itemID = 5 }, minPrice = 1 }}"))
     assert (ns.Flips.scan.results, ns.Flips.pendingCount) == (2, 2)
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    assert (ns.Flips.scan.results, ns.Flips.pendingCount) == (1, 1)
+    assert (ns.Flips.scan.results, ns.Flips.pendingCount) == (1, 2)   # counters restart, pending kept
 
 
 def handoff_client(extra=""):
@@ -1130,6 +1130,70 @@ def test_table_row_click_calls_the_view_handler():
     rows = [w for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w.item.where == "ah"]
     rows[0].scripts["OnClick"](rows[0])
     assert g.PICKED == "0:1"
+
+
+def test_uncached_item_with_history_still_waits_for_its_vendor_price():
+    lua, ns = new_client()
+    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    for d in range(1, 8):
+        ns.History.RecordPrice(ns.db, 1, ns.Flips.Today() - d, 110)        # history, no relist deal
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Flips.pendingCount == 1 and ns.Flips.scan.evaluated == 0
+    lua.execute("CACHED[1] = true")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, True)
+    assert [r.kind for r in ns.Flips.BuyRows(1000).values()] == ["vendor"]
+
+
+def test_recovered_deal_keeps_its_observation_time_and_sweep_expires_pending():
+    lua, ns = new_client()
+    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }, { itemKey = { itemID = 2 }, minPrice = 100 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("CACHED[1] = true time = function() return 1000000 + 600 end")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 1, True)
+    assert list(ns.Flips.BuyRows(1000).values())[0].seenAt == 1000000
+    lua.execute("time = function() return 1000000 + 1000 end")
+    ns.Flips.SweepPending()                                                  # item 2 never answered
+    assert ns.Flips.pendingCount == 0 and ns.Flips.scan.unresolved == 1
+
+
+def test_buy_click_search_does_not_reset_scan_coverage():
+    lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function() end")
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 100 }, { itemKey = { itemID = 101 }, minPrice = 100 }} end }")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 100 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Flips.scan.results == 3                                        # not reset to 1
+
+
+def test_variant_rows_of_one_item_are_evaluated_once_at_the_lowest_price():
+    lua, ns = flips_client("""{ { itemKey = { itemID = 100, itemSuffix = 1 }, minPrice = 120 },
+        { itemKey = { itemID = 100, itemSuffix = 2 }, minPrice = 140 },
+        { itemKey = { itemID = 100, itemSuffix = 3 }, minPrice = 100 } }""")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    s = ns.Flips.scan
+    assert (s.results, s["items"], s.evaluated) == (3, 1, 2)
+    assert list(ns.Flips.BuyRows(1000).values())[0].buy == 100
+
+
+def test_sell_click_refuses_bound_or_locked_copies_and_checks_the_cursor():
+    lua, ns, g = handoff_client("""
+        C_Container.PickupContainerItem = function(b, s) PICKED = b .. ':' .. s end
+        GetCursorInfo = function() if PICKED then return 'item' end end""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    rows, _ = ns.Bags.SellRows()
+    ah = [r for r in rows.values() if r.where == "ah"][0]
+    lua.execute("local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) local i = f(b, s) i.isLocked = true return i end")
+    assert "or is locked" in ns.Handoff.Sell(ah) and g.PICKED is None
+    lua.execute("C_Container.GetContainerItemInfo = function(b, s) return { stackCount = 1, isLocked = false } end")
+    assert "on your cursor" in ns.Handoff.Sell(ah)
+    lua.execute("PICKED = nil GetCursorInfo = function() return nil end C_Container.PickupContainerItem = function() end")
+    assert "Could not pick up" in ns.Handoff.Sell(ah)
 
 
 def test_ui_opens_every_view_without_errors():

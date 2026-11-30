@@ -244,3 +244,5 @@ Full restart (new file). Then:
 3. Click a Buy row: Auctionator's shopping tab searches that item. Do not buy unless you want to.
 4. Sell tab, click a row marked AH: the item is on your cursor; drop it on the AH sell slot. Post only if you
    want to. Report any "blocked" or "interface action failed" message.
+5. After step 3, the Buy footer still shows the big search's numbers (not 1 row): Auctionator's search
+   must not reset coverage.

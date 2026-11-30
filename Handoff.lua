@@ -46,6 +46,7 @@ function Handoff.Buy(row)
     if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(row.itemID) then
         return say("Search \"%s\" in the AH. Buy only listings at or under %s each.", name, money(row.buy))
     end
+    ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
     local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
     if not ok then
         ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
@@ -60,7 +61,7 @@ function Handoff.Sell(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "hold" then
-        return say("%s: hold. Today's low %s is far under its median %s.", name, money(row.now), money(row.unit))
+        return say("%s: hold. Recent low %s is far under its median %s.", name, money(row.now), money(row.unit))
     end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end
     if inCombat() then return say("Not in combat.") end
@@ -70,21 +71,32 @@ function Handoff.Sell(row)
     end
     local cursor = rawget(_G, "GetCursorInfo")
     if type(cursor) == "function" and cursor() then return say("Your cursor is holding something; clear it first.") end
-    -- Revalidate: the slot must still hold this item.
+    -- Revalidate: the slot must still hold this item, tradeable and not locked (sell slot, mail, trade).
     for _, s in ipairs(row.slots or {}) do
         local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
-        if ok and id == row.itemID then
-            local okP = pcall(c.PickupContainerItem, s[1], s[2])
-            if okP then
+        local info
+        if ok and id == row.itemID and type(c.GetContainerItemInfo) == "function" then
+            local okI, i = pcall(c.GetContainerItemInfo, s[1], s[2])
+            info = okI and type(i) == "table" and i or nil
+        end
+        if ok and id == row.itemID and not (info and (info.isBound or info.isLocked)) then
+            pcall(c.PickupContainerItem, s[1], s[2])
+            if type(cursor) ~= "function" or cursor() == "item" then
                 return say("%s on your cursor: drop it on the AH sell slot. Suggested %s each (%s after the cut)%s.",
                     name, money(row.unit), money(math.floor(row.unit * (1 - ns.Deals.AH_CUT))),
                     row.stale and ", price may be stale" or "")
             end
+            return say("Could not pick up %s; drag it from your bags.", name)
         end
     end
     ns.Bags.dirty = true
-    return say("%s is no longer where it was in your bags; the list will refresh.", name)
+    ns.Changed("sell")
+    return say("%s is no longer where it was in your bags (or is locked); the list will refresh.", name)
 end
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", function() Handoff.ahOpen = true end)
+ns.RegisterEvent("PLAYER_LOGIN", function() -- after a /reload with the AH open
+    local ah = rawget(_G, "AuctionHouseFrame")
+    if type(ah) == "table" and type(ah.IsShown) == "function" then Handoff.ahOpen = ah:IsShown() and true or false end
+end)
 ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen = false end)

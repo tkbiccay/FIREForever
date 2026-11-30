@@ -40,9 +40,9 @@ local function itemText(itemID)
 end
 
 -- deal: { kind, itemID, buy, sellAt, profit, listed?, days?, where? }. Returns true if new or changed.
-function Flips.Add(deal)
+function Flips.Add(deal, seenAt)
     local key = deal.kind .. ":" .. deal.itemID
-    deal.key, deal.seenAt = key, time and time() or nil
+    deal.key, deal.seenAt = key, seenAt or (time and time() or nil)
     local known = Flips.found[key]
     if not known then Flips.order[#Flips.order + 1] = key end
     Flips.found[key] = deal
@@ -77,24 +77,41 @@ end
 Flips.PENDING_MAX = 2000
 Flips.PENDING_SECONDS = 900 -- a pending row older than this is a stale observation: dropped
 Flips.pending, Flips.pendingCount = {}, 0
-Flips.scan = { results = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0, historyFull = 0 }
+Flips.scan = { results = 0, items = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
+    historyFull = 0 }
+Flips.seenThisSearch = {} -- itemID -> lowest minPrice evaluated in the current search
 
+-- Counters restart with each new search; pending rows are kept (they expire by age), so a small
+-- search, such as the one a Buy click starts, cannot throw away a big search's pending work.
 function Flips.ResetScan()
-    Flips.scan = { results = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
+    Flips.scan = { results = 0, items = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
         historyFull = 0 }
-    Flips.pending, Flips.pendingCount = {}, 0
+    Flips.seenThisSearch = {}
+end
+
+-- Pending rows older than PENDING_SECONDS are stale observations: count them unresolved and drop them.
+function Flips.SweepPending()
+    local now = time and time() or 0
+    for id, p in pairs(Flips.pending) do
+        if now - p.at > Flips.PENDING_SECONDS then
+            Flips.pending[id] = nil
+            Flips.pendingCount = Flips.pendingCount - 1
+            Flips.scan.unresolved = Flips.scan.unresolved + 1
+        end
+    end
 end
 
 -- Evaluate one observed listing (itemID at minPrice). Appends new/changed deals to `deals`.
--- Returns the skip reason, or nil when a deal was found.
-function Flips.Evaluate(itemID, minPrice, listed, today, deals)
+-- Returns the skip reason (nil when a deal was found) and whether the vendor check still waits for
+-- item data. seenAt: when the listing was observed (default now).
+function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt)
     local db, minProfit = ns.db, Flips.MinProfit()
     local vendor, venWhy = ns.Prices.Vendor(itemID)
     local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, minProfit)
     vWhy = (not vendor and venWhy) or vWhy
     if profit then
         if Flips.Add({ kind = "vendor", itemID = itemID, buy = minPrice, sellAt = vendor,
-            profit = profit, listed = listed }) then
+            profit = profit, listed = listed }, seenAt) then
             deals[#deals + 1] = Flips.found["vendor:" .. itemID]
         end
     elseif venWhy ~= "item not cached" then
@@ -104,14 +121,15 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals)
     local rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
     if rProfit and not profit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
-            profit = rProfit, listed = listed, days = stats.days }) then
+            profit = rProfit, listed = listed, days = stats.days }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
         end
     else
         Flips.Remove("relist:" .. itemID)
     end
-    if profit or rProfit then return nil end
-    return (rInfo == "not enough history") and vWhy or rInfo
+    local vendorPending = venWhy == "item not cached"
+    if profit or rProfit then return nil, vendorPending end
+    return (vendorPending or rInfo == "not enough history") and vWhy or rInfo, vendorPending
 end
 
 local function addPending(itemID, price, listed)
@@ -131,21 +149,31 @@ function Flips.Check(results, today)
     local deals, skipped = {}, {}
     if type(results) ~= "table" then return deals, skipped end
     today = today or Flips.Today()
-    local db, scan = ns.db, Flips.scan
+    local db, scan, seen = ns.db, Flips.scan, Flips.seenThisSearch
+    Flips.SweepPending()
     for _, r in ipairs(results) do
         local itemID = type(r) == "table" and type(r.itemKey) == "table" and r.itemKey.itemID
         local why
         scan.results = scan.results + 1
         if type(itemID) ~= "number" or type(r.minPrice) ~= "number" then
             why = "no item id or price"
+        elseif seen[itemID] and seen[itemID] <= r.minPrice then
+            why = "same item, not cheaper" -- another variant row of an item already evaluated
         else
+            if not seen[itemID] then scan.items = scan.items + 1 end
+            seen[itemID] = r.minPrice
             if db and db.history and not ns.History.RecordPrice(db, itemID, today, r.minPrice) then
                 scan.historyFull = scan.historyFull + 1
             end
-            why = Flips.Evaluate(itemID, r.minPrice, r.totalQuantity, today, deals)
-            if why == "item not cached" then
+            local vendorPending
+            why, vendorPending = Flips.Evaluate(itemID, r.minPrice, r.totalQuantity, today, deals)
+            if vendorPending then
                 if not addPending(itemID, r.minPrice, r.totalQuantity) then why = "pending list full" end
             else
+                if Flips.pending[itemID] then -- data arrived another way: no longer pending
+                    Flips.pending[itemID] = nil
+                    Flips.pendingCount = Flips.pendingCount - 1
+                end
                 scan.evaluated = scan.evaluated + 1
             end
         end
@@ -166,7 +194,7 @@ function Flips.OnItemInfo(_, itemID, success)
         scan.unresolved = scan.unresolved + 1
     else
         local deals = {}
-        Flips.Evaluate(itemID, p.price, p.listed, Flips.Today(), deals)
+        Flips.Evaluate(itemID, p.price, p.listed, Flips.Today(), deals, p.at)
         local v, vWhy = ns.Prices.Vendor(itemID)
         if v or vWhy ~= "item not cached" then
             scan.recovered, scan.evaluated = scan.recovered + 1, scan.evaluated + 1
@@ -210,7 +238,9 @@ function Flips.OnBrowseResults(event, added)
         ns.Log("flips: GetBrowseResults error: %s", tostring(results))
         return
     end
-    if event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then Flips.ResetScan() end -- a new search
+    -- A new search restarts the counters, except the one a Buy click just asked Auctionator for.
+    local handoff = Flips.handoffUntil and (time and time() or 0) <= Flips.handoffUntil
+    if event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and not handoff then Flips.ResetScan() end
     local deals, skipped = Flips.Check(results)
     Flips.lastResultsAt = time and time() or nil
     local parts = {}

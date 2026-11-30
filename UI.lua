@@ -331,10 +331,11 @@ views.Buy = function(content)
     cover:SetPoint("BOTTOMLEFT")
     cover:SetPoint("RIGHT", v, "RIGHT")
     function v.Refresh()
+        ns.Flips.SweepPending()
         local s = ns.Flips.scan
         cover:SetText(s.results == 0 and "No AH search this session yet." or string.format(
-            "Last search: %d results, %d evaluated, %d waiting for item data, %d unresolved%s.", s.results,
-            s.evaluated, ns.Flips.pendingCount, s.unresolved,
+            "Last search: %d rows, %d items, %d evaluated, %d waiting for item data, %d unresolved%s.",
+            s.results, s.items, s.evaluated, ns.Flips.pendingCount, s.unresolved,
             s.historyFull > 0 and string.format(", %d not added to full history", s.historyFull) or ""))
         tbl:SetData(ns.Flips.BuyRows(GetMoney and GetMoney()), function(r, d)
             itemCell(r, d.itemID)

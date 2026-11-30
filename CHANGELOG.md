@@ -11,6 +11,10 @@
   API); Sell row marked AH puts the item on your cursor for the AH sell slot, with the suggested price in
   chat. Only with the AH open and out of combat; never buys or posts; vendor/hold rows only explain.
 - Roadmap: #19-#21 folded in, in priority order.
+- Independent review applied: uncached items with history still wait for their vendor price; a Buy-click
+  search keeps the big search's pending rows and counters; recovered deals keep their real "seen" time;
+  stale pending rows expire on a sweep; variant rows of one item are evaluated once at the lowest price;
+  Sell click refuses bound or locked copies and confirms the cursor.
 
 ## 0.3.0 - 2026-11-30
 
