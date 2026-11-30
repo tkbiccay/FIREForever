@@ -31,14 +31,42 @@ function seterrorhandler(fn) STUB.errorhandler = fn end
 
 SlashCmdList = {}
 
-function CreateFrame(kind)
-    local f = { events = {}, scripts = {} }
-    function f:RegisterEvent(e) self.events[e] = true end
-    function f:UnregisterEvent(e) self.events[e] = nil end
-    function f:SetScript(name, fn) self.scripts[name] = fn end
-    STUB.frames[#STUB.frames + 1] = f
+-- Generic widget: records text, shown state and scripts; any other method is a no-op.
+-- Enough to run UI code offline and catch Lua errors, not to check layout.
+local noop = function() end
+local W = {}
+function W:SetText(t) self._text = t end
+function W:GetText() return self._text end
+function W:Show() self._shown = true end
+function W:Hide() self._shown = false end
+function W:IsShown() return self._shown ~= false end
+function W:SetScript(name, fn) self.scripts[name] = fn end
+function W:GetScript(name) return self.scripts[name] end
+function W:RegisterEvent(e) self.events[e] = true end
+function W:UnregisterEvent(e) self.events[e] = nil end
+function W:CreateFontString() return STUB.Widget() end
+function W:CreateTexture() return STUB.Widget() end
+local WMeta = { __index = function(_, k) return W[k] or noop end }
+
+function STUB.Widget()
+    local w = setmetatable({ events = {}, scripts = {} }, WMeta)
+    STUB.frames[#STUB.frames + 1] = w
+    return w
+end
+
+function CreateFrame(kind, name, parent, template)
+    local f = STUB.Widget()
+    f.kind, f.template = kind, template
+    if name then _G[name] = f end
     return f
 end
+
+UIParent = STUB.Widget()
+GameTooltip = STUB.Widget()
+UISpecialFrames = {}
+STUB.money = 123456
+function GetMoney() return STUB.money end
+function time() return 1000000 end
 
 function STUB.FireEvent(event, ...)
     for _, f in ipairs(STUB.frames) do

@@ -13,7 +13,12 @@ ns = ns or {}
 local Flips = {}
 ns.Flips = Flips
 
-Flips.MIN_PROFIT = 100 -- copper per item (1s); below this an alert is noise
+Flips.MIN_PROFIT = 100 -- copper per item (1s) unless the minFlipProfit setting says otherwise
+
+function Flips.MinProfit()
+    local v = ns.Setting and ns.Setting("minFlipProfit")
+    return type(v) == "number" and v >= 1 and v or Flips.MIN_PROFIT
+end
 Flips.found = {}       -- itemID -> { itemID, buy, vendor, profit, name } this session
 Flips.order = {}       -- itemIDs in the order found
 
@@ -35,13 +40,13 @@ function Flips.Check(results)
             why = "no item id"
         else
             local vendor, vendorWhy = ns.Prices.Vendor(itemID)
-            local profit, flipWhy = ns.Deals.VendorFlip(r.minPrice, vendor, Flips.MIN_PROFIT)
+            local profit, flipWhy = ns.Deals.VendorFlip(r.minPrice, vendor, Flips.MinProfit())
             why = (not vendor and vendorWhy) or (not profit and flipWhy)
             if profit then
                 local known = Flips.found[itemID]
                 if not known or known.buy ~= r.minPrice then
                     local deal = { itemID = itemID, buy = r.minPrice, vendor = vendor, profit = profit,
-                        quantity = r.totalQuantity }
+                        quantity = r.totalQuantity, seenAt = time and time() or nil }
                     if not known then Flips.order[#Flips.order + 1] = itemID end
                     Flips.found[itemID] = deal
                     deals[#deals + 1] = deal
@@ -82,6 +87,7 @@ function Flips.OnBrowseResults()
         return
     end
     local deals, skipped = Flips.Check(results)
+    Flips.lastResultsAt = time and time() or nil
     local parts = {}
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)
@@ -90,6 +96,23 @@ function Flips.OnBrowseResults()
     for _, deal in ipairs(deals) do
         alert(deal)
     end
+    if ns.Changed then ns.Changed("buy") end
+end
+
+-- Rows for the Buy view: each flip with how many to buy given your gold, best total first.
+function Flips.BuyRows(money)
+    local rows = {}
+    for _, id in ipairs(Flips.order) do
+        local d = Flips.found[id]
+        local qty = ns.Deals.BuyQuantity(d.buy, d.quantity, money) or 0
+        rows[#rows + 1] = { itemID = id, buy = d.buy, vendor = d.vendor, profit = d.profit, qty = qty,
+            cost = qty * d.buy, totalProfit = math.max(qty, 1) * d.profit, seenAt = d.seenAt }
+    end
+    table.sort(rows, function(a, b)
+        if (a.qty > 0) ~= (b.qty > 0) then return a.qty > 0 end
+        return a.totalProfit > b.totalProfit
+    end)
+    return rows
 end
 
 ns.RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", Flips.OnBrowseResults)

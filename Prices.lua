@@ -98,3 +98,16 @@ function Prices.Vendor(itemID)
     end
     return sellPrice
 end
+
+-- Display info for an item: name, link, icon texture. Any may be nil until cached.
+function Prices.Item(itemID)
+    local getInfo = C_Item and C_Item.GetItemInfo
+    if not validItemID(itemID) or type(getInfo) ~= "function" then
+        return nil
+    end
+    local ok, name, link, _, _, _, _, _, _, _, texture = pcall(getInfo, itemID)
+    if not ok then
+        return nil
+    end
+    return name, link, texture
+end
