@@ -7,7 +7,8 @@ and report the actual output for each number.
 lines at once joins them into one line and `/dump` fails with `'<eof>' expected`. When a check passes, update the matching
 fact in [forever-api.md](forever-api.md) to `[in-game]` with the date.
 
-Before you start: deploy with `deploy.ps1`, then log in. Until the `## Interface:` line in
+Before you start: deploy with `deploy.ps1`, then **fully exit and restart the game** if the .toc changed
+(`/reload` does not re-read .toc files), then log in. Until the `## Interface:` line in
 `FIREForever.toc` is set, enable "Load out of date AddOns" on the character-select AddOns screen,
 or FIREForever will not load.
 
@@ -61,6 +62,9 @@ Expected:
 - fourth: `"function"` on newer Auctionator, `"nil"` on older.
 
 Report: all four outputs, plus the item ID and what Auctionator's own tooltip shows for it.
+
+Result 2026-11-30, item 2447: `true`; `true, 90`; `false, "...Internal.lua:2: Contact the maintainer of FIREForever
+to resolve this problem. Details: Usage Auctionator.API.v1.GetAuctionPriceByItemID(string, number)"`; `"function"`. PASS.
 
 ## 4. SavedVariables load counter across two /reload
 

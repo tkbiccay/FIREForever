@@ -1,4 +1,3 @@
-# Interface from /dump GetBuildInfo() on the Forever client 1.60.1 (71139), 2026-11-30.
 ## Interface: 16001
 ## Title: FIREForever
 ## Notes: Personal auction-house helper for World of Warcraft: Forever. Read-only, alert-only.
@@ -6,5 +5,8 @@
 ## Version: 0.0.1
 ## SavedVariables: FIREForeverDB
 ## OptionalDeps: Auctionator
+
+# Interface from /dump GetBuildInfo() on the Forever client 1.60.1 (71139), 2026-11-30.
+# Keep ## Interface on line 1, as every addon known to load on Forever does.
 
 Core.lua

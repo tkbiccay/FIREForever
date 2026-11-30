@@ -43,9 +43,12 @@ Those notes say to verify them before relying on them, so every one starts as `U
 
 | Fact | Tag | Since | Check |
 |---|---|---|---|
-| `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` returns copper or nil. | Unverified | 2026-11-30 | 3 |
-| `Auctionator.API.v1.GetAuctionAgeByItemID` exists only in newer versions and returns days since seen; probe for it. | Unverified | 2026-11-30 | 3 |
-| Both functions throw on a bad callerID or itemID, so wrap calls in `pcall`. | Unverified | 2026-11-30 | 3 |
+| `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` returns a copper number for a seen item: item 2447 gave `90` (Auctionator 357). | [in-game] | 2026-11-30 | 3 |
+| `GetAuctionPriceByItemID` returns nil for an item Auctionator has never seen. | Unverified | 2026-11-30 | - |
+| `Auctionator.API.v1.GetAuctionAgeByItemID` exists in Auctionator 357 (`type` is `"function"`). Return value (days since seen) not yet checked; still probe for it. | [in-game] | 2026-11-30 | 3 |
+| A bad itemID throws: `"...Auctionator/Source/API/Internal.lua:2: Contact the maintainer of FIREForever to resolve this problem. Details: Usage Auctionator.API.v1.GetAuctionPriceByItemID(string, number)"`. Wrap calls in `pcall`. | [in-game] | 2026-11-30 | 3 |
+| A bad callerID throws too. | Unverified | 2026-11-30 | - |
+| Auctionator 357 ships one `Auctionator.toc` whose `## Interface:` list includes 16001. | [addon] | 2026-11-30 | - |
 
 ## Taint, secrets and frames
 
