@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `/fireforever unitcheck`: automates verify check 10 (browse minPrice per item or per stack).
+- forever-api.md: selftest results recorded (C_MerchantFrame present, GetMerchantItemInfo missing, mail and AH events present).
+
 ## 0.2.0 - 2026-11-30
 
 - Price history (History.lua, closes #14): every AH search records each item's lowest ask per day.

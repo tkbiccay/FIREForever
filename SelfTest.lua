@@ -188,3 +188,47 @@ ns.AddCommand("selftest", "- run the in-game checks and save a report", function
     end
     ns.Print(string.format("selftest done, %d failed. /reload, then run tools\\report.ps1", failed))
 end)
+
+-- Check 10, automated: is a browse result's minPrice per item or per stack? Run after searching the
+-- AH and clicking one stackable result. Compares that browse row with the AH's own listing details.
+function SelfTest.UnitCheck()
+    local ah = C_AuctionHouse
+    if not fn(ah, "GetBrowseResults") then return { "unitcheck: C_AuctionHouse.GetBrowseResults missing" } end
+    local ok, results = pcall(ah.GetBrowseResults)
+    if not ok or type(results) ~= "table" or #results == 0 then
+        return { "unitcheck: no AH search results. Open the AH, search a stackable trade good, click it." }
+    end
+    for _, r in ipairs(results) do
+        local key, id = r.itemKey, r.itemKey and r.itemKey.itemID
+        local kind, info
+        if id and fn(ah, "GetNumCommoditySearchResults") then
+            local okN, n = pcall(ah.GetNumCommoditySearchResults, id)
+            if okN and (n or 0) > 0 then
+                local okI, i = pcall(ah.GetCommoditySearchResultInfo, id, 1)
+                kind, info = "commodity", okI and i
+            end
+        end
+        if not kind and key and fn(ah, "GetNumItemSearchResults") then
+            local okN, n = pcall(ah.GetNumItemSearchResults, key)
+            if okN and (n or 0) > 0 then
+                local okI, i = pcall(ah.GetItemSearchResultInfo, key, 1)
+                kind, info = "item", okI and i
+            end
+        end
+        if kind then
+            info = type(info) == "table" and info or {}
+            return { string.format("unitcheck: item %d browse minPrice=%s totalQuantity=%s", id,
+                tostring(r.minPrice), tostring(r.totalQuantity)),
+                string.format("unitcheck: %s listing 1: unitPrice=%s buyoutAmount=%s quantity=%s", kind,
+                    tostring(info.unitPrice), tostring(info.buyoutAmount), tostring(info.quantity)) }
+        end
+    end
+    return { "unitcheck: no clicked item found. Click one result in the AH list, then run it again." }
+end
+
+ns.AddCommand("unitcheck", "- after clicking an AH result: per-item or per-stack price check", function()
+    for _, line in ipairs(SelfTest.UnitCheck()) do
+        ns.Print(line)
+        ns.Log("%s", line)
+    end
+end)
