@@ -32,7 +32,6 @@ Those notes say to verify them before relying on them, so every one starts as `U
 | Fact | Tag | Since | Check |
 |---|---|---|---|
 | Money values are in copper. | Unverified | 2026-11-30 | - |
-| The AH cut is 5%. | Unverified | 2026-11-30 | - |
 | Auction durations are 2, 8 and 24 hours. | Unverified | 2026-11-30 | - |
 | Browse scan: `C_AuctionHouse.SendBrowseQuery` with an empty query, then `RequestMoreBrowseResults()` on each `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED` until `HasFullBrowseResults()`. | Unverified | 2026-11-30 | - |
 | Send one AH request at a time, only when `IsThrottledMessageSystemReady()`. | Unverified | 2026-11-30 | - |
@@ -92,11 +91,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Selftest 2026-11-30 (v0.2.0): `GetMerchantItemInfo` is **missing**; `C_MerchantFrame.GetItemInfo`, `GetMerchantNumItems`, `GetMerchantItemID` exist. Merchant.lua uses `C_MerchantFrame`. | [in-game] | 2026-11-30 | selftest |
 | Selftest: `UnitGUID`, `GetInboxNumItems`, `GetInboxHeaderInfo`, `GetInboxInvoiceInfo`, `GetInboxText` exist. | [in-game] | 2026-11-30 | selftest |
 | Selftest: events `PLAYER_MONEY`, `MERCHANT_SHOW`, `MAIL_INBOX_UPDATE`, `AUCTION_HOUSE_PURCHASE_COMPLETED`, `AUCTION_HOUSE_AUCTION_CREATED`, `AUCTION_CANCELED`, `AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION`, `AUCTION_HOUSE_SHOW_NOTIFICATION`, `OWNED_AUCTIONS_UPDATED`, `COMMODITY_PURCHASE_SUCCEEDED`, `GET_ITEM_INFO_RECEIVED`, `BAG_UPDATE_DELAYED` all register. Payloads not yet checked. | [in-game] | 2026-11-30 | selftest |
-| `GetInboxInvoiceInfo(i)` returns `invoiceType ("buyer"/"seller"/"seller_temp_invoice"), itemName, playerName, bid, buyout, deposit, consignment, moneyDelay, etherealCut, count` for AH mail the client has loaded. Mail.lua relies on positions 1-7 and 10. | Unverified | 2026-11-30 | 11 |
 | `GetInboxHeaderInfo(i)` 7th return is `daysLeft`; AH mail lasts 30 days. Used for a stable arrival time. | Unverified | 2026-11-30 | 11 |
 | `GetInboxItem(i, 1)` returns `name, itemID, texture, count` for a buyer invoice's attachment. | Unverified | 2026-11-30 | 11 |
-| Invoice amount paid/received is `bid` for buyer and seller invoices (`buyout` only if bid is 0); `consignment` is the AH cut. | Unverified | 2026-11-30 | 11 |
-| `daysLeft` is fractional (needed for a stable arrival time); a sale's invoice arrives about 1 hour after the sale. | Unverified | 2026-11-30 | 11 |
 | `GET_ITEM_INFO_RECEIVED` passes `(itemID, success)` after `C_Item.GetItemInfo` was asked for an uncached item. Flips.lua re-evaluates pending rows on it. | Unverified | 2026-11-30 | 12 |
 | `Auctionator.API.v1.MultiSearchExact(callerID, { name })` opens an exact search in Auctionator's shopping tab while the AH is open. | Unverified | 2026-11-30 | 12 |
 | `C_Container.PickupContainerItem(bag, slot)` from an addon row click puts the item on the cursor without taint or a blocked-action message; `GetCursorInfo`, `InCombatLockdown` exist. | Unverified | 2026-11-30 | 12 |
@@ -106,3 +102,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `COMMODITY_SEARCH_RESULTS_UPDATED` passes the itemID when a commodity's listings load (Auctionator search or AH click). Listing info has `numOwnerItems` (own units) and `C_AuctionHouse.HasFullCommoditySearchResults(itemID)` exists. Depth.lua relies on these. | Unverified | 2026-11-30 | 14 |
 | An Auctionator full scan (summary mode) on 1.60.1 delivers about 32,900 browse rows in 500-row pages, covering 8,000+ distinct items (many rows are variants of one item). | [in-game] | 2026-11-30 | 13 |
 | `ITEM_SEARCH_RESULTS_UPDATED` passes the itemKey; `C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)` returns `{ buyoutAmount, quantity, containsOwnerItem }`; `HasFullItemSearchResults(itemKey)` exists. Depth.lua uses single-item listings only. | Unverified | 2026-11-30 | 14 |
+| `GetInboxInvoiceInfo(i)` on Forever: `invoiceType, itemName, playerName, bid, buyout, deposit, consignment, ...`; seller invoices seen: Silverleaf `bid=187 buyout=11 deposit=22 cut=9`, Wool Cloth `bid=750 buyout=5 deposit=33 cut=37`, gear `bid=2260 buyout=2260 deposit=452 cut=113`; the 10th return is 0, playerName nil or "". | [in-game] | 2026-11-30 | 11 |
+| On commodity invoices `bid` is the total and `buyout` the price per item (187 = 17 x 11; 750 = 150 x 5); gear has bid = buyout = one item. Inferred from the numbers above; Mail.lua cross-checks with the subject count when present. | Unverified | 2026-11-30 | 11b |
+| The AH cut is 5% of the sale, rounded down: 187 -> 9, 750 -> 37, 2260 -> 113. `Deals.Net`. | [in-game] | 2026-11-30 | 11 |
+| `daysLeft` from `GetInboxHeaderInfo` is fractional (29.994213104248) on fresh AH mail. | [in-game] | 2026-11-30 | 11 |
+| Blackthornes_TS (All Rights Reserved: ideas only) reads the invoice count as the 11th return (retail layout), noting it is not yet seen on Forever; Mailworthy (MIT) identifies mail by fields that do not change while it waits. | [addon] | 2026-11-30 | 11 |

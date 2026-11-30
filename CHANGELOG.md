@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.2 - 2026-11-30
+
+- Ledger records sales on Forever: the invoice's 10th return is 0, not a count (check 11). The quantity now comes
+  from the mail subject count, bid / buyout (commodity invoices carry the total and the price per item) and the
+  11th return, and they must agree; otherwise the sale is skipped as before.
+- AH cut rounded down, as the client does (187 -> 9): sell, relist and depth maths were 1c low per sale.
+- Mail log no longer repeats identical lines on every inbox update.
+
 ## 0.6.1 - 2026-11-30
 
 - Check 13 passed: the Sell click puts the item in the AH sell slot and Post works ("Auction created.").

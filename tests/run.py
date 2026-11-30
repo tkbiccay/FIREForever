@@ -371,8 +371,9 @@ def test_deals_break_even_listing_is_exact():
     for buy in (1, 7, 99, 1000, 12345, 999999):
         for margin in (0, 1, 50, 10000):
             p = D.BreakEvenListing(buy, margin)
-            assert int(p * 0.95) >= buy + margin, (buy, margin, p)
-            assert int((p - 1) * 0.95) < buy + margin, (buy, margin, p)
+            net = lambda x: x - (x * 5) // 100          # the client rounds the 5% cut down
+            assert net(p) >= buy + margin, (buy, margin, p)
+            assert p == 1 or net(p - 1) < buy + margin, (buy, margin, p)
     assert D.BreakEvenListing(0) == (None, "no buy price")
 
 
@@ -481,9 +482,9 @@ def test_bags_sell_rows_merge_stacks_and_explain_unpriced():
     lua, ns = ui_client()
     rows, unpriced = ns.Bags.SellRows()
     rows = list(rows.values())
-    # 100: slots 1+2 = 3 items, AH 1234 -> 1172 after the cut, beats vendor 250.
+    # 100: slots 1+2 = 3 items, AH 1234 -> 1173 after the cut (61c cut, rounded down), beats vendor 250.
     # 2: no auction price, vendor 250 x 3. 6: bound and vendors for 0 -> not shown, with reason.
-    assert [(r.itemID, r.count, r.where, r.total) for r in rows] == [(100, 3, "ah", 1172 * 3), (2, 3, "vendor", 750)]
+    assert [(r.itemID, r.count, r.where, r.total) for r in rows] == [(100, 3, "ah", 1173 * 3), (2, 3, "vendor", 750)]
     assert unpriced.count == 1 and unpriced.reasons["bound, no vendor price"] == 1
 
 
@@ -746,7 +747,7 @@ def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     lua.globals().STUB.FireEvent("MERCHANT_SHOW")
     rows = list(ns.Flips.BuyRows(100000).values())
     assert [(r.kind, r.itemID, r.buy, r.sellAt, r.profit, r.where) for r in rows] == [
-        ("merchant", 100, 100, 1234, 1072, "Bob")]
+        ("merchant", 100, 100, 1234, 1073, "Bob")]
     assert any("MERCHANT" in l and "buy from merchant, list on AH" in l for l in printed(lua))
     assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
 
@@ -935,16 +936,18 @@ def mail_client(inbox_lua):
     return lua, ns
 
 
+# Forever invoice shape (check 11): bid = total, buyout = price per item, 10th return 0, count in the subject.
 INBOX = """
 MAIL = {
-  { days = 29.5, inv = { "seller", "Linen Cloth", "Buyer", 360, 360, 30, 18, 0, 0, 20 } },
-  { days = 28.3, inv = { "buyer", "Linen Cloth", "Seller", 200, 250, 0, 0, 0, 0, 20 }, attach = { "Linen Cloth", 2589, nil, 20 } },
-  { days = 27.2, inv = { "seller_temp_invoice", "Linen Cloth", "X", 1, 1, 0, 0 } },
-  { days = 26.2 },                                                   -- not an invoice
-  { days = 25.2, inv = { "seller", "Silk", "Y", 500, 500, 0, 25 } },  -- no count: quantity unknown
+  { days = 29.5, subj = "Auction successful: Linen Cloth (20)", inv = { "seller", "Linen Cloth", nil, 360, 18, 30, 18, 0, 0 } },
+  { days = 28.3, subj = "Auction won: Linen Cloth (20)", inv = { "buyer", "Linen Cloth", "Seller", 200, 10, 0, 0, 0, 0 },
+    attach = { "Linen Cloth", 2589, nil, 20 } },
+  { days = 27.2, subj = "Sale pending", inv = { "seller_temp_invoice", "Linen Cloth", "X", 1, 1, 0, 0 } },
+  { days = 26.2, subj = "Hello" },                                                         -- not an invoice
+  { days = 25.2, subj = "Auction successful: Silk", inv = { "seller", "Silk", "Y", 500, 0, 0, 25 } },  -- no source: unknown
 }
 GetInboxNumItems = function() return #MAIL end
-GetInboxHeaderInfo = function(i) return nil, nil, "Auction House", "subj", 0, 0, MAIL[i].days end
+GetInboxHeaderInfo = function(i) return nil, nil, "Auction House", MAIL[i].subj, 0, 0, MAIL[i].days end
 GetInboxInvoiceInfo = function(i) if MAIL[i].inv then return unpack(MAIL[i].inv) end end
 GetInboxItem = function(i, a) if MAIL[i].attach then return unpack(MAIL[i].attach) end end
 """
@@ -976,9 +979,9 @@ def test_mail_same_mail_across_an_hour_boundary_is_not_duplicated():
 def test_mail_identical_trades_in_one_hour_stay_separate():
     lua, ns = mail_client("""
 MAIL = {}
-for i = 1, 5 do MAIL[i] = { days = 29.5, inv = { "seller", "Linen Cloth", nil, 360, 360, 30, 18, 0, 0, 20 } } end
+for i = 1, 5 do MAIL[i] = { days = 29.5, inv = { "seller", "Linen Cloth", nil, 360, 18, 30, 18, 0, 0 } } end
 GetInboxNumItems = function() return #MAIL end
-GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
+GetInboxHeaderInfo = function(i) return nil, nil, "AH", "Auction successful: Linen Cloth (20)", 0, 0, MAIL[i].days end
 GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv) end
 """)
     g = lua.globals()
@@ -991,8 +994,8 @@ def test_mail_rejects_imprecise_age_and_implausible_quantities():
     lua, ns = mail_client("""
 MAIL = {
   { days = 29, inv = { "seller", "A", "p", 100, 100, 0, 5, 0, 0, 1 } },                  -- whole days
-  { days = 29.5, inv = { "seller", "B", "p", 100, 100, 0, 5, 3600, 0, 3600 } },          -- qty 3600
-  { days = 29.5, inv = { "buyer", "C", "p", 100, 100, 0, 0, 0, 0, 5 }, attach = { "C", 7, nil, 4 } },
+  { days = 29.5, inv = { "seller", "B", "p", 100, 0, 0, 5, 3600, 0, 3600 } },            -- only a bogus 3600
+  { days = 29.5, inv = { "buyer", "C", "p", 100, 0, 0, 0, 0, 0, 5 }, attach = { "C", 7, nil, 4 } },  -- 5 vs 4
 }
 GetInboxNumItems = function() return #MAIL end
 GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
@@ -1020,6 +1023,23 @@ def test_ledger_reports_how_many_events_it_dropped():
     for i in range(4):
         add(id="e%d" % i, t=i, kind="buy", item="Ore", qty=1, gross=1)
     assert L.lastDropped == 2
+
+
+def test_mail_quantity_sources_must_agree():
+    lua, ns = new_client()
+    Q = lambda **inv: ns.Mail.Quantity(lua.table_from(inv), None)
+    assert Q(bid=187, buyout=11) == (17, "price")                                   # Silverleaf, check 11
+    assert Q(bid=187, buyout=11, subject="Auction successful: Silverleaf (17)") == (17, "subject+price")
+    assert Q(bid=2260, buyout=2260, subject="Auction successful: Battle Slayer") == (1, "price")
+    assert Q(bid=187, buyout=11, subject="Auction successful: Silverleaf (16)") == (None, "quantity mismatch")
+    assert Q(bid=190, buyout=11) == (None, "quantity unknown")                      # not a whole multiple
+    assert Q(bid=500, buyout=600) == (None, "quantity unknown")                     # won by bid: unknown
+
+
+def test_net_after_cut_matches_the_invoices():
+    lua, ns = new_client()
+    N = ns.Deals.Net
+    assert [N(187), N(750), N(2260), N(19)] == [178, 713, 2147, 19]                  # cuts 9, 37, 113, 0
 
 
 def test_mail_without_inbox_api_is_logged():
@@ -1221,7 +1241,7 @@ def test_sell_click_puts_the_item_in_the_ah_sell_slot():
     assert "sell it to any vendor" in ns.Handoff.Sell(vendor) and g.POSTED is None
     msg = ns.Handoff.Sell(ah)
     assert g.POSTED == "0:1" and "in the AH sell slot" in msg and "press Post" in msg
-    assert "Suggested 12s 34c each (11s 72c after the cut)" in msg
+    assert "Suggested 12s 34c each (11s 73c after the cut)" in msg
 
 
 def test_sell_click_ignores_a_double_click():

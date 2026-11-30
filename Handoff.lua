@@ -117,7 +117,7 @@ function Handoff.Sell(row)
         lastClick.id, lastClick.at = row.itemID, now
     end
     local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
-        money(math.floor(row.unit * (1 - ns.Deals.AH_CUT))), row.stale and ", price may be stale" or "")
+        money(ns.Deals.Net(row.unit)), row.stale and ", price may be stale" or "")
     local s, why = sellableSlot(row)
     if not s then
         ns.Bags.dirty = true

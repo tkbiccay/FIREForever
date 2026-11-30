@@ -32,7 +32,7 @@ function Ledger.Add(db, ev)
     if not int(ev.qty) or ev.qty < 1 or not int(ev.gross) or ev.gross < 0 then return nil, "bad qty or amount" end
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
     L.events[#L.events + 1] = { id = ev.id, t = ev.t, kind = ev.kind, item = ev.item, itemID = ev.itemID,
-        qty = ev.qty, gross = ev.gross, fee = ev.fee or 0 }
+        qty = ev.qty, gross = ev.gross, fee = ev.fee or 0, qtyFrom = ev.qtyFrom }
     L.ids[ev.id] = true
     local dropped = 0
     if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then
