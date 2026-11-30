@@ -87,7 +87,7 @@ def test_fresh_install_creates_db():
     assert g.FIREForeverDB is None  # SavedVariables arrive with ADDON_LOADED, not before
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = g.FIREForeverDB
-    assert db.loadCount == 1 and db.dbVersion == 2
+    assert db.loadCount == 1 and db.dbVersion == 3
     assert ns.version == "0.0.1-test"
 
 
@@ -112,7 +112,7 @@ def test_corrupt_db_fields_are_repaired():
     lua, ns = new_client('FIREForeverDB = { loadCount = "x" }')
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = lua.globals().FIREForeverDB
-    assert db.loadCount == 1 and db.dbVersion == 2
+    assert db.loadCount == 1 and db.dbVersion == 3
 
 
 def test_debug_log_prints_entries():
@@ -778,9 +778,10 @@ def test_migration_from_v1_keeps_data_and_adds_tables():
     lua, ns = new_client('FIREForeverDB = { dbVersion = 1, loadCount = 9, settings = { staleDays = 4 }, ui = { w = "x" } }')
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = lua.globals().FIREForeverDB
-    assert db.dbVersion == 2 and db.loadCount == 10 and db.settings.staleDays == 4
+    assert db.dbVersion == 3 and db.loadCount == 10 and db.settings.staleDays == 4
     assert db.history.count == 0 and db.gold is not None and db.ui is None
-    assert "migrating dbVersion 1 -> 2" in " ".join(log_lines(ns))
+    assert "migrating dbVersion 1 -> 3" in " ".join(log_lines(ns))
+    assert len(list(db.ledger.events.values())) == 0
 
 
 def test_gold_is_recorded_per_character_on_login_and_money_change():
@@ -829,13 +830,200 @@ def test_unitcheck_reports_browse_and_listing_prices():
     assert "no AH search results" in printed(lua)[-1]
 
 
+def ledger_lua():
+    """Ledger.lua alone, strict globals: pure engine code."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Ledger.lua").read_text(encoding="ascii"), "@Ledger.lua")("FIREForever", ns)
+    db = lua.eval("{ ledger = { events = {}, ids = {} } }")
+    add = lambda **e: ns.Ledger.Add(db, lua.table_from(e))
+    return lua, ns.Ledger, db, add
+
+
+def test_ledger_add_is_idempotent_and_validates():
+    lua, L, db, add = ledger_lua()
+    assert add(id="a", t=10, kind="buy", item="Ore", qty=5, gross=500) is True
+    assert add(id="a", t=10, kind="buy", item="Ore", qty=5, gross=500) is False   # replay: no change
+    assert add(id="b", t=10, kind="buy", item="Ore", qty=0, gross=5) == (None, "bad qty or amount")
+    assert add(id="c", t=10, kind="sell", item="Ore", qty=1, gross=5, fee=6) == (None, "bad fee")
+    assert add(id="d", t=10, kind="gift", item="Ore", qty=1, gross=5) == (None, "bad kind")
+    assert len(list(db.ledger.events.values())) == 1
+
+
+def test_ledger_fifo_partial_sales_across_lots():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Ore", qty=10, gross=1000)   # 100 each
+    add(id="b2", t=2, kind="buy", item="Ore", qty=10, gross=2000)   # 200 each
+    add(id="s1", t=3, kind="sell", item="Ore", qty=15, gross=4500, fee=225)
+    r = L.Report(db, None, None)
+    # proceeds 4275; cost = 10*100 + 5*200 = 2000; profit 2275
+    assert (r.proceeds, r.cogs, r.profit, r.fees, r.units, r.unknownUnits) == (4275, 2000, 2275, 225, 15, 0)
+    assert r.roi == 114                                          # 2275 / 2000
+    lots = list(L.OpenLots(db).values())
+    assert [(l.item, l.qty, l.cost) for l in lots] == [("Ore", 5, 1000)]
+
+
+def test_ledger_unknown_basis_is_never_profit():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Ore", qty=2, gross=200)
+    add(id="s1", t=2, kind="sell", item="Ore", qty=5, gross=1000, fee=50)   # 3 units never bought
+    r = L.Report(db, None, None)
+    assert (r.units, r.unknownUnits) == (2, 3)
+    assert r.proceeds == 380 and r.unknownProceeds == 570 and r.profit == 180   # 950 * 2/5 = 380
+    add(id="s2", t=3, kind="sell", item="Cloth", qty=1, gross=100, fee=5)
+    r = L.Report(db, 3, None)
+    assert r.profit == 0 and r.roi is None and r.unknownProceeds == 95
+
+
+def test_ledger_period_uses_earlier_purchases_for_basis():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Ore", qty=1, gross=100)
+    add(id="s1", t=500, kind="sell", item="Ore", qty=1, gross=300, fee=15)
+    r = L.Report(db, 400, None)
+    assert (r.profit, r.buys, r.sales) == (185, 0, 1)
+    assert L.Report(db, 600, None).sales == 0
+
+
+def test_ledger_cost_is_conserved_when_splitting_lots():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Ore", qty=3, gross=100)   # 33.33 each
+    for i in range(3):
+        add(id="s%d" % i, t=2 + i, kind="sell", item="Ore", qty=1, gross=50, fee=0)
+    r = L.Report(db, None, None)
+    assert r.cogs == 100 and r.profit == 50
+
+
+def test_ledger_drops_oldest_beyond_cap_but_never_reimports():
+    lua, L, db, add = ledger_lua()
+    L.MAX_EVENTS, L.DROP_BATCH = 3, 1
+    for i in range(5):
+        add(id="e%d" % i, t=i, kind="buy", item="Ore", qty=1, gross=1)
+    assert len(list(db.ledger.events.values())) == 3
+    assert add(id="e0", t=0, kind="buy", item="Ore", qty=1, gross=1) is False
+
+
+def mail_client(inbox_lua):
+    lua, ns = new_client()
+    lua.execute(INFO_OK + inbox_lua)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+INBOX = """
+MAIL = {
+  { days = 29.5, inv = { "seller", "Linen Cloth", "Buyer", 360, 360, 30, 18, 0, 0, 20 } },
+  { days = 28.3, inv = { "buyer", "Linen Cloth", "Seller", 200, 250, 0, 0, 0, 0, 20 }, attach = { "Linen Cloth", 2589, nil, 20 } },
+  { days = 27.2, inv = { "seller_temp_invoice", "Linen Cloth", "X", 1, 1, 0, 0 } },
+  { days = 26.2 },                                                   -- not an invoice
+  { days = 25.2, inv = { "seller", "Silk", "Y", 500, 500, 0, 25 } },  -- no count: quantity unknown
+}
+GetInboxNumItems = function() return #MAIL end
+GetInboxHeaderInfo = function(i) return nil, nil, "Auction House", "subj", 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) if MAIL[i].inv then return unpack(MAIL[i].inv) end end
+GetInboxItem = function(i, a) if MAIL[i].attach then return unpack(MAIL[i].attach) end end
+"""
+
+
+def test_mail_records_settled_invoices_once():
+    lua, ns = mail_client(INBOX)
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    ev = sorted((e.kind, e.item, e.qty, e.gross, e.fee, e.itemID) for e in ns.db.ledger.events.values())
+    assert ev == [("buy", "Linen Cloth", 20, 200, 0, 2589), ("sell", "Linen Cloth", 20, 360, 18, None)], ev
+    assert "mail: 2 new ledger entries, 0 already known, 2 skipped (not a settled invoice=1 quantity unknown=1)" \
+        in " ".join(log_lines(ns))
+    assert "mail raw invoice: seller | Linen Cloth" in " ".join(log_lines(ns))
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                 # same mail again: nothing new
+    assert len(list(ns.db.ledger.events.values())) == 2
+
+
+def test_mail_same_mail_across_an_hour_boundary_is_not_duplicated():
+    lua, ns = mail_client(INBOX)
+    g = lua.globals()
+    lua.execute("time = function() return 1000000 + 1790 end")   # arrival hour rounds one way
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    lua.execute("time = function() return 1000000 + 1810 end MAIL[1].days = MAIL[1].days - 20 / 86400")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert len(list(ns.db.ledger.events.values())) == 2
+
+
+def test_mail_identical_trades_in_one_hour_stay_separate():
+    lua, ns = mail_client("""
+MAIL = {}
+for i = 1, 5 do MAIL[i] = { days = 29.5, inv = { "seller", "Linen Cloth", nil, 360, 360, 30, 18, 0, 0, 20 } } end
+GetInboxNumItems = function() return #MAIL end
+GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv) end
+""")
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert len(list(ns.db.ledger.events.values())) == 5
+
+
+def test_mail_rejects_imprecise_age_and_implausible_quantities():
+    lua, ns = mail_client("""
+MAIL = {
+  { days = 29, inv = { "seller", "A", "p", 100, 100, 0, 5, 0, 0, 1 } },                  -- whole days
+  { days = 29.5, inv = { "seller", "B", "p", 100, 100, 0, 5, 3600, 0, 3600 } },          -- qty 3600
+  { days = 29.5, inv = { "buyer", "C", "p", 100, 100, 0, 0, 0, 0, 5 }, attach = { "C", 7, nil, 4 } },
+}
+GetInboxNumItems = function() return #MAIL end
+GetInboxHeaderInfo = function(i) return nil, nil, "AH", "s", 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv) end
+GetInboxItem = function(i) if MAIL[i].attach then return unpack(MAIL[i].attach) end end
+""")
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert len(list(ns.db.ledger.events.values())) == 0
+    log = " ".join(log_lines(ns))
+    for why in ("mail age not precise=1", "quantity unknown=1", "quantity mismatch=1"):
+        assert why in log, log
+
+
+def test_mail_sale_time_is_before_its_invoice_arrives():
+    lua, ns = mail_client(INBOX)
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    ev = {e.kind: e.t for e in ns.db.ledger.events.values()}
+    hour = round((1000000 - 0.5 * 86400) / 3600)
+    assert ev["sell"] == hour * 3600 - 3600
+
+
+def test_ledger_reports_how_many_events_it_dropped():
+    lua, L, db, add = ledger_lua()
+    L.MAX_EVENTS, L.DROP_BATCH = 2, 1
+    for i in range(4):
+        add(id="e%d" % i, t=i, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.lastDropped == 2
+
+
+def test_mail_without_inbox_api_is_logged():
+    lua, ns = mail_client("")
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert "inbox API missing" in log_lines(ns)[-1]
+
+
+def test_reports_and_portfolio_show_ledger_results():
+    lua, ns = mail_client(INBOX + ATR_OK)
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    ns.UI.Show("Reports")
+    f = g.FIREForeverFrame
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any(s.startswith("Realised profit +1s 42c") for s in texts), [s for s in texts if "Realised" in s]
+    ns.UI.Select("Portfolio")
+    ns.UI.Select("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any("Realised profit, 7 days: +1s 42c from 1 sales" in s for s in texts)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
     lua.execute("ERRS = {} seterrorhandler(function(e) ERRS[#ERRS+1] = e end)")
     g.STUB.Slash("/fireforever", "")
     assert g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
-    for tab in ("Overview", "Buy", "Sell", "Market", "Settings"):
+    for tab in ("Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"):
         ns.UI.Select(tab)
     assert g.FIREForeverFrame.heading._text == "Settings"
     footer = g.FIREForeverFrame.footer._text

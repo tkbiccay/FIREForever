@@ -99,6 +99,15 @@ function Prices.Vendor(itemID)
     return sellPrice
 end
 
+-- itemID for an item name, if the client has that item cached. Returns nil otherwise.
+function Prices.IDFromName(name)
+    local getInfo = C_Item and C_Item.GetItemInfo
+    if type(name) ~= "string" or type(getInfo) ~= "function" then return nil end
+    local ok, _, link = pcall(getInfo, name)
+    local id = ok and type(link) == "string" and link:match("item:(%d+)")
+    return id and tonumber(id) or nil
+end
+
 -- Display info for an item: name, link, icon texture. Any may be nil until cached.
 function Prices.Item(itemID)
     local getInfo = C_Item and C_Item.GetItemInfo

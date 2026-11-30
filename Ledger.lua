@@ -1,0 +1,147 @@
+-- FIREForever - Ledger: purchases and sales, FIFO cost basis, realised P&L.
+-- Copyright (C) 2026 tkbiccay
+-- This program is free software: you can redistribute it and/or modify it under the
+-- terms of the GNU General Public License v3 or later. See LICENSE for details.
+--
+-- Engine code: pure, no WoW API calls. All money is integer copper.
+-- Event: { id, t, kind = "buy"|"sell", item, itemID?, qty, gross, fee? }
+--   buy:  gross = total paid for qty.
+--   sell: gross = total sale price for qty, fee = AH cut taken from it. Proceeds = gross - fee.
+-- A sale only counts toward profit for the units matched to earlier purchases (FIFO). Units sold
+-- with no recorded purchase have unknown basis: their proceeds are reported separately, never as
+-- profit. Lua 5.1, plain ASCII.
+
+local _, ns = ...
+ns = ns or {}
+
+local Ledger = {}
+ns.Ledger = Ledger
+
+Ledger.MAX_EVENTS = 5000   -- oldest dropped beyond this (their basis is then unknown)
+Ledger.DROP_BATCH = 500
+
+local function int(n) return type(n) == "number" and n == math.floor(n) end
+
+-- Append an event once. Returns true if added, false if already known, nil + reason if invalid.
+function Ledger.Add(db, ev)
+    local L = db.ledger
+    if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
+    if L.ids[ev.id] then return false end
+    if ev.kind ~= "buy" and ev.kind ~= "sell" then return nil, "bad kind" end
+    if type(ev.item) ~= "string" or not int(ev.t) then return nil, "no item or time" end
+    if not int(ev.qty) or ev.qty < 1 or not int(ev.gross) or ev.gross < 0 then return nil, "bad qty or amount" end
+    if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
+    L.events[#L.events + 1] = { id = ev.id, t = ev.t, kind = ev.kind, item = ev.item, itemID = ev.itemID,
+        qty = ev.qty, gross = ev.gross, fee = ev.fee or 0 }
+    L.ids[ev.id] = true
+    local dropped = 0
+    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then
+        table.sort(L.events, function(a, b)
+            if a.t ~= b.t then return a.t < b.t end
+            return a.id < b.id
+        end)
+        local keep = {}
+        for i = #L.events - Ledger.MAX_EVENTS + 1, #L.events do keep[#keep + 1] = L.events[i] end
+        dropped = #L.events - #keep
+        L.events = keep -- ids stay, so a dropped event is never re-imported
+    end
+    Ledger.lastDropped = dropped -- the adapter logs it
+    return true
+end
+
+local function ordered(events)
+    local list = {}
+    for i, e in ipairs(events) do list[i] = e end
+    table.sort(list, function(a, b)
+        if a.t ~= b.t then return a.t < b.t end
+        if a.kind ~= b.kind then return a.kind == "buy" end -- same second: buy before sell
+        return a.id < b.id
+    end)
+    return list
+end
+
+-- Take up to qty units from an item's FIFO lots. Returns matched units and their exact cost.
+local function consume(lots, qty)
+    local matched, cost = 0, 0
+    while qty > 0 and lots[1] do
+        local lot = lots[1]
+        local take = math.min(qty, lot.qty)
+        local part = (take == lot.qty) and lot.cost or math.floor(lot.cost * take / lot.qty)
+        matched, cost, qty = matched + take, cost + part, qty - take
+        lot.qty, lot.cost = lot.qty - take, lot.cost - part
+        if lot.qty == 0 then table.remove(lots, 1) end
+    end
+    return matched, cost
+end
+
+-- Realised results for sales with fromT <= t <= toT (nil = unbounded), using all earlier purchases.
+-- Returns { profit, proceeds, cogs, fees, roi, sales, units, unknownUnits, unknownProceeds,
+--           buys, spent, items = { [item] = { profit, units, itemID } } }
+-- roi is percent of matched cost, nil when no matched cost.
+function Ledger.Report(db, fromT, toT)
+    local r = { profit = 0, proceeds = 0, cogs = 0, fees = 0, sales = 0, units = 0, unknownUnits = 0,
+        unknownProceeds = 0, buys = 0, spent = 0, items = {} }
+    local lots = {}
+    for _, e in ipairs(ordered(db.ledger.events)) do
+        local inside = (not fromT or e.t >= fromT) and (not toT or e.t <= toT)
+        if not toT or e.t <= toT then
+            lots[e.item] = lots[e.item] or {}
+            if e.kind == "buy" then
+                local l = lots[e.item]
+                l[#l + 1] = { qty = e.qty, cost = e.gross }
+                if inside then r.buys, r.spent = r.buys + 1, r.spent + e.gross end
+            else
+                local proceeds = e.gross - e.fee
+                local matched, cost = consume(lots[e.item], e.qty)
+                if inside then
+                    local known = (matched == e.qty) and proceeds or math.floor(proceeds * matched / e.qty)
+                    r.sales, r.fees = r.sales + 1, r.fees + e.fee
+                    r.units, r.unknownUnits = r.units + matched, r.unknownUnits + (e.qty - matched)
+                    r.unknownProceeds = r.unknownProceeds + (proceeds - known)
+                    if matched > 0 then
+                        r.proceeds, r.cogs, r.profit = r.proceeds + known, r.cogs + cost, r.profit + known - cost
+                        local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
+                        it.profit, it.units = it.profit + known - cost, it.units + matched
+                        r.items[e.item] = it
+                    end
+                end
+            end
+        end
+    end
+    r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
+    return r
+end
+
+-- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.
+function Ledger.OpenLots(db)
+    local lots, ids = {}, {}
+    for _, e in ipairs(ordered(db.ledger.events)) do
+        lots[e.item] = lots[e.item] or {}
+        if e.itemID then ids[e.item] = e.itemID end
+        if e.kind == "buy" then
+            local l = lots[e.item]
+            l[#l + 1] = { qty = e.qty, cost = e.gross }
+        else
+            consume(lots[e.item], e.qty)
+        end
+    end
+    local out = {}
+    for item, l in pairs(lots) do
+        local qty, cost = 0, 0
+        for _, lot in ipairs(l) do qty, cost = qty + lot.qty, cost + lot.cost end
+        if qty > 0 then out[#out + 1] = { item = item, itemID = ids[item], qty = qty, cost = cost } end
+    end
+    table.sort(out, function(a, b)
+        if a.cost ~= b.cost then return a.cost > b.cost end
+        return a.item < b.item
+    end)
+    return out
+end
+
+-- Most recent events first, for the transactions list.
+function Ledger.Recent(db, limit)
+    local list = ordered(db.ledger.events)
+    local out = {}
+    for i = #list, math.max(1, #list - (limit or 200) + 1), -1 do out[#out + 1] = list[i] end
+    return out
+end

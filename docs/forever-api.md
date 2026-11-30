@@ -77,7 +77,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Older BugGrabber used `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)`; kept as a fallback. | Unverified | 2026-11-30 | - |
 | `C_Item.GetItemInfo(itemID)` 11th return is the vendor sell price in copper; returns nil until the item is cached. | Unverified | 2026-11-30 | 6 |
 | `C_AuctionHouse.GetBrowseResults()` returns an array of `{ itemKey = { itemID }, minPrice, totalQuantity }` after a browse search, signalled by `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED`. Flips.lua relies on it. | Unverified | 2026-11-30 | 7 |
-| Browse `minPrice` is per item, not per stack. If it is per stack, vendor flips, Relist and Hold are wrong. | Unverified | 2026-11-30 | 10 |
+| Browse `minPrice` is per item for commodities: Linen Cloth (2589) browse `minPrice=18`, commodity listing 1 `unitPrice=18 quantity=20`. Non-commodity (gear) rows not checked. | [in-game] | 2026-11-30 | 10 |
+| `C_AuctionHouse.GetNumCommoditySearchResults` / `GetCommoditySearchResultInfo(itemID, i)` return `{ unitPrice, quantity }` after clicking a result. | [in-game] | 2026-11-30 | 10 |
 | Selftest on 1.60.1: `C_Item.GetItemInfo`, `C_Container.GetContainerItemID`, `C_AuctionHouse.SendBrowseQuery`, `GetOwnedAuctions`, `IsThrottledMessageSystemReady` and `C_Secrets` all exist. Item 117: vendor 1c (`GetItemInfo` 11th value), Auctionator 2c, age 0d. | [in-game] | 2026-11-30 | selftest |
 | `texture:SetColorTexture(1, 1, 1, 1)` + `SetVertexColor`, `GameFont*` font objects, `UIPanelButtonTemplate`, `InputBoxTemplate` and `UIPanelScrollFrameTemplate` work on Forever (used by Polestar and OneForAll, both loaded on 1.60.1). | [addon] | 2026-11-30 | 8 |
 | `C_Container.GetContainerItemInfo(bag, slot)` returns a table with `stackCount` and `isBound`. Bags.lua falls back to count 1 / not bound if not. | Unverified | 2026-11-30 | 8 |
@@ -91,4 +92,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Selftest 2026-11-30 (v0.2.0): `GetMerchantItemInfo` is **missing**; `C_MerchantFrame.GetItemInfo`, `GetMerchantNumItems`, `GetMerchantItemID` exist. Merchant.lua uses `C_MerchantFrame`. | [in-game] | 2026-11-30 | selftest |
 | Selftest: `UnitGUID`, `GetInboxNumItems`, `GetInboxHeaderInfo`, `GetInboxInvoiceInfo`, `GetInboxText` exist. | [in-game] | 2026-11-30 | selftest |
 | Selftest: events `PLAYER_MONEY`, `MERCHANT_SHOW`, `MAIL_INBOX_UPDATE`, `AUCTION_HOUSE_PURCHASE_COMPLETED`, `AUCTION_HOUSE_AUCTION_CREATED`, `AUCTION_CANCELED`, `AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION`, `AUCTION_HOUSE_SHOW_NOTIFICATION`, `OWNED_AUCTIONS_UPDATED`, `COMMODITY_PURCHASE_SUCCEEDED`, `GET_ITEM_INFO_RECEIVED`, `BAG_UPDATE_DELAYED` all register. Payloads not yet checked. | [in-game] | 2026-11-30 | selftest |
-
+| `GetInboxInvoiceInfo(i)` returns `invoiceType ("buyer"/"seller"/"seller_temp_invoice"), itemName, playerName, bid, buyout, deposit, consignment, moneyDelay, etherealCut, count` for AH mail the client has loaded. Mail.lua relies on positions 1-7 and 10. | Unverified | 2026-11-30 | 11 |
+| `GetInboxHeaderInfo(i)` 7th return is `daysLeft`; AH mail lasts 30 days. Used for a stable arrival time. | Unverified | 2026-11-30 | 11 |
+| `GetInboxItem(i, 1)` returns `name, itemID, texture, count` for a buyer invoice's attachment. | Unverified | 2026-11-30 | 11 |
+| Invoice amount paid/received is `bid` for buyer and seller invoices (`buyout` only if bid is 0); `consignment` is the AH cut. | Unverified | 2026-11-30 | 11 |
+| `daysLeft` is fractional (needed for a stable arrival time); a sale's invoice arrives about 1 hour after the sale. | Unverified | 2026-11-30 | 11 |
