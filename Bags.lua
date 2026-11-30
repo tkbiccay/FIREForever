@@ -49,11 +49,12 @@ function Bags.Get()
                 local key = id .. (bound and ":b" or "")
                 local e = byID[key]
                 if not e then
-                    e = { itemID = id, count = 0, bound = bound }
+                    e = { itemID = id, count = 0, bound = bound, slots = {} }
                     byID[key] = e
                     list[#list + 1] = e
                 end
                 e.count = e.count + count
+                e.slots[#e.slots + 1] = { bag, slot, count }
             end
         end
     end
@@ -92,7 +93,7 @@ function Bags.SellRows()
         end
         local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
         if advice then
-            advice.itemID, advice.count = e.itemID, e.count
+            advice.itemID, advice.count, advice.slots = e.itemID, e.count, e.slots
             rows[#rows + 1] = advice
         else
             unpriced.count = unpriced.count + 1

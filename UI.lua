@@ -134,6 +134,9 @@ function UI.Table(parent, columns)
             r.wash:Hide()
             if GameTooltip then GameTooltip:Hide() end
         end)
+        r:SetScript("OnClick", function()
+            if t.onClick and r.item then t.onClick(r.item) end
+        end)
         return r
     end
 
@@ -177,7 +180,7 @@ function UI.Table(parent, columns)
         for i, r in ipairs(self.rows) do
             local item = i <= self.visible and self.data[self.offset + i]
             if item then
-                r.link, r.tip = nil, nil
+                r.link, r.tip, r.item = nil, nil, item
                 r.icon:SetTexture(nil)
                 for _, fs in ipairs(r.cells) do
                     fs:SetText("")
@@ -317,13 +320,23 @@ local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
 views.Buy = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best profit per item first. Vendor: sell to any vendor. Relist: list near its 30-day median. "
-        .. "Merchant: buy from that merchant, list on the AH. Check each listing's price and stack first.")
+    note(v, "Best profit per item first. Click a row (AH open) to search it in Auctionator; you buy. Vendor: sell "
+        .. "to any vendor. Relist: list near its 30-day median. Merchant: buy there, list on the AH.")
     local tbl = UI.Table(v, { { "Item", 150 }, { "Type", 62 }, { "Buy", 70, "RIGHT" },
         { "Sell at", 70, "RIGHT" }, { "Profit", 70, "RIGHT" }, { "Info", 70, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -32)
-    tbl:SetPoint("BOTTOMRIGHT")
+    tbl:SetPoint("BOTTOMRIGHT", 0, 18)
+    tbl.onClick = function(d) ns.Handoff.Buy(d) end
+    local cover = UI.Text(v, "GameFontDisableSmall", C.dim)
+    cover:SetPoint("BOTTOMLEFT")
+    cover:SetPoint("RIGHT", v, "RIGHT")
     function v.Refresh()
+        ns.Flips.SweepPending()
+        local s = ns.Flips.scan
+        cover:SetText(s.results == 0 and "No AH search this session yet." or string.format(
+            "Last search: %d rows, %d items, %d evaluated, %d waiting for item data, %d unresolved%s.",
+            s.results, s.items, s.evaluated, ns.Flips.pendingCount, s.unresolved,
+            s.historyFull > 0 and string.format(", %d not added to full history", s.historyFull) or ""))
         tbl:SetData(ns.Flips.BuyRows(GetMoney and GetMoney()), function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(KIND[d.kind] or d.kind)
@@ -353,12 +366,13 @@ end
 views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best place to sell what you hold, after the 5% cut, before deposit. Hold: today's price is far "
-        .. "under its 30-day median. Amber price: age unknown or older than your stale setting.")
+    note(v, "Best place to sell, after the 5% cut, before deposit. Click an AH row (AH open) to put it on your "
+        .. "cursor for the sell slot. Hold: price far under its median. Amber: price age unknown or stale.")
     local tbl = UI.Table(v, { { "Item", 170 }, { "Have", 44, "RIGHT" }, { "Sell at", 60, "CENTER" },
         { "Price each", 80, "RIGHT" }, { "Total est.", 90, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
+    tbl.onClick = function(d) ns.Handoff.Sell(d) end
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
@@ -613,7 +627,7 @@ local frame, built, current = nil, {}, "Overview"
 -- Which data kinds each view shows; a view redraws only when one of them changed.
 local NEEDS = {
     Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true },
-    Buy = { buy = true, settings = true, item = true },
+    Buy = { buy = true, settings = true, item = true, scan = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Market = { market = true, item = true },
     Portfolio = { ledger = true, item = true, market = true, settings = true },
