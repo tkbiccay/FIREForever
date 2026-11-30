@@ -320,6 +320,48 @@ def test_prices_vendor():
     assert P2.Vendor(100) == (None, "item info API missing")
 
 
+def deals_lua():
+    """Deals.lua alone in a strict state: reading an undefined global is an error."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Deals.lua").read_text(encoding="ascii"), "@Deals.lua")("FIREForever", ns)
+    return ns.Deals
+
+
+def test_deals_vendor_flip():
+    D = deals_lua()
+    assert D.VendorFlip(100, 250) == 150
+    assert D.VendorFlip(100, 250, 200) == (None, "below minimum profit")
+    assert D.VendorFlip(250, 250) == (None, "below minimum profit")
+    assert D.VendorFlip(None, 250) == (None, "no auction price")
+    assert D.VendorFlip(100, 0) == (None, "no vendor price")
+
+
+def test_deals_relist_takes_the_cut():
+    D = deals_lua()
+    assert D.Relist(1000, 2000) == 900          # 2000 * 0.95 = 1900, minus 1000
+    assert D.Relist(1000, 1052) == (None, "below minimum profit")  # 999 back
+    assert D.Relist(1000, 1060, 5) == 7
+    assert D.Relist(1000, float("nan")) == (None, "no sell price")
+
+
+def test_deals_break_even_listing_is_exact():
+    D = deals_lua()
+    for buy in (1, 7, 99, 1000, 12345, 999999):
+        for margin in (0, 1, 50, 10000):
+            p = D.BreakEvenListing(buy, margin)
+            assert int(p * 0.95) >= buy + margin, (buy, margin, p)
+            assert int((p - 1) * 0.95) < buy + margin, (buy, margin, p)
+    assert D.BreakEvenListing(0) == (None, "no buy price")
+
+
+def test_deals_is_pure_engine_code():
+    assert deals_lua().VendorFlip(1, 2) == 1
+    lua, ns = new_client()
+    assert ns.Deals.VendorFlip(1, 2) == 1
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
