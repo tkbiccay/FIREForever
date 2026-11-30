@@ -11,7 +11,7 @@ ns = ns or {}
 _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 
 ns.name = addonName or "FIREForever"
-ns.DB_VERSION = 3
+ns.DB_VERSION = 4
 ns.LOG_MAX = 200
 ns.DEFAULTS = {
     minFlipProfit = 100, -- copper per item before a vendor flip is shown
@@ -129,19 +129,36 @@ end
 -- Schema migrations, oldest first. Each is additive so older addon versions still load the file.
 -- v2 (0.2.0): history = { items = { [itemID] = series }, count }, gold = { [charKey] = series }.
 -- v3 (0.3.0): ledger = { events = { ... }, ids = { [id] = true } } (Ledger.lua).
+-- v4 (0.5.0): prices = { items = { [itemID] = { last, p } }, count } (compact, History.lua); the old
+--     history rings are converted and history is left empty for rollback.
 function ns.Migrate(db)
-    if db.dbVersion < 3 then
-        ns.Log("SavedVariables: migrating dbVersion %d -> 3", db.dbVersion)
-        db.dbVersion = 3
+    local from = db.dbVersion
+    if from < 4 then
+        ns.Log("SavedVariables: migrating dbVersion %d -> 4", from)
+        db.dbVersion = 4
     end
     -- Repair shapes every load: a damaged table must not break the addon.
     if type(db.history) ~= "table" or type(db.history.items) ~= "table" then
         db.history = { items = {}, count = 0 }
     end
-    if type(db.history.count) ~= "number" then
+    if type(db.prices) ~= "table" or type(db.prices.items) ~= "table" then
+        db.prices = { items = {}, count = 0 }
+    end
+    if type(db.prices.count) ~= "number" then
         local n = 0
-        for _ in pairs(db.history.items) do n = n + 1 end
-        db.history.count = n
+        for _ in pairs(db.prices.items) do n = n + 1 end
+        db.prices.count = n
+    end
+    -- v4: ring series in db.history (0.2.0-0.4.0, or written by one after a rollback) are merged into the
+    -- compact db.prices on every load, then db.history is emptied, so an older version still loads.
+    if ns.History and next(db.history.items) then
+        local items, n = 0, 0
+        for id, s in pairs(db.history.items) do
+            local ok, days = pcall(ns.History.MergeRing, db, id, s)
+            if ok and days > 0 then items, n = items + 1, n + days end
+        end
+        ns.Log("SavedVariables: converted %d price series (%d days) to the compact format", items, n)
+        db.history = { items = {}, count = 0 }
     end
     if type(db.gold) ~= "table" then db.gold = {} end
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then

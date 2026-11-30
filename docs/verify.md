@@ -246,3 +246,19 @@ Full restart (new file). Then:
    want to. Report any "blocked" or "interface action failed" message.
 5. After step 3, the Buy footer still shows the big search's numbers (not 1 row): Auctionator's search
    must not reset coverage.
+
+Result 2026-11-30: selftest 0 failed, all new probes true. Footer `1000 rows, 962 items, 962 evaluated, 0 waiting,
+0 unresolved, 854 not added to full history` and unchanged after a click. Sell click put the item on the cursor.
+Buy click not tested (no Buy rows). PASS for coverage and Sell cursor; history cap too small (fixed in 0.5.0).
+
+## 13. v0.5.0: sell slot, bigger history
+
+Restart not needed if only Lua changed (it did: `/reload` is enough).
+
+1. AH open, Sell tab, click a row marked AH: the item appears in the AH's own sell slot with the message
+   `... is in the AH sell slot`. Set the price and press Post if you want. Report any "blocked" or
+   "interface action failed" message, and whether Auctionator's sell tab or Blizzard's showed it.
+   Then press Post on a cheap item (you can cancel the auction after): this is the taint test. A
+   blocked action here means the sell-slot handoff must be switched off.
+2. Empty AH search, wait 10 s: the Buy footer `not added to full history` should be 0 (cap is now 4000).
+3. `/fireforever debug log`: a `converted N price series` line appears once after the update.
