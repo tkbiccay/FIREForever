@@ -89,6 +89,8 @@ Then:
 Expected: lines including `SavedVariables: dbVersion=1 loadCount=<N+2>`,
 `loaded v0.0.1, interface <the value from check 1>`, `error hook installed`, and no `LUA ERROR` lines.
 
+Result 2026-11-30: loadCount 1, 2, 3; log showed `loadCount=3`, `interface 16001`. PASS.
+
 ## 5. Lua errors reach the debug log
 
 ```
@@ -96,5 +98,14 @@ Expected: lines including `SavedVariables: dbVersion=1 loadCount=<N+2>`,
 /fireforever debug log
 ```
 
-Expected: the normal error display (popup or BugSack) still appears, and the log's last
-entry contains `LUA ERROR:` and `FIREForever verify 5`.
+```
+/dump geterrorhandler() == FIREForever.errorHandler
+```
+
+Expected: the normal error display (popup or BugSack) still appears; the log contains a line
+`error hook installed (seterrorhandler)` or `error hook installed (BugGrabber callback)`, and its last
+entry contains `LUA ERROR:` and `FIREForever verify 5`. The `/dump` shows `true` or `false`: report it
+(false means another addon, probably BugGrabber, owns the error handler).
+
+Result 2026-11-30 (v0.0.1, BugSack installed): no `LUA ERROR` entry. FAIL. Likely cause: BugGrabber
+blocks `seterrorhandler`. Fixed with a BugGrabber callback fallback; re-run.

@@ -65,10 +65,11 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 
 | Fact | Tag | Since | Check |
 |---|---|---|---|
-| `## SavedVariables:` tables are present when our `ADDON_LOADED` fires and are written on `/reload` and logout. | Unverified | 2026-11-30 | 4 |
+| `## SavedVariables:` tables are present when our `ADDON_LOADED` fires and are written on `/reload` (loadCount went 1, 2, 3). Logout not checked. | [in-game] | 2026-11-30 | 4 |
 | `SLASH_<KEY>1` + `SlashCmdList["<KEY>"]` registers a slash command (`/fireforever` printed its help). | [in-game] | 2026-11-30 | 2 |
 | `C_AddOns.GetAddOnInfo(name)` returns 6 values: name, title, notes, loadable, reason, security. A loaded third-party addon gave `true, "", "INSECURE"`. | [in-game] | 2026-11-30 | 2 |
 | `C_AddOns.IsAddOnLoaded(name)` returns 2 booleans (loaded, finished loading). | [in-game] | 2026-11-30 | 2 |
 | A changed .toc needs a full client restart; `/reload` alone did not load the addon after the Interface fix. (The same restart also moved `## Interface` to line 1, so which change mattered is not isolated.) | [in-game] | 2026-11-30 | 2 |
 | `C_AddOns.GetAddOnMetadata(name, "Version")` reads the .toc `## Version:`. | Unverified | 2026-11-30 | 2 |
-| `geterrorhandler` / `seterrorhandler` exist and see every Lua error. | Unverified | 2026-11-30 | 5 |
+| `geterrorhandler` / `seterrorhandler` exist and see every Lua error. With BugSack/BugGrabber installed, a handler set via `seterrorhandler` saw no `/run error(...)`. | [in-game] | 2026-11-30 | 5 |
+| BugGrabber blocks `seterrorhandler`; `BugGrabber.RegisterCallback(target, "BugGrabber_BugGrabbed", fn)` delivers each error as a table with `.message`. | Unverified | 2026-11-30 | 5 |

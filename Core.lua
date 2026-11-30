@@ -47,19 +47,43 @@ end
 
 -- Record every Lua error, then hand it on to whatever handler was there
 -- (Blizzard's, BugGrabber, ...) so normal error display is unchanged.
-local function installErrorHook()
-    if not (geterrorhandler and seterrorhandler) then
-        ns.Log("error hook: geterrorhandler/seterrorhandler missing, Lua errors not captured")
-        return
+-- BugGrabber may block seterrorhandler; then use its BugGrabber_BugGrabbed callback.
+local function hookBugGrabber()
+    local bg = BugGrabber
+    if type(bg) ~= "table" or type(bg.RegisterCallback) ~= "function" then
+        return false
     end
-    local previous = geterrorhandler()
-    seterrorhandler(function(err, ...)
-        ns.Log("LUA ERROR: %s", tostring(err))
-        if previous then
-            return previous(err, ...)
-        end
+    local ok, err = pcall(bg.RegisterCallback, ns, "BugGrabber_BugGrabbed", function(_, bug)
+        local msg = type(bug) == "table" and bug.message or bug
+        ns.Log("LUA ERROR: %s", tostring(msg))
     end)
-    ns.Log("error hook installed")
+    if not ok then
+        ns.Log("error hook: BugGrabber.RegisterCallback failed: %s", tostring(err))
+    end
+    return ok
+end
+
+local function installErrorHook()
+    if geterrorhandler and seterrorhandler then
+        local previous = geterrorhandler()
+        ns.errorHandler = function(err, ...)
+            ns.Log("LUA ERROR: %s", tostring(err))
+            if previous then
+                return previous(err, ...)
+            end
+        end
+        seterrorhandler(ns.errorHandler)
+        if geterrorhandler() == ns.errorHandler then
+            ns.Log("error hook installed (seterrorhandler)")
+            return
+        end
+        ns.Log("error hook: seterrorhandler did not take (another addon owns it)")
+    end
+    if hookBugGrabber() then
+        ns.Log("error hook installed (BugGrabber callback)")
+    else
+        ns.Log("error hook: none available, Lua errors not captured")
+    end
 end
 
 ---------------------------------------------------------------------------

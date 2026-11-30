@@ -143,6 +143,41 @@ def test_lua_errors_are_logged_and_passed_on():
     assert lua.globals().PREV_CALLS[1] == "boom"
 
 
+def _client_with(setup):
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((TESTS / "wow_stub.lua").read_text(encoding="ascii"))
+    lua.execute(setup)
+    ns = lua.table()
+    lua.eval("loadstring")((ROOT / "Core.lua").read_text(encoding="ascii"), "@Core.lua")("FIREForever", ns)
+    return lua, ns
+
+
+BLOCKED_HANDLER = "STUB.errorhandler = function() end seterrorhandler = function() end"
+
+
+def test_blocked_seterrorhandler_falls_back_to_buggrabber():
+    lua, ns = _client_with(BLOCKED_HANDLER + """
+        BugGrabber = { RegisterCallback = function(target, event, fn) BG_EVENT = event BG_FN = fn end }""")
+    lines = log_lines(ns)
+    assert any("did not take" in l for l in lines), lines
+    assert any("installed (BugGrabber callback)" in l for l in lines), lines
+    assert lua.globals().BG_EVENT == "BugGrabber_BugGrabbed"
+    lua.execute('BG_FN("BugGrabber_BugGrabbed", { message = "boom2" })')
+    assert any("LUA ERROR: boom2" in l for l in log_lines(ns))
+
+
+def test_blocked_seterrorhandler_without_buggrabber_says_so():
+    lua, ns = _client_with(BLOCKED_HANDLER)
+    assert any("none available" in l for l in log_lines(ns))
+
+
+def test_buggrabber_register_error_is_logged_not_raised():
+    lua, ns = _client_with(BLOCKED_HANDLER + ' BugGrabber = { RegisterCallback = function() error("nope") end }')
+    lines = log_lines(ns)
+    assert any("RegisterCallback failed" in l for l in lines), lines
+    assert any("none available" in l for l in lines), lines
+
+
 def test_log_is_capped():
     lua, ns = new_client()
     for i in range(ns.LOG_MAX + 50):
