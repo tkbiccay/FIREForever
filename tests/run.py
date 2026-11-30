@@ -195,6 +195,78 @@ def test_money_is_pure_engine_code():
     assert ns.Money.Format(12345) == "1g 23s 45c"
 
 
+def prices_client(auctionator=None, item_info=None):
+    """Client with optional Auctionator and C_Item stubs given as Lua source."""
+    lua, ns = new_client()
+    if auctionator:
+        lua.execute(auctionator)
+    if item_info:
+        lua.execute(item_info)
+    return lua, ns.Prices
+
+
+ATR_OK = """
+Auctionator = { API = { v1 = {
+  GetAuctionPriceByItemID = function(caller, id)
+    if type(caller) ~= "string" then error("bad caller") end
+    if id == 999 then error("boom") end
+    if id == 2 then return nil end
+    return 1234
+  end,
+  GetAuctionAgeByItemID = function(caller, id) return 3 end,
+} } }
+"""
+
+INFO_OK = """
+C_Item = { GetItemInfo = function(id)
+  if id == 5 then return nil end
+  if id == 6 then return "Junk", nil, nil, nil, nil, nil, nil, nil, nil, nil, 0 end
+  if id == 7 then error("info boom") end
+  return "Thing", nil, nil, nil, nil, nil, nil, nil, nil, nil, 250
+end }
+"""
+
+
+def test_prices_auction_reads_auctionator():
+    lua, P = prices_client(ATR_OK)
+    assert P.Auction(100) == 1234
+    assert P.Auction(2) == (None, "no auction price")
+    assert P.AuctionAge(100) == 3
+
+
+def test_prices_auction_errors_are_contained_and_logged():
+    lua, P = prices_client(ATR_OK)
+    assert P.Auction(999) == (None, "Auctionator error")
+    assert any("Auctionator error" in l for l in log_lines(lua.globals().FIREForever))
+
+
+def test_prices_without_auctionator():
+    lua, P = prices_client()
+    assert P.Auction(100) == (None, "Auctionator not loaded")
+    assert P.AuctionAge(100) == (None, "Auctionator not loaded")
+    lua.execute("Auctionator = { API = { v1 = {} } }")
+    assert P.Auction(100) == (None, "Auctionator price API missing")
+    lua.execute("Auctionator.API.v1.GetAuctionPriceByItemID = function() return 5 end")
+    assert P.AuctionAge(100) == (None, "age API missing")
+
+
+def test_prices_reject_bad_item_ids():
+    lua, P = prices_client(ATR_OK, INFO_OK)
+    for bad in (None, "x", 0, -1, 1.5):
+        assert P.Auction(bad) == (None, "bad item id"), bad
+        assert P.Vendor(bad) == (None, "bad item id"), bad
+
+
+def test_prices_vendor():
+    lua, P = prices_client(None, INFO_OK)
+    assert P.Vendor(100) == 250
+    assert P.Vendor(5) == (None, "item not cached")
+    assert P.Vendor(6) == (None, "no vendor price")
+    assert P.Vendor(7) == (None, "item info error")
+    lua2, P2 = prices_client()
+    assert P2.Vendor(100) == (None, "item info API missing")
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

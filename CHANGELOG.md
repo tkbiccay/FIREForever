@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prices.lua: read-only `ns.Prices.Auction`, `AuctionAge` (Auctionator API, pcall-wrapped)
+  and `Vendor` (C_Item.GetItemInfo sell price). Each returns a value or nil plus a reason.
 - Money.lua: `ns.Money.Format(copper)` gives "1g 23s 45c" text, "no price" for
   anything that is not a finite number. Pure engine code with offline tests.
 - Scaffold: FIREForever.toc (Interface number still TODO), Core.lua with namespace,

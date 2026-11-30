@@ -65,3 +65,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `SLASH_<KEY>1` + `SlashCmdList["<KEY>"]` registers a slash command. | Unverified | 2026-11-30 | 2 |
 | `C_AddOns.GetAddOnMetadata(name, "Version")` reads the .toc `## Version:`. | Unverified | 2026-11-30 | 2 |
 | `geterrorhandler` / `seterrorhandler` exist and see every Lua error. | Unverified | 2026-11-30 | 5 |
+| `C_Item.GetItemInfo(itemID)` 11th return is the vendor sell price in copper; returns nil until the item is cached. | Unverified | 2026-11-30 | 6 |

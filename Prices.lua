@@ -1,0 +1,100 @@
+-- FIREForever - Prices: read-only price sources.
+-- Copyright (C) 2026 tkbiccay
+-- This program is free software: you can redistribute it and/or modify it under the
+-- terms of the GNU General Public License v3 or later. See LICENSE for details.
+--
+-- Adapter code: reads Auctionator's public API and client item info. Never writes to
+-- either. Every lookup returns a value, or nil plus a reason. Lua 5.1, plain ASCII.
+
+local _, ns = ...
+ns = ns or {}
+
+local Prices = {}
+ns.Prices = Prices
+
+Prices.CALLER_ID = "FIREForever"
+
+local function log(fmt, ...)
+    if ns.Log then ns.Log(fmt, ...) end
+end
+
+local function validItemID(itemID)
+    return type(itemID) == "number" and itemID > 0 and itemID == math.floor(itemID)
+end
+
+local function auctionatorAPI()
+    local a = rawget(_G, "Auctionator")
+    local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
+    if type(api) ~= "table" then
+        return nil, "Auctionator not loaded"
+    end
+    if type(api.GetAuctionPriceByItemID) ~= "function" then
+        return nil, "Auctionator price API missing"
+    end
+    return api
+end
+
+-- Lowest auction price Auctionator last saw, in copper.
+-- Returns copper, or nil and a reason.
+function Prices.Auction(itemID)
+    if not validItemID(itemID) then
+        return nil, "bad item id"
+    end
+    local api, why = auctionatorAPI()
+    if not api then
+        return nil, why
+    end
+    local ok, price = pcall(api.GetAuctionPriceByItemID, Prices.CALLER_ID, itemID)
+    if not ok then
+        log("auction %d: Auctionator error: %s", itemID, tostring(price))
+        return nil, "Auctionator error"
+    end
+    if type(price) ~= "number" or price <= 0 then
+        return nil, "no auction price"
+    end
+    return price
+end
+
+-- Whole days since Auctionator saw that price. Newer Auctionator only, so probed.
+-- Returns days, or nil and a reason.
+function Prices.AuctionAge(itemID)
+    if not validItemID(itemID) then
+        return nil, "bad item id"
+    end
+    local api, why = auctionatorAPI()
+    if not api then
+        return nil, why
+    end
+    if type(api.GetAuctionAgeByItemID) ~= "function" then
+        return nil, "age API missing"
+    end
+    local ok, days = pcall(api.GetAuctionAgeByItemID, Prices.CALLER_ID, itemID)
+    if not ok or type(days) ~= "number" or days < 0 then
+        return nil, "no age"
+    end
+    return days
+end
+
+-- What a vendor pays for one, in copper (C_Item.GetItemInfo, 11th value).
+-- Returns copper, or nil and a reason. Item info may not be cached yet on first ask.
+function Prices.Vendor(itemID)
+    if not validItemID(itemID) then
+        return nil, "bad item id"
+    end
+    local getInfo = C_Item and C_Item.GetItemInfo
+    if type(getInfo) ~= "function" then
+        return nil, "item info API missing"
+    end
+    local ok, name, _, _, _, _, _, _, _, _, _, sellPrice = pcall(getInfo, itemID)
+    if not ok then
+        log("vendor %d: GetItemInfo error: %s", itemID, tostring(name))
+        return nil, "item info error"
+    end
+    if name == nil then
+        return nil, "item not cached"
+    end
+    if type(sellPrice) ~= "number" or sellPrice <= 0 then
+        return nil, "no vendor price"
+    end
+    return sellPrice
+end
