@@ -17,6 +17,8 @@ ns.DEFAULTS = {
     minFlipProfit = 100, -- copper per item before a vendor flip is shown
     staleDays = 2,       -- Auctionator prices older than this are marked stale
     openWithAH = true,   -- open the FIREForever window beside the auction house
+    reserveGold = 0,     -- gold the buy plan never spends
+    relistCapPct = 25,   -- most of the spendable gold one relist item may take
 }
 
 function ns.Setting(key)

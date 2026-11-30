@@ -29,10 +29,10 @@ Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a 
 3. [~] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13), cursor fallback.
    Price/duration prefill only via a verified supported path.
 3b. [x] History capacity: compact series, 4000 items (v0.5.0).
-4. [ ] Live depth on Buy: after the click, read the item's listings (commodity unitPrice x quantity) to
-   show eligible quantity at or under the max buy price and the exact total. Never from browse totals.
-5. [ ] Capital allocation: spend available gold once across the ranked queue, keep a deposit reserve,
-   rank by total net profit; unknown depth stays unknown.
+4. [x] Live depth on Buy (v0.6.0, check 14): commodity listings at or under the max buy price, own excluded,
+   exact cost and profit. Gear listings later, after they are verified.
+5. [x] Capital allocation (v0.6.0): gold spent once across deals with fresh depth, reserve, relist cap,
+   best total profit first; unknown depth stays out of the plan. Deposit reserve for sales: later.
 6. [ ] Ledger integrity: check 11, then expired/cancelled auctions and lost deposits, returned stock,
    vendor and merchant transactions, pending proceeds.
 7. [ ] Owned auctions: undercut / expiry / repost-or-cancel advice from C_AuctionHouse owned auctions.

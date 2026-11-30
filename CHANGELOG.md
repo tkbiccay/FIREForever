@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-11-30
+
+- Live depth (Depth.lua): when a commodity's listings load (after a Buy click or an AH click), FIREForever
+  counts the units at or under the most worth paying (net resale minus minimum profit), excluding your own,
+  with exact cost and profit. Commodities only; gear listings are not verified yet.
+- Buy plan (Deals.Allocate): spends your gold once across all deals with fresh depth (5 minutes), best total
+  profit first, cheapest units first, keeping a gold reserve and capping one relist item at a share of the
+  spendable gold. Shown above Buy, per row (Plan column) and on Overview.
+- Settings: Gold reserve, Relist cap.
+
 ## 0.5.0 - 2026-11-30
 
 - Price history stores only observed days as a compact string per item; cap raised from 750 to 4000 items
