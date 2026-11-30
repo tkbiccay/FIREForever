@@ -5,8 +5,8 @@
 --
 -- Adapter. When the client loads an item's commodity listings (after a Buy click searches it, or
 -- the player clicks it in the AH), read them: how many units sit at or under the most worth paying,
--- the exact cost and profit. Never sends a query itself. Commodities only for now (check 10 covers
--- commodity unit prices; gear listings are not verified). Lua 5.1, plain ASCII.
+-- the exact cost and profit. Never sends a query itself. Commodities (check 10) and single-item gear
+-- listings. Lua 5.1, plain ASCII.
 
 local _, ns = ...
 ns = ns or {}
@@ -24,17 +24,48 @@ function Depth.NetSell(d)
     return nil
 end
 
+-- Most worth paying per unit: net resale minus minimum profit; a relist also keeps its discount rule.
+function Depth.MaxCap(d)
+    if d.kind == "relist" then return math.floor(d.sellAt * (100 - ns.Deals.DISCOUNT) / 100) end
+    return nil
+end
+
+-- Store depth for both deal kinds of an item from listings read just now. Empty listings (none left,
+-- or an error) still replace older depth, so a quote that vanished cannot stay in the plan.
+local function apply(itemID, listings, full, own, ownUnknown, source)
+    local minProfit, changed = ns.Flips.MinProfit(), false
+    for _, kind in ipairs({ "vendor", "relist" }) do
+        local d = ns.Flips.found[kind .. ":" .. itemID]
+        if d then
+            local net = Depth.NetSell(d)
+            local depth = ns.Deals.Depth(listings, net, minProfit, Depth.MaxCap(d))
+            depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
+            depth.own, depth.ownUnknown, depth.net, depth.source = own, ownUnknown, net, source
+            d.depth, changed = depth, true
+            local maxUnit = math.min(ns.Deals.MaxBuy(net, minProfit) or 0, Depth.MaxCap(d) or math.huge)
+            ns.Log("depth: %s %d (%s): %d units at or under %s, cost %s, profit %s%s%s", kind, itemID, source,
+                depth.qty, ns.Money.Format(maxUnit),
+                ns.Money.Format(depth.cost), ns.Money.Format(depth.profit), depth.partial and " (partial list)" or "",
+                ownUnknown and " (own auctions unknown: not planned)" or "")
+        end
+    end
+    if changed then ns.Changed("buy") end
+end
+
+local function hasDeal(itemID)
+    if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then return true end
+    ns.Log("depth: item %d listings loaded, no deal for it: ignored", itemID)
+    return false
+end
+
 function Depth.OnCommodityResults(_, itemID)
     local ah = C_AuctionHouse
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumCommoditySearchResults) ~= "function" then
         return
     end
-    if not (ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID]) then
-        ns.Log("depth: item %d listings loaded, no deal for it: ignored", itemID)
-        return
-    end
+    if not hasDeal(itemID) then return end
     local okN, n = pcall(ah.GetNumCommoditySearchResults, itemID)
-    if not okN or (n or 0) == 0 then return end
+    n = okN and tonumber(n) or 0
     local listings, own, ownUnknown = {}, 0, false
     for i = 1, math.min(n, Depth.MAX_LISTINGS) do
         local ok, info = pcall(ah.GetCommoditySearchResultInfo, itemID, i)
@@ -45,27 +76,46 @@ function Depth.OnCommodityResults(_, itemID)
             listings[#listings + 1] = { unitPrice = info.unitPrice, quantity = q - (mine or 0) }
         end
     end
-    local full = n <= Depth.MAX_LISTINGS
-    if full and type(ah.HasFullCommoditySearchResults) == "function" then
+    local full = okN and n <= Depth.MAX_LISTINGS and type(ah.HasFullCommoditySearchResults) == "function"
+    if full then
         local okF, f = pcall(ah.HasFullCommoditySearchResults, itemID)
         full = okF and f and true or false
     end
-    local minProfit, changed = ns.Flips.MinProfit(), false
-    for _, kind in ipairs({ "vendor", "relist" }) do
-        local d = ns.Flips.found[kind .. ":" .. itemID]
-        if d then
-            local net = Depth.NetSell(d)
-            local depth = ns.Deals.Depth(listings, net, minProfit)
-            depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
-            depth.own, depth.ownUnknown, depth.net = own, ownUnknown, net
-            d.depth, changed = depth, true
-            ns.Log("depth: %s %d: %d units at or under %s, cost %s, profit %s%s%s", kind, itemID, depth.qty,
-                ns.Money.Format(ns.Deals.MaxBuy(net, minProfit) or 0), ns.Money.Format(depth.cost),
-                ns.Money.Format(depth.profit), depth.partial and " (partial list)" or "",
-                ownUnknown and " (own auctions unknown)" or "")
+    apply(itemID, listings, full, own, ownUnknown, "commodity")
+end
+
+-- Gear and other non-commodity items: only single-item listings are used (price per item is then the
+-- buyout, no stack question); multi-item listings mark the depth partial. Bid-only listings are skipped.
+function Depth.OnItemResults(_, itemKey)
+    local ah = C_AuctionHouse
+    local itemID = type(itemKey) == "table" and itemKey.itemID
+    if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumItemSearchResults) ~= "function" then
+        return
+    end
+    if not hasDeal(itemID) then return end
+    local okN, n = pcall(ah.GetNumItemSearchResults, itemKey)
+    n = okN and tonumber(n) or 0
+    local listings, own, ownUnknown, multi = {}, 0, false, 0
+    for i = 1, math.min(n, Depth.MAX_LISTINGS) do
+        local ok, info = pcall(ah.GetItemSearchResultInfo, itemKey, i)
+        if ok and type(info) == "table" then
+            local mine = info.containsOwnerItem
+            if mine == nil then ownUnknown = true end
+            if mine == true then
+                own = own + (tonumber(info.quantity) or 1)
+            elseif tonumber(info.quantity) == 1 and (tonumber(info.buyoutAmount) or 0) > 0 then
+                listings[#listings + 1] = { unitPrice = info.buyoutAmount, quantity = 1 }
+            elseif tonumber(info.quantity) and info.quantity > 1 then
+                multi = multi + 1
+            end
         end
     end
-    if changed then ns.Changed("buy") end
+    local full = okN and n <= Depth.MAX_LISTINGS and multi == 0 and type(ah.HasFullItemSearchResults) == "function"
+    if full then
+        local okF, f = pcall(ah.HasFullItemSearchResults, itemKey)
+        full = okF and f and true or false
+    end
+    apply(itemID, listings, full, own, ownUnknown, multi > 0 and (multi .. " stacked listings skipped") or "item")
 end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
@@ -92,11 +142,19 @@ function Depth.Plan(rows, gold)
     local plans = {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
-        if d and Depth.Fresh(d) then
-            -- Recompute from the raw listings with the current minimum profit.
-            local depth = ns.Deals.Depth(d.depth.listings, d.depth.net, ns.Flips.MinProfit())
+        -- Unknown own auctions: the count may include your own listings, so it is shown, not planned.
+        if d and Depth.Fresh(d) and not d.depth.ownUnknown then
+            -- Recompute from the raw listings with the current minimum profit and resale basis.
+            local net = Depth.NetSell(d)
+            local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinProfit(), Depth.MaxCap(d))
             if depth.qty > 0 then
-                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = d.depth.net }
+                local held = 0
+                if r.kind == "relist" then
+                    for _, e in ipairs(ns.Bags and ns.Bags.items or {}) do
+                        if e.itemID == d.itemID then held = held + e.count * d.buy end
+                    end
+                end
+                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held }
             end
         end
     end
@@ -105,5 +163,6 @@ function Depth.Plan(rows, gold)
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)
+ns.RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED", Depth.OnItemResults)
 ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", Depth.OnPurchase)
 ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", Depth.OnPurchase)

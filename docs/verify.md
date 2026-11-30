@@ -263,6 +263,12 @@ Restart not needed if only Lua changed (it did: `/reload` is enough).
 2. Empty AH search, wait 10 s: the Buy footer `not added to full history` should be 0 (cap is 2000 since the slimming PR; a full browse was ~1600 items).
 3. `/fireforever debug log`: a `converted N price series` line appears once after the update.
 
+Result 2026-11-30 (v0.6.0): Sell click on Light Leather -> "is in the AH sell slot", Post -> "Auction created.",
+no blocked action. PASS: SetPostItem handoff stays on. An Auctionator full scan sent 32,857 rows / 8,100+ items,
+far over the history cap; 0.6.1 keeps the most valuable items instead of refusing new ones. Conversion line
+not seen (log rotated). Check 14 could not run: the only deal was gear and depth covered commodities only (0.6.1
+adds single-item gear listings).
+
 ## 14. v0.6.0: live depth and buy plan
 
 Full restart (new file). Needs at least one Vendor or Relist row in Buy (search the AH first).
@@ -273,3 +279,5 @@ Full restart (new file). Needs at least one Vendor or Relist row in Buy (search 
 2. `/fireforever debug log`: a `depth: vendor|relist <itemID>: N units at or under ...` line. Compare N with
    the listings Auctionator shows at or under that price (your own auctions excluded).
 3. Settings: set Gold reserve to most of your gold: the plan shrinks or shows `no gold`.
+4. (0.6.1) Gear works too: click a gear Vendor/Relist row; the depth line says `(item)` or
+   `(N stacked listings skipped)`. If it says `own auctions unknown: not planned`, report it.

@@ -26,13 +26,14 @@ Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a 
 
 1. [x] #19 Scan coverage: pending item data re-evaluated on arrival; coverage shown. (v0.4.0, check 12)
 2. [x] Buy click: exact Auctionator search for the row. (v0.4.0, check 12)
-3. [~] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13), cursor fallback.
+3. [x] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13 passed), cursor fallback.
    Price/duration prefill only via a verified supported path.
 3b. [x] History capacity: compact series, 2000 items, under 1 MB worst case (v0.5.0, cut from 4000).
 4. [x] Live depth on Buy (v0.6.0, check 14): commodity listings at or under the max buy price, own excluded,
    exact cost and profit. Gear listings later, after they are verified.
-5. [x] Capital allocation (v0.6.0): gold spent once across deals with fresh depth, reserve, relist cap,
-   best total profit first; unknown depth stays out of the plan. Deposit reserve for sales: later.
+5. [x] Capital allocation (v0.6.0-0.6.1): gold spent once across deals with fresh depth, best return per
+   copper first (greedy baseline, not a global optimum), reserve, relist cap including held stock; unknown depth
+   or unknown own auctions stay out of the plan. Deposit reserve for sales: later.
 6. [ ] Ledger integrity: check 11, then expired/cancelled auctions and lost deposits, returned stock,
    vendor and merchant transactions, pending proceeds.
 7. [ ] Owned auctions: undercut / expiry / repost-or-cancel advice from C_AuctionHouse owned auctions.

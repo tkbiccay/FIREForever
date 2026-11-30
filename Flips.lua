@@ -152,6 +152,19 @@ local function addPending(itemID, price, listed)
     return true
 end
 
+-- Items whose history must survive eviction: what you hold and current deals. Rebuilt at most once
+-- per second (it is asked for every new item during a scan).
+local protectedCache, protectedAt = {}, -1
+function Flips.Protected()
+    local now = time and time() or 0
+    if now == protectedAt then return protectedCache end
+    local set = {}
+    for _, d in pairs(Flips.found) do set[d.itemID] = true end
+    for _, e in ipairs(ns.Bags and ns.Bags.items or {}) do set[e.itemID] = true end
+    protectedCache, protectedAt = set, now
+    return set
+end
+
 -- Check one batch of browse results. Returns new/changed deals and a skip tally.
 function Flips.Check(results, today)
     local deals, skipped = {}, {}
@@ -170,7 +183,7 @@ function Flips.Check(results, today)
         else
             if not seen[itemID] then scan.items = scan.items + 1 end
             seen[itemID] = r.minPrice
-            if db and db.prices and not ns.History.RecordPrice(db, itemID, today, r.minPrice) then
+            if db and db.prices and not ns.History.RecordPrice(db, itemID, today, r.minPrice, Flips.Protected()) then
                 scan.historyFull = scan.historyFull + 1
             end
             local vendorPending

@@ -94,7 +94,8 @@ function History.MergeRing(db, itemID, old)
 end
 
 -- Lowest ask seen per item per day, from AH search results.
-function History.RecordPrice(db, itemID, day, copper)
+-- protected: optional set { [itemID] = true } of items never evicted (held, current deals).
+function History.RecordPrice(db, itemID, day, copper, protected)
     if type(copper) ~= "number" or copper <= 0 or copper ~= copper or type(day) ~= "number" then
         return false
     end
@@ -103,9 +104,9 @@ function History.RecordPrice(db, itemID, day, copper)
     local s = h.items[itemID]
     if not s then
         if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
-            History.Evict(db, day)
+            History.Evict(db, protected)
             if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
-                return false -- full of items seen today: keep the history we have
+                return false -- everything left is protected
             end
         end
         s = { last = day, p = "" }
@@ -132,23 +133,30 @@ function History.PricePoints(s, today)
     return pts
 end
 
--- Drop the least recently seen items until back at MAX_ITEMS. Items seen on `today` are never
--- dropped, so one big browse cannot wipe itself or churn.
-function History.Evict(db, today)
-    local h, old, n = db.prices, {}, 0
+-- Drop items until back at MAX_ITEMS, cheapest latest price first (oldest first on a tie), never a
+-- protected one. A full Auctionator scan shows 8000+ items; the valuable ones are where a relist can
+-- clear the minimum profit per item, so those are the ones worth a month of history.
+local function latest(s)
+    return tonumber(type(s.p) == "string" and s.p:match("^0:(%d+)")) or 0
+end
+
+function History.Evict(db, protected)
+    local h, cand, n = db.prices, {}, 0
     for id, s in pairs(h.items) do
         n = n + 1
-        if (s.last or 0) < today then old[#old + 1] = { id, s.last or 0 } end
+        if not (protected and protected[id]) then cand[#cand + 1] = { id, latest(s), s.last or 0 } end
     end
-    table.sort(old, function(a, b)
+    table.sort(cand, function(a, b)
         if a[2] ~= b[2] then return a[2] < b[2] end
+        if a[3] ~= b[3] then return a[3] < b[3] end
         return a[1] < b[1]
     end)
-    local drop = math.min(#old, n - History.MAX_ITEMS)
+    local drop = math.max(0, math.min(#cand, n - History.MAX_ITEMS))
     for i = 1, drop do
-        h.items[old[i][1]] = nil
+        h.items[cand[i][1]] = nil
     end
-    h.count = n - math.max(drop, 0)
+    h.count = n - drop
+    History.version = (History.version or 0) + 1
 end
 
 -- Summary of an item's last PRICE_DAYS days, or nil if never seen.

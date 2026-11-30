@@ -596,19 +596,23 @@ def test_history_evicts_least_recently_seen_in_batches():
     for i in range(1, 14):                               # 13 items: 10 + 3, still below the trigger
         H.RecordPrice(db, i, i, 100)
     assert db.prices.count == 13
-    H.RecordPrice(db, 99, 99, 100)                       # 14th: evict 3 oldest, then add
+    H.RecordPrice(db, 99, 99, 100)                       # 14th: evict 3 (all 100c: oldest first), add
     assert db.prices.count == 11
     kept = sorted(k for k in db.prices["items"].keys())
     assert kept == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 99], kept
 
 
-def test_history_never_evicts_items_seen_today_and_refuses_new_when_full():
+def test_history_keeps_the_most_valuable_items_and_protected_ones():
     lua, H, db = history_lua()
     H.MAX_ITEMS, H.EVICT_BATCH = 3, 1
-    for i in range(1, 5):
-        assert H.RecordPrice(db, i, 50, 100)             # 4 items, all seen today
-    assert H.RecordPrice(db, 5, 50, 100) is False        # full of today's items: refuse
-    assert db.prices.count == 4 and db.prices["items"][5] is None
+    for i, price in enumerate([500, 10, 900, 20], start=1):       # 4 items today
+        assert H.RecordPrice(db, i, 50, price)
+    keep = lua.eval("{ [2] = true }")                              # item 2 is held: protected
+    assert H.RecordPrice(db, 5, 50, 700, keep)                     # full: evict cheapest unprotected
+    kept = sorted(k for k in db.prices["items"].keys())
+    assert kept == [1, 2, 3, 5], kept                             # 4 (20c) went, 2 (10c) protected
+    all_protected = lua.eval("{ [1] = true, [2] = true, [3] = true, [5] = true }")
+    assert H.RecordPrice(db, 6, 50, 1, all_protected) is False
 
 
 def test_history_older_observation_does_not_overwrite_newer_slot():
@@ -1380,8 +1384,8 @@ def test_deals_allocate_prefers_return_per_copper_over_total_profit():
 DEPTH = """
 C_AuctionHouse.GetNumCommoditySearchResults = function(id) return id == 100 and 3 or 0 end
 C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
-  return ({ { unitPrice = 90, quantity = 10, numOwnerItems = 4 }, { unitPrice = 140, quantity = 5 },
-            { unitPrice = 200, quantity = 99 } })[i]
+  return ({ { unitPrice = 90, quantity = 10, numOwnerItems = 4 }, { unitPrice = 140, quantity = 5, numOwnerItems = 0 },
+            { unitPrice = 200, quantity = 99, numOwnerItems = 0 } })[i]
 end
 C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
 """
@@ -1440,6 +1444,72 @@ def test_plan_uses_the_current_minimum_profit_and_keeps_depth_on_rebrowse():
     assert tot.qty == 6                                                      # only the 90c units
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 4242)
     assert "no deal for it" in log_lines(ns)[-1]
+
+
+def test_gear_depth_uses_single_item_listings_only():
+    lua, ns = flips_client("""{ { itemKey = { itemID = 100 }, minPrice = 100, totalQuantity = 3 } }""")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # vendor flip on 100 (vendor 250)
+    lua.execute("""
+C_AuctionHouse.GetNumItemSearchResults = function() return 4 end
+C_AuctionHouse.GetItemSearchResultInfo = function(key, i)
+  return ({ { buyoutAmount = 100, quantity = 1, containsOwnerItem = false },
+            { buyoutAmount = 120, quantity = 1, containsOwnerItem = true },
+            { buyoutAmount = 0, bidAmount = 50, quantity = 1, containsOwnerItem = false },
+            { buyoutAmount = 1000, quantity = 5, containsOwnerItem = false } })[i]
+end
+C_AuctionHouse.HasFullItemSearchResults = function() return true end""")
+    g.STUB.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 100 }"))
+    d = ns.Flips.found["vendor:100"].depth
+    assert (d.qty, d.cost, d.own, d.partial, d.ownUnknown) == (1, 100, 1, True, False)
+    assert "1 stacked listings skipped" in log_lines(ns)[-1]
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
+    assert tot.qty == 1 and tot.profit == 150
+
+
+def test_empty_listings_replace_old_depth_and_unknown_own_is_not_planned():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Flips.found["vendor:100"].depth.qty == 11
+    lua.execute("C_AuctionHouse.GetNumCommoditySearchResults = function() return 0 end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Flips.found["vendor:100"].depth.qty == 0              # vanished quote cleared
+    lua.execute("""C_AuctionHouse.GetNumCommoditySearchResults = function() return 1 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function() return { unitPrice = 90, quantity = 10 } end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Flips.found["vendor:100"].depth.ownUnknown is True
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
+    assert tot.qty == 0
+
+
+def test_relist_depth_keeps_the_discount_rule_and_counts_held_stock():
+    lua, D = deals_rt()
+    listings = lua.eval("{ { unitPrice = 700, quantity = 5 }, { unitPrice = 820, quantity = 5 } }")
+    # median 1000: net 950, min profit 100 -> 850, but the 20% rule caps at 800
+    assert D.Depth(listings, 950, 100, 800).qty == 5
+    plans = lua.eval("""{ { key = "relist:1", kind = "relist", netSell = 950, held = 2000,
+        lots = { { unit = 700, qty = 5 } } } }""")
+    alloc, tot = D.Allocate(plans, 10000, 0, 25)                    # cap 2500, 2000 already held
+    assert tot.qty == 0
+    plans = lua.eval("""{ { key = "relist:1", kind = "relist", netSell = 950, held = 1000,
+        lots = { { unit = 700, qty = 5 } } } }""")
+    alloc, tot = D.Allocate(plans, 10000, 0, 25)
+    assert tot.qty == 2
+
+
+def test_ledger_prunes_ids_only_beyond_a_mail_lifetime():
+    lua, L, db, add = ledger_lua()
+    L.MAX_EVENTS, L.DROP_BATCH = 2, 1
+    day = 86400
+    add(id="buy|A|p|1|1|0#1", t=0, kind="buy", item="A", qty=1, gross=1)
+    add(id="buy|A|p|1|1|24#1", t=1 * day, kind="buy", item="A", qty=1, gross=1)
+    add(id="buy|A|p|1|1|960#1", t=40 * day, kind="buy", item="A", qty=1, gross=1)
+    add(id="buy|A|p|1|1|984#1", t=41 * day, kind="buy", item="A", qty=1, gross=1)
+    ids = set(db.ledger.ids.keys())
+    assert "buy|A|p|1|1|0#1" not in ids and "buy|A|p|1|1|960#1" in ids, ids
 
 
 def test_buy_view_shows_the_plan():

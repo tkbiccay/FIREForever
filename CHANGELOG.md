@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.6.1 - 2026-11-30
+
+- Check 13 passed: the Sell click puts the item in the AH sell slot and Post works ("Auction created.").
+- History keeps the most valuable items when full (cheapest evicted first; held items and current deals never),
+  instead of refusing new items. An Auctionator full scan sends 8,000+ items; cheap ones can never clear the
+  per-item minimum profit on a relist.
+- Live depth for gear: single-item listings (buyout = price per item); stacked gear listings are skipped and
+  marked partial.
+- ChatGPT v0.6.0 review: vanished/empty listings clear old depth; depth with unknown own auctions is shown but
+  not planned; unknown completeness is partial; relist max buy keeps the 20% discount rule; the relist cap counts
+  stock already held; ledger ids older than a mail lifetime beyond the oldest kept event are pruned.
+
 - Price history cap 4000 -> 2000 items so saved data stays under 1 MB worst case (test enforces it).
   A full AH browse was ~1600 items, so it still fits.
 - UI split: views moved from UI.lua to UIViews.lua; no behaviour change. New test builds every view.
