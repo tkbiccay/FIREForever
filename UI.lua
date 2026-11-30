@@ -227,16 +227,11 @@ views.Overview = function(content)
         cards.gold.sub:SetText("Gold on this character.")
 
         local buy = ns.Flips.BuyRows(gold)
-        local best, total = 0, 0
-        for _, r in ipairs(buy) do
-            best = math.max(best, r.profit)
-            total = total + r.totalProfit
-        end
         cards.buy.title:SetText("BUY NOW  >")
         cards.buy.value:SetText(#buy == 0 and "No flips yet" or (#buy .. " vendor flips"))
         cards.buy.sub:SetText(#buy == 0 and "Search the AH; flips below vendor price appear here."
-            or string.format("Best +%s each.  Up to +%s est. if you buy all you can afford.",
-                money(best), money(total)))
+            or string.format("Best +%s per item: %s.", money(buy[1].profit),
+                ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID)))
 
         local sell, unpriced = ns.Bags.SellRows()
         local ah, vendor = 0, 0
@@ -260,20 +255,21 @@ end
 views.Buy = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Vendor flips from your AH searches, best total first. You buy by hand: "
-        .. "check the listing's stack price first.")
-    local tbl = UI.Table(v, { { "Item", 170 }, { "AH each", 70, "RIGHT" }, { "Buy", 40, "RIGHT" },
-        { "Cost", 70, "RIGHT" }, { "Profit est.", 80, "RIGHT" }, { "Seen", 60, "RIGHT" } }, 13)
+    note(v, "Vendor flips from your AH searches, best profit per item first. Buy by hand: only the "
+        .. "cheapest listings are flips, so check each listing's price and stack size.")
+    local tbl = UI.Table(v, { { "Item", 180 }, { "AH each", 72, "RIGHT" }, { "Vendor", 72, "RIGHT" },
+        { "Profit each", 80, "RIGHT" }, { "Listed", 50, "RIGHT" }, { "Seen", 56, "RIGHT" } }, 13)
     tbl:SetPoint("TOPLEFT", 0, -24)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
         tbl:SetData(ns.Flips.BuyRows(GetMoney and GetMoney()), function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(money(d.buy))
-            r.cells[3]:SetText(d.qty)
-            r.cells[4]:SetText(d.qty > 0 and money(d.cost) or "-")
-            r.cells[5]:SetText("+" .. money(d.totalProfit))
-            color(r.cells[5], d.qty > 0 and C.good or C.dim)
+            if not d.affordable then color(r.cells[2], C.bad) end
+            r.cells[3]:SetText(money(d.vendor))
+            r.cells[4]:SetText("+" .. money(d.profit))
+            color(r.cells[4], C.good)
+            r.cells[5]:SetText(d.listed and tostring(d.listed) or "?")
             r.cells[6]:SetText(ago(d.seenAt))
         end, "No vendor flips yet. Open the AH and search: results below vendor price land here.")
     end
@@ -284,7 +280,7 @@ views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
     note(v, "Best place to sell what you hold. AH totals are after the 5% cut, before the deposit. "
-        .. "Amber = Auctionator price is stale.")
+        .. "Amber = price age unknown or older than your stale setting.")
     local tbl = UI.Table(v, { { "Item", 180 }, { "Have", 44, "RIGHT" }, { "Sell at", 60, "CENTER" },
         { "Price each", 80, "RIGHT" }, { "Total est.", 90, "RIGHT" } }, 12)
     tbl:SetPoint("TOPLEFT", 0, -24)
@@ -332,7 +328,7 @@ views.Settings = function(content)
         e:SetPoint("LEFT", anchor, "LEFT", 300, 0)
         e:SetAutoFocus(false)
         e:SetNumeric(true)
-        local function load() e:SetText(tostring(math.floor(ns.Setting(key) / scale))) end
+        local function load() e:SetText(string.format("%g", ns.Setting(key) / scale)) end
         e:SetScript("OnEnterPressed", function()
             local n = tonumber(e:GetText())
             if n and n >= (key == "staleDays" and 0 or 1) then
@@ -374,14 +370,31 @@ end
 ---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
-local frame, built, current, dirty = nil, {}, "Overview", true
+local frame, built, current = nil, {}, "Overview"
+-- Which data kinds each view shows; a view redraws only when one of them changed.
+local NEEDS = {
+    Overview = { buy = true, sell = true, settings = true, item = true },
+    Buy = { buy = true, settings = true, item = true },
+    Sell = { sell = true, settings = true, item = true },
+    Settings = { settings = true },
+}
+local pending = {}
 
-function UI.MarkDirty()
-    dirty = true
+function UI.MarkDirty(what)
+    pending[what or "all"] = true
+    if what == "settings" or what == "item" then ns.Bags.sellDirty = true end
+end
+
+local function needsRedraw()
+    if pending.all then return true end
+    for kind in pairs(pending) do
+        if NEEDS[current][kind] then return true end
+    end
+    return false
 end
 
 local function refresh()
-    dirty = false
+    pending = {}
     local v = built[current]
     if v then v.Refresh() end
     frame.footer:SetText(string.format("v%s   |   AH results %s   |   bags %s   |   prices: Auctionator",
@@ -474,7 +487,7 @@ local function build()
     local wait = 0
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
-        if dirty and wait >= 0.25 then
+        if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0
             refresh()
         end
@@ -502,15 +515,24 @@ ns.RegisterEvent("AUCTION_HOUSE_SHOW", function()
     UI.Show("Buy")
     openedByAH = true
     local ah = rawget(_G, "AuctionHouseFrame")
-    if type(ah) == "table" and ah.IsShown then
+    if type(ah) == "table" then
         frame:ClearAllPoints()
         frame:SetPoint("TOPLEFT", ah, "TOPRIGHT", 8, 0)
     end
 end)
 
 ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function()
-    if openedByAH and frame then frame:Hide() end
+    if openedByAH and frame then
+        frame:Hide()
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER")
+    end
     openedByAH = false
+end)
+
+-- Item names and icons arrive later than the first ask; redraw when they do (only if open).
+ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function()
+    if frame and frame:IsShown() then ns.Changed("item") end
 end)
 
 ns.AddCommand("show", "- open the FIREForever window (same as /fireforever)", function() UI.Show() end)

@@ -42,6 +42,9 @@ function Flips.Check(results)
             local vendor, vendorWhy = ns.Prices.Vendor(itemID)
             local profit, flipWhy = ns.Deals.VendorFlip(r.minPrice, vendor, Flips.MinProfit())
             why = (not vendor and vendorWhy) or (not profit and flipWhy)
+            if not profit and Flips.found[itemID] then
+                Flips.Remove(itemID) -- price moved or listing gone: no longer a flip
+            end
             if profit then
                 local known = Flips.found[itemID]
                 if not known or known.buy ~= r.minPrice then
@@ -99,18 +102,32 @@ function Flips.OnBrowseResults()
     if ns.Changed then ns.Changed("buy") end
 end
 
--- Rows for the Buy view: each flip with how many to buy given your gold, best total first.
+function Flips.Remove(itemID)
+    Flips.found[itemID] = nil
+    for i, id in ipairs(Flips.order) do
+        if id == itemID then
+            table.remove(Flips.order, i)
+            break
+        end
+    end
+end
+
+-- Rows for the Buy view, best profit per item first. Per item only: the browse result's
+-- totalQuantity counts listings at every price, so "N at the lowest price" is not known.
+-- money: your gold, to flag flips you cannot afford one of. Re-applies the current minimum.
 function Flips.BuyRows(money)
-    local rows = {}
+    local rows, minProfit = {}, Flips.MinProfit()
     for _, id in ipairs(Flips.order) do
         local d = Flips.found[id]
-        local qty = ns.Deals.BuyQuantity(d.buy, d.quantity, money) or 0
-        rows[#rows + 1] = { itemID = id, buy = d.buy, vendor = d.vendor, profit = d.profit, qty = qty,
-            cost = qty * d.buy, totalProfit = math.max(qty, 1) * d.profit, seenAt = d.seenAt }
+        if d.profit >= minProfit then
+            rows[#rows + 1] = { itemID = id, buy = d.buy, vendor = d.vendor, profit = d.profit,
+                listed = d.quantity, affordable = type(money) == "number" and money >= d.buy,
+                seenAt = d.seenAt }
+        end
     end
     table.sort(rows, function(a, b)
-        if (a.qty > 0) ~= (b.qty > 0) then return a.qty > 0 end
-        return a.totalProfit > b.totalProfit
+        if a.profit ~= b.profit then return a.profit > b.profit end
+        return a.itemID < b.itemID
     end)
     return rows
 end

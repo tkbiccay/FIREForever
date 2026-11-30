@@ -444,16 +444,6 @@ def test_flips_command_lists_session_deals():
     assert any("1 vendor flips this session" in l for l in printed(lua))
 
 
-def test_deals_buy_quantity():
-    D = deals_lua()
-    assert D.BuyQuantity(100, 5, 1000) == 5
-    assert D.BuyQuantity(100, 50, 1000) == 10      # capped by gold
-    assert D.BuyQuantity(100, None, 1000) == 1     # unknown listed: one
-    assert D.BuyQuantity(100, 5, 50) == 0          # cannot afford one
-    assert D.BuyQuantity(100, 5, None) == (None, "gold unknown")
-    assert D.BuyQuantity(0, 5, 100) == (None, "no buy price")
-
-
 def test_deals_sell_advice():
     D = deals_lua()
     a = D.SellAdvice(3, 1000, 1, 200, False, 2)
@@ -506,17 +496,64 @@ def test_bags_rescan_only_after_bag_update():
     assert len(list(ns.Bags.Get().values())) == 0          # rescanned
 
 
-def test_flips_buy_rows_rank_affordable_best_total_first():
+def test_flips_buy_rows_per_item_best_profit_first():
     lua, ns = flips_client(BROWSE)
-    lua.execute(ATR_OK)
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 102 }, minPrice = 10, totalQuantity = 1 }} end")
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(1000).values())
-    assert [r.itemID for r in rows] == [100, 102]          # 100: 3 x 150 = 450 beats 102: 1 x 240
-    assert rows[0].qty == 3 and rows[0].cost == 300 and rows[0].totalProfit == 450
+    assert [(r.itemID, r.profit, r.listed) for r in rows] == [(102, 240, 1), (100, 150, 3)]
+    assert all(r.affordable for r in rows)
     poor = list(ns.Flips.BuyRows(50).values())
-    assert [(r.itemID, r.qty) for r in poor] == [(102, 1), (100, 0)]   # what you can afford comes first
+    assert [r.affordable for r in poor] == [True, False]    # 10c yes, 100c no
+
+
+def test_flips_drop_when_no_longer_a_flip_or_below_new_minimum():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 1
+    ns.db.settings.minFlipProfit = 200                       # 100 makes 150: now below minimum
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0
+    ns.db.settings.minFlipProfit = 100
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 240 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")  # price went up: gone
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0
+    assert len(list(ns.Flips.order.values())) == 0
+
+
+def test_bags_keep_bound_and_tradeable_copies_apart():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + """
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 2 end return 0 end,
+  GetContainerItemID = function() return 100 end,
+  GetContainerItemInfo = function(bag, slot) return { stackCount = 2, isBound = slot == 2 } end,
+}""")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    rows, _ = ns.Bags.SellRows()
+    assert sorted((r.where, r.count) for r in rows.values()) == [("ah", 2), ("vendor", 2)]
+
+
+def test_unknown_event_is_logged_not_fatal():
+    lua, ns = new_client()
+    lua.execute("""
+        local f = FIREForever.frame
+        f.RegisterEvent = function(self, e) if e == "NOPE_EVT" then error("unknown event") end end""")
+    assert lua.eval('FIREForever.RegisterEvent("NOPE_EVT", function() end)') is False
+    assert "event NOPE_EVT not available" in log_lines(ns)[-1]
+
+
+def test_sell_rows_are_cached_until_something_changes():
+    lua, ns = ui_client()
+    ns.Bags.SellRows()
+    lua.execute("CALLS = 0 local f = C_Item.GetItemInfo C_Item.GetItemInfo = function(...) CALLS = CALLS + 1 return f(...) end")
+    ns.Bags.SellRows()
+    assert lua.globals().CALLS == 0
+    ns.Changed("settings")
+    ns.UI.MarkDirty("settings")
+    ns.Bags.SellRows()
+    assert lua.globals().CALLS > 0
 
 
 def test_ui_opens_every_view_without_errors():

@@ -46,14 +46,14 @@ function Bags.Get()
                         bound = info.isBound == true
                     end
                 end
-                local e = byID[id]
+                local key = id .. (bound and ":b" or "")
+                local e = byID[key]
                 if not e then
-                    e = { itemID = id, count = 0, bound = false }
-                    byID[id] = e
+                    e = { itemID = id, count = 0, bound = bound }
+                    byID[key] = e
                     list[#list + 1] = e
                 end
                 e.count = e.count + count
-                e.bound = e.bound or bound
             end
         end
     end
@@ -66,7 +66,15 @@ end
 
 -- Rows for the Sell view: where to sell each item and for how much, biggest total first.
 -- Also returns { count, reasons = { why = n } } for items left out because they have no price.
+-- Cached until the bags, settings or item info change, or for at most a minute (prices move).
+Bags.SELL_CACHE_SECONDS = 60
+
 function Bags.SellRows()
+    local now = time and time() or 0
+    local c = Bags.sellCache
+    if c and not Bags.dirty and not Bags.sellDirty and now - c.at < Bags.SELL_CACHE_SECONDS then
+        return c.rows, c.unpriced
+    end
     local rows, unpriced = {}, { count = 0, reasons = {} }
     local staleDays = ns.Setting and ns.Setting("staleDays") or 2
     for _, e in ipairs(Bags.Get()) do
@@ -82,7 +90,11 @@ function Bags.SellRows()
             unpriced.reasons[why] = (unpriced.reasons[why] or 0) + 1
         end
     end
-    table.sort(rows, function(a, b) return a.total > b.total end)
+    table.sort(rows, function(a, b)
+        if a.total ~= b.total then return a.total > b.total end
+        return a.itemID < b.itemID
+    end)
+    Bags.sellCache, Bags.sellDirty = { rows = rows, unpriced = unpriced, at = now }, false
     return rows, unpriced
 end
 

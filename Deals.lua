@@ -49,18 +49,6 @@ function Deals.BreakEvenListing(buyPrice, minProfit)
     return price
 end
 
--- How many of a vendor flip to buy: all that are listed, capped by the gold you hold.
--- Returns quantity (0 when you cannot afford one), or nil and a reason.
-function Deals.BuyQuantity(buyPrice, listed, money)
-    if not positive(buyPrice) then return nil, "no buy price" end
-    if type(money) ~= "number" or money < 0 then return nil, "gold unknown" end
-    local affordable = math.floor(money / buyPrice)
-    if type(listed) == "number" and listed >= 1 then
-        return math.min(math.floor(listed), affordable)
-    end
-    return math.min(1, affordable)
-end
-
 -- Where to sell `count` of an item you hold, from the prices we have.
 -- ah: lowest auction price per item (or nil); ageDays: how old that price is (or nil);
 -- vendor: what a vendor pays per item (or nil); bound: true if it cannot go on the AH.

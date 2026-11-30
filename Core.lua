@@ -157,11 +157,17 @@ ns.handlers = {}
 function ns.RegisterEvent(event, handler)
     local list = ns.handlers[event]
     if not list then
+        -- An event this client does not know must not stop the file from loading.
+        local ok, err = pcall(frame.RegisterEvent, frame, event)
+        if not ok then
+            ns.Log("event %s not available: %s", event, tostring(err))
+            return false
+        end
         list = {}
         ns.handlers[event] = list
-        frame:RegisterEvent(event)
     end
     list[#list + 1] = handler
+    return true
 end
 
 frame:SetScript("OnEvent", function(_, event, ...)
