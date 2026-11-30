@@ -166,3 +166,23 @@ Any `FLIP` chat line names an item, AH price, vendor price and profit. For one F
 its listing and report: the per-item buyout shown, the stack size, and the vendor price on its
 tooltip. That tells us whether `minPrice` is per item or per stack.
 
+## 8. FIREForever window (v0.1.0)
+
+Full restart (new files in the .toc). Then, one per line:
+
+```
+/fireforever
+```
+
+Expected: a dark window with a gold "FIREForever" title, sidebar Overview / Buy / Sell / Settings,
+footer `v0.1.0 | AH results ... | bags ... | prices: Auctionator`. Then check, and report anything off:
+
+1. Overview: LIQUID GOLD matches your gold. SELL FROM BAGS shows an amount and "N items without a price".
+2. Sell: your bag items with Have, Sell at (AH or Vendor), Price each, Total est.; hovering a row shows the
+   item tooltip; the footer explains what is not shown. Stack counts match your bags.
+3. Settings: set Minimum flip profit to 2 and press Enter; it stays 2 after `/reload`.
+4. Escape closes the window. Drag the sidebar title area to move it.
+5. Open the AH: the window opens beside it on Buy. Search; flips appear in the table. Close the AH:
+   the window closes.
+6. `/fireforever debug log` has no `LUA ERROR` lines.
+

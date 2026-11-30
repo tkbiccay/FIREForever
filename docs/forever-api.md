@@ -79,3 +79,9 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `C_AuctionHouse.GetBrowseResults()` returns an array of `{ itemKey = { itemID }, minPrice, totalQuantity }` after a browse search, signalled by `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `_ADDED`. Flips.lua relies on it. | Unverified | 2026-11-30 | 7 |
 | Browse `minPrice` is per item, not per stack. If it is per stack, flip alerts overstate profit. | Unverified | 2026-11-30 | 7 |
 | Selftest on 1.60.1: `C_Item.GetItemInfo`, `C_Container.GetContainerItemID`, `C_AuctionHouse.SendBrowseQuery`, `GetOwnedAuctions`, `IsThrottledMessageSystemReady` and `C_Secrets` all exist. Item 117: vendor 1c (`GetItemInfo` 11th value), Auctionator 2c, age 0d. | [in-game] | 2026-11-30 | selftest |
+| `texture:SetColorTexture(1, 1, 1, 1)` + `SetVertexColor`, `GameFont*` font objects, `UIPanelButtonTemplate`, `InputBoxTemplate` and `UIPanelScrollFrameTemplate` work on Forever (used by Polestar and OneForAll, both loaded on 1.60.1). | [addon] | 2026-11-30 | 8 |
+| `C_Container.GetContainerItemInfo(bag, slot)` returns a table with `stackCount` and `isBound`. Bags.lua falls back to count 1 / not bound if not. | Unverified | 2026-11-30 | 8 |
+| `GetMoney()` returns the character's copper. | Unverified | 2026-11-30 | 8 |
+| `AUCTION_HOUSE_SHOW` / `AUCTION_HOUSE_CLOSED` and `BAG_UPDATE_DELAYED` fire on Forever. | Unverified | 2026-11-30 | 8 |
+| Adding a frame name to `UISpecialFrames` makes Escape close it. | Unverified | 2026-11-30 | 8 |
+

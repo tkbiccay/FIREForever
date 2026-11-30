@@ -13,6 +13,22 @@ _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 ns.name = addonName or "FIREForever"
 ns.DB_VERSION = 1
 ns.LOG_MAX = 200
+ns.DEFAULTS = {
+    minFlipProfit = 100, -- copper per item before a vendor flip is shown
+    staleDays = 2,       -- Auctionator prices older than this are marked stale
+    openWithAH = true,   -- open the FIREForever window beside the auction house
+}
+
+function ns.Setting(key)
+    local s = ns.db and ns.db.settings
+    if s and s[key] ~= nil then return s[key] end
+    return ns.DEFAULTS[key]
+end
+
+-- Data changed: let the window redraw if it is open. Cheap when it is closed.
+function ns.Changed(what)
+    if ns.UI and ns.UI.MarkDirty then ns.UI.MarkDirty(what) end
+end
 
 local function getMetadata(field)
     if C_AddOns and C_AddOns.GetAddOnMetadata then
@@ -118,6 +134,11 @@ function ns.InitDB()
     local db = FIREForeverDB
     if type(db.dbVersion) ~= "number" then db.dbVersion = ns.DB_VERSION end
     if type(db.loadCount) ~= "number" then db.loadCount = 0 end
+    -- Settings: additive fields with defaults, so older saved data loads unchanged.
+    if type(db.settings) ~= "table" then db.settings = {} end
+    for k, v in pairs(ns.DEFAULTS) do
+        if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
+    end
     db.loadCount = db.loadCount + 1
     ns.db = db
     ns.Log("SavedVariables: dbVersion=%d loadCount=%d", db.dbVersion, db.loadCount)
@@ -131,15 +152,32 @@ local frame = CreateFrame("Frame")
 ns.frame = frame
 ns.handlers = {}
 
+-- Several files may listen to one event. A failing handler reports its error and the
+-- others still run.
 function ns.RegisterEvent(event, handler)
-    ns.handlers[event] = handler
-    frame:RegisterEvent(event)
+    local list = ns.handlers[event]
+    if not list then
+        -- An event this client does not know must not stop the file from loading.
+        local ok, err = pcall(frame.RegisterEvent, frame, event)
+        if not ok then
+            ns.Log("event %s not available: %s", event, tostring(err))
+            return false
+        end
+        list = {}
+        ns.handlers[event] = list
+    end
+    list[#list + 1] = handler
+    return true
 end
 
 frame:SetScript("OnEvent", function(_, event, ...)
-    local handler = ns.handlers[event]
-    if handler then
-        handler(event, ...)
+    local list = ns.handlers[event]
+    if not list then return end
+    local n, args = select("#", ...), { ... }
+    local onError = geterrorhandler and geterrorhandler() or print
+    for i = 1, #list do
+        local h = list[i]
+        xpcall(function() h(event, unpack(args, 1, n)) end, onError)
     end
 end)
 
@@ -149,8 +187,6 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loadedName)
     ns.version = getMetadata("Version") or "?"
     local iface = GetBuildInfo and select(4, GetBuildInfo())
     ns.Log("loaded v%s, interface %s", tostring(ns.version), tostring(iface))
-    frame:UnregisterEvent("ADDON_LOADED")
-    ns.handlers.ADDON_LOADED = nil
 end)
 
 ns.RegisterEvent("PLAYER_LOGIN", function()
@@ -182,6 +218,10 @@ function ns.HandleSlash(input)
     local args = {}
     for word in string.gmatch(string.lower(input or ""), "%S+") do
         args[#args + 1] = word
+    end
+    if not args[1] and ns.UI and ns.UI.Toggle then
+        ns.UI.Toggle()
+        return
     end
     local cmd = args[1] and ns.commands[args[1]]
     if cmd then

@@ -48,3 +48,25 @@ function Deals.BreakEvenListing(buyPrice, minProfit)
     end
     return price
 end
+
+-- Where to sell `count` of an item you hold, from the prices we have.
+-- ah: lowest auction price per item (or nil); ageDays: how old that price is (or nil);
+-- vendor: what a vendor pays per item (or nil); bound: true if it cannot go on the AH.
+-- Returns { where = "ah"|"vendor", unit, total, stale } or nil and a reason.
+-- AH totals are after the 5% cut but before the deposit (deposit is not known yet).
+function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays)
+    if type(count) ~= "number" or count < 1 then return nil, "nothing to sell" end
+    local hasVendor = positive(vendor)
+    local hasAH = positive(ah) and not bound
+    if not hasAH and not hasVendor then
+        return nil, bound and "bound, no vendor price" or "no price"
+    end
+    if hasAH then
+        local net = math.floor(ah * (1 - Deals.AH_CUT))
+        if not hasVendor or net > vendor then
+            local stale = type(ageDays) ~= "number" or ageDays > (staleDays or 2)
+            return { where = "ah", unit = ah, total = net * count, stale = stale }
+        end
+    end
+    return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
+end

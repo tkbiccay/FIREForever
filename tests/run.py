@@ -128,8 +128,27 @@ def test_debug_log_prints_entries():
 
 def test_unknown_subcommand_prints_help():
     lua, ns = new_client()
-    lua.globals().STUB.Slash("/fireforever", "")
+    lua.globals().STUB.Slash("/fireforever", "zzz")
     assert any("/fireforever debug log" in line for line in printed(lua))
+
+
+def test_settings_defaults_fill_in_without_touching_existing_values():
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 1, loadCount = 3, settings = { staleDays = 5, minFlipProfit = "x" } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    s = lua.globals().FIREForeverDB.settings
+    assert s.staleDays == 5 and s.minFlipProfit == 100 and s.openWithAH is True
+
+
+def test_one_failing_event_handler_does_not_stop_the_others():
+    lua, ns = new_client()
+    lua.execute("ERRS = {} STUB.errorhandler = function(e) ERRS[#ERRS+1] = e end")
+    lua.execute("seterrorhandler(STUB.errorhandler)")
+    lua.execute("""
+        local ns = FIREForever
+        ns.RegisterEvent("TEST_EVT", function() error("first fails") end)
+        ns.RegisterEvent("TEST_EVT", function(_, a, b) SECOND = a .. b end)""")
+    lua.globals().STUB.FireEvent("TEST_EVT", "x", "y")
+    assert lua.globals().SECOND == "xy"
 
 
 def test_lua_errors_are_logged_and_passed_on():
@@ -423,6 +442,173 @@ def test_flips_command_lists_session_deals():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.Slash("/fireforever", "flips")
     assert any("1 vendor flips this session" in l for l in printed(lua))
+
+
+def test_deals_sell_advice():
+    D = deals_lua()
+    a = D.SellAdvice(3, 1000, 1, 200, False, 2)
+    assert (a.where, a.unit, a.total, a.stale) == ("ah", 1000, 950 * 3, False)
+    a = D.SellAdvice(3, 1000, 5, 200, False, 2)
+    assert a.stale is True                          # older than staleDays
+    a = D.SellAdvice(2, 1000, None, None, False, 2)
+    assert a.where == "ah" and a.stale is True      # unknown age counts as stale
+    a = D.SellAdvice(2, 210, 0, 200, False, 2)
+    assert (a.where, a.total) == ("vendor", 400)    # 210 after cut is 199, vendor pays 200
+    a = D.SellAdvice(2, 5000, 0, 200, True, 2)
+    assert (a.where, a.total) == ("vendor", 400)    # bound: vendor only
+    assert D.SellAdvice(2, None, None, None, False, 2) == (None, "no price")
+    assert D.SellAdvice(2, None, None, None, True, 2) == (None, "bound, no vendor price")
+    assert D.SellAdvice(0, 100, 0, 1, False, 2) == (None, "nothing to sell")
+
+
+BAGS = """
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 4 end return 0 end,
+  GetContainerItemID = function(bag, slot) return ({ 100, 100, 2, 6 })[slot] end,
+  GetContainerItemInfo = function(bag, slot) return { stackCount = slot, isBound = slot == 4 } end,
+}
+"""
+
+
+def ui_client():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + BAGS)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+def test_bags_sell_rows_merge_stacks_and_explain_unpriced():
+    lua, ns = ui_client()
+    rows, unpriced = ns.Bags.SellRows()
+    rows = list(rows.values())
+    # 100: slots 1+2 = 3 items, AH 1234 -> 1172 after the cut, beats vendor 250.
+    # 2: no auction price, vendor 250 x 3. 6: bound and vendors for 0 -> not shown, with reason.
+    assert [(r.itemID, r.count, r.where, r.total) for r in rows] == [(100, 3, "ah", 1172 * 3), (2, 3, "vendor", 750)]
+    assert unpriced.count == 1 and unpriced.reasons["bound, no vendor price"] == 1
+
+
+def test_bags_rescan_only_after_bag_update():
+    lua, ns = ui_client()
+    ns.Bags.Get()
+    lua.execute("C_Container.GetContainerItemID = function() return nil end")
+    assert len(list(ns.Bags.Get().values())) == 3          # cached
+    lua.globals().STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert len(list(ns.Bags.Get().values())) == 0          # rescanned
+
+
+def test_flips_buy_rows_per_item_best_profit_first():
+    lua, ns = flips_client(BROWSE)
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 102 }, minPrice = 10, totalQuantity = 1 }} end")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    rows = list(ns.Flips.BuyRows(1000).values())
+    assert [(r.itemID, r.profit, r.listed) for r in rows] == [(102, 240, 1), (100, 150, 3)]
+    assert all(r.affordable for r in rows)
+    poor = list(ns.Flips.BuyRows(50).values())
+    assert [r.affordable for r in poor] == [True, False]    # 10c yes, 100c no
+
+
+def test_flips_drop_when_no_longer_a_flip_or_below_new_minimum():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 1
+    ns.db.settings.minFlipProfit = 200                       # 100 makes 150: now below minimum
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0
+    ns.db.settings.minFlipProfit = 100
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 240 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")  # price went up: gone
+    assert len(list(ns.Flips.BuyRows(1000).values())) == 0
+    assert len(list(ns.Flips.order.values())) == 0
+
+
+def test_bags_keep_bound_and_tradeable_copies_apart():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + """
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 2 end return 0 end,
+  GetContainerItemID = function() return 100 end,
+  GetContainerItemInfo = function(bag, slot) return { stackCount = 2, isBound = slot == 2 } end,
+}""")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    rows, _ = ns.Bags.SellRows()
+    assert sorted((r.where, r.count) for r in rows.values()) == [("ah", 2), ("vendor", 2)]
+
+
+def test_unknown_event_is_logged_not_fatal():
+    lua, ns = new_client()
+    lua.execute("""
+        local f = FIREForever.frame
+        f.RegisterEvent = function(self, e) if e == "NOPE_EVT" then error("unknown event") end end""")
+    assert lua.eval('FIREForever.RegisterEvent("NOPE_EVT", function() end)') is False
+    assert "event NOPE_EVT not available" in log_lines(ns)[-1]
+
+
+def test_sell_rows_are_cached_until_something_changes():
+    lua, ns = ui_client()
+    ns.Bags.SellRows()
+    lua.execute("CALLS = 0 local f = C_Item.GetItemInfo C_Item.GetItemInfo = function(...) CALLS = CALLS + 1 return f(...) end")
+    ns.Bags.SellRows()
+    assert lua.globals().CALLS == 0
+    ns.Changed("settings")
+    ns.UI.MarkDirty("settings")
+    ns.Bags.SellRows()
+    assert lua.globals().CALLS > 0
+
+
+def test_ui_opens_every_view_without_errors():
+    lua, ns = ui_client()
+    g = lua.globals()
+    lua.execute("ERRS = {} seterrorhandler(function(e) ERRS[#ERRS+1] = e end)")
+    g.STUB.Slash("/fireforever", "")
+    assert g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
+    for tab in ("Overview", "Buy", "Sell", "Settings"):
+        ns.UI.Select(tab)
+    assert g.FIREForeverFrame.heading._text == "Settings"
+    footer = g.FIREForeverFrame.footer._text
+    assert footer.startswith("v0.0.1-test") and "bags just now" in footer, footer
+    g.STUB.Slash("/fireforever", "")
+    assert not g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
+
+
+def test_ui_redraws_only_when_dirty():
+    lua, ns = ui_client()
+    g = lua.globals()
+    ns.UI.Show("Sell")
+    f = g.FIREForeverFrame
+    tick = f.scripts["OnUpdate"]
+    lua.execute("C_Container.GetContainerItemID = function() return nil end")
+    tick(f, 1)                                              # not dirty: nothing rescanned
+    assert len(list(ns.Bags["items"].values())) == 3
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    tick(f, 1)
+    assert len(list(ns.Bags["items"].values())) == 0
+
+
+def test_ui_opens_beside_the_auction_house_and_closes_with_it():
+    lua, ns = ui_client()
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    f = g.FIREForeverFrame
+    assert f.IsShown(f) and f.heading._text == "Buy"
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert not f.IsShown(f)
+    ns.db.settings.openWithAH = False
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    assert not f.IsShown(f)
+
+
+def test_settings_view_saves_numbers():
+    lua, ns = ui_client()
+    g = lua.globals()
+    ns.UI.Show("Settings")
+    boxes = [w for w in g.STUB.frames.values() if w.template == "InputBoxTemplate"]
+    assert len(boxes) == 2
+    box = boxes[0]
+    box.SetText(box, "3")
+    box.scripts["OnEnterPressed"](box)
+    assert ns.db.settings.minFlipProfit == 300              # 3 silver
+    assert ns.Flips.MinProfit() == 300
 
 
 GAME_OK = ATR_OK + INFO_OK + """

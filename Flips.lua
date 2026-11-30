@@ -13,7 +13,12 @@ ns = ns or {}
 local Flips = {}
 ns.Flips = Flips
 
-Flips.MIN_PROFIT = 100 -- copper per item (1s); below this an alert is noise
+Flips.MIN_PROFIT = 100 -- copper per item (1s) unless the minFlipProfit setting says otherwise
+
+function Flips.MinProfit()
+    local v = ns.Setting and ns.Setting("minFlipProfit")
+    return type(v) == "number" and v >= 1 and v or Flips.MIN_PROFIT
+end
 Flips.found = {}       -- itemID -> { itemID, buy, vendor, profit, name } this session
 Flips.order = {}       -- itemIDs in the order found
 
@@ -35,13 +40,16 @@ function Flips.Check(results)
             why = "no item id"
         else
             local vendor, vendorWhy = ns.Prices.Vendor(itemID)
-            local profit, flipWhy = ns.Deals.VendorFlip(r.minPrice, vendor, Flips.MIN_PROFIT)
+            local profit, flipWhy = ns.Deals.VendorFlip(r.minPrice, vendor, Flips.MinProfit())
             why = (not vendor and vendorWhy) or (not profit and flipWhy)
+            if not profit and Flips.found[itemID] then
+                Flips.Remove(itemID) -- price moved or listing gone: no longer a flip
+            end
             if profit then
                 local known = Flips.found[itemID]
                 if not known or known.buy ~= r.minPrice then
                     local deal = { itemID = itemID, buy = r.minPrice, vendor = vendor, profit = profit,
-                        quantity = r.totalQuantity }
+                        quantity = r.totalQuantity, seenAt = time and time() or nil }
                     if not known then Flips.order[#Flips.order + 1] = itemID end
                     Flips.found[itemID] = deal
                     deals[#deals + 1] = deal
@@ -82,6 +90,7 @@ function Flips.OnBrowseResults()
         return
     end
     local deals, skipped = Flips.Check(results)
+    Flips.lastResultsAt = time and time() or nil
     local parts = {}
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)
@@ -90,6 +99,37 @@ function Flips.OnBrowseResults()
     for _, deal in ipairs(deals) do
         alert(deal)
     end
+    if ns.Changed then ns.Changed("buy") end
+end
+
+function Flips.Remove(itemID)
+    Flips.found[itemID] = nil
+    for i, id in ipairs(Flips.order) do
+        if id == itemID then
+            table.remove(Flips.order, i)
+            break
+        end
+    end
+end
+
+-- Rows for the Buy view, best profit per item first. Per item only: the browse result's
+-- totalQuantity counts listings at every price, so "N at the lowest price" is not known.
+-- gold: your copper, to flag flips you cannot afford one of. Re-applies the current minimum.
+function Flips.BuyRows(gold)
+    local rows, minProfit = {}, Flips.MinProfit()
+    for _, id in ipairs(Flips.order) do
+        local d = Flips.found[id]
+        if d.profit >= minProfit then
+            rows[#rows + 1] = { itemID = id, buy = d.buy, vendor = d.vendor, profit = d.profit,
+                listed = d.quantity, affordable = type(gold) == "number" and gold >= d.buy,
+                seenAt = d.seenAt }
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.profit ~= b.profit then return a.profit > b.profit end
+        return a.itemID < b.itemID
+    end)
+    return rows
 end
 
 ns.RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", Flips.OnBrowseResults)
