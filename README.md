@@ -26,7 +26,7 @@ Status: scaffold only (namespace, SavedVariables, events, debug log). No feature
 
 ## Credits
 
-- **KorwinEconomy** (MIT licence): credited as a reference and a source of reusable code for
+- **[KorwinEconomy](https://github.com/handmade0octopus/KorwinEconomy)** (MIT licence): credited as a reference and a source of reusable code for
   this project. No KorwinEconomy code is included yet. Any code reused from it will keep its
   original MIT copyright notice in the file and be listed here.
 - **Auctionator**: FIREForever reads prices through Auctionator's public API only. No Auctionator code is included.
