@@ -24,7 +24,8 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 
 - No libraries (Ace, LibStub and the like) unless a feature cannot work without one. The PR
   must say why.
-- Soft budget: about 2500 lines of addon Lua (v0.2.0 is ~1900: UI ~700, engine ~400, adapters ~800).
+- Soft budget: about 2500 lines of addon Lua. v0.6.0 is ~3050 (UI.lua 420 + UIViews.lua 470).
+  While over budget, a feature PR must remove at least as many addon lines as it adds.
   Going over needs a reason in the PR.
 - No minimap button, localisation or options UI until there is a real need.
 - No abstraction until its second use. No setting for a thing with one sensible value.

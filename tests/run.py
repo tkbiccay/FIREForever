@@ -619,7 +619,7 @@ def test_history_older_observation_does_not_overwrite_newer_slot():
     assert (s.days, s.last, s.min) == (1, 500, 500)
 
 
-def test_history_at_the_cap_saves_under_two_megabytes():
+def test_history_at_the_cap_saves_under_one_megabyte():
     lua, H, db = history_lua()
     for i in range(1, H.MAX_ITEMS + H.EVICT_BATCH + 1):   # worst case: cap plus one batch
         for day in range(30):
@@ -636,7 +636,7 @@ def test_history_at_the_cap_saves_under_two_megabytes():
         walk(t)
         return n
     end""")(db)
-    assert size < 2000000, size
+    assert size < 1000000, size
 
 
 def test_history_typical_full_scan_month_is_small():
@@ -1022,6 +1022,16 @@ def test_mail_without_inbox_api_is_logged():
     lua, ns = mail_client("")
     lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
     assert "inbox API missing" in log_lines(ns)[-1]
+
+
+def test_every_view_builds_and_refreshes():
+    lua, ns = mail_client(INBOX + ATR_OK)
+    order = list(ns.UI.order.values())
+    assert order == ["Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"], order
+    for name in order:
+        ns.UI.Show(name)
+        ns.UI.Select(name)
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
 
 
 def test_reports_and_portfolio_show_ledger_results():

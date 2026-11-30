@@ -16,7 +16,8 @@ ns.History = History
 
 History.PRICE_DAYS = 30
 History.GOLD_DAYS = 90
-History.MAX_ITEMS = 4000   -- worst case (30 days each) about 2 MB saved; typical far less
+History.MAX_ITEMS = 2000   -- worst case (30 days each, plus one batch) about 0.9 MB saved.
+                           -- A full AH browse on 1.60.1 was ~1600 items (verify.md, check 12).
 History.EVICT_BATCH = 200  -- evict in batches so a big browse is not O(n) per new item
 
 -- Put a value for a day into a series. mode "min" keeps the day's lowest, "last" the latest.
