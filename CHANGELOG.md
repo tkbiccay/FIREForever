@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Price history cap 4000 -> 2000 items so saved data stays under 1 MB worst case (test enforces it).
+  A full AH browse was ~1600 items, so it still fits.
+- UI split: views moved from UI.lua to UIViews.lua; no behaviour change. New test builds every view.
+
 ## 0.6.0 - 2026-11-30
 
 - Live depth (Depth.lua): when a commodity's listings load (after a Buy click or an AH click), FIREForever
