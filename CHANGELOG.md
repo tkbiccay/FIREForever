@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- verify.md: checks 1 to 5 all pass on Forever 1.60.1.
+
 - Error capture: hook current BugGrabber via `EventRegistry` "BugGrabber.BugGrabbed".
 
 - Error capture: confirm `seterrorhandler` took; fall back to BugGrabber's `BugGrabber_BugGrabbed` callback (check 5 failed with BugSack installed). Check 4 passed.

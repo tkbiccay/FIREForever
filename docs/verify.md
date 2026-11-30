@@ -112,3 +112,6 @@ blocks `seterrorhandler`. Fixed with a BugGrabber callback fallback; re-run.
 
 Result 2026-11-30 (callback fallback v1): `false`; log said `none available`. FAIL. Installed BugGrabber
 uses `EventRegistry` "BugGrabber.BugGrabbed", not `RegisterCallback`. Hooked that; re-run.
+
+Result 2026-11-30 (EventRegistry hook): log showed `error hook installed (BugGrabber callback)` and
+`LUA ERROR: [string "error("FIREForever verify 5")"]:1: FIREForever verify 5`. PASS.
