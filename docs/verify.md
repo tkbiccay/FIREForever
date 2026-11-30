@@ -147,3 +147,22 @@ Expected: a copper number for the first (or `nil, "no auction price"`), days or 
 second, the vendor price in copper for the third (`nil, "item not cached"` on a first ask: run it
 again), `nil, "no vendor price"` for the quest item, and `nil, "bad item id"` for the last.
 Compare the third with the sell price on the item tooltip.
+
+Selftest result 2026-11-30 (v0.0.1): 0 failed on both runs; savedvariables PASS (loadCount 7 -> 8);
+errorhook PASS via BugGrabber; item 117 auction=2c age=0d vendor=1c. Check 6 covered by this.
+
+## 7. Vendor-flip alerts (Flips.lua)
+
+Open the AH and do one normal search that shows plenty of cheap items (an empty search is fine).
+Scroll the results a little. Then:
+
+```
+/fireforever debug log
+/fireforever flips
+```
+
+Expected: the log has lines `flips: <N> results, <M> new deals; skipped ...` (N above 0).
+Any `FLIP` chat line names an item, AH price, vendor price and profit. For one FLIP item, open
+its listing and report: the per-item buyout shown, the stack size, and the vendor price on its
+tooltip. That tells us whether `minPrice` is per item or per stack.
+
