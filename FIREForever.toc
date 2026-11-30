@@ -1,13 +1,13 @@
-# TODO: set the Interface number from `/dump (select(4, GetBuildInfo()))` on the real
-# Forever client (expected 16xxx, see docs/verify.md check 1). Until then the client
-# treats this addon as out of date.
-## Interface: TODO
+## Interface: 16001
 ## Title: FIREForever
 ## Notes: Personal auction-house helper for World of Warcraft: Forever. Read-only, alert-only.
 ## Author: tkbiccay
 ## Version: 0.0.1
 ## SavedVariables: FIREForeverDB
 ## OptionalDeps: Auctionator
+
+# Interface from /dump GetBuildInfo() on the Forever client 1.60.1 (71139), 2026-11-30.
+# Keep ## Interface on line 1, as every addon known to load on Forever does.
 
 Core.lua
 Money.lua

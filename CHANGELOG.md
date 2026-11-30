@@ -6,6 +6,13 @@
   and `Vendor` (C_Item.GetItemInfo sell price). Each returns a value or nil plus a reason.
 - Money.lua: `ns.Money.Format(copper)` gives "1g 23s 45c" text, "no price" for
   anything that is not a finite number. Pure engine code with offline tests.
+- verify.md: checks 1 to 5 all pass on Forever 1.60.1.
+- Error capture: hook current BugGrabber via `EventRegistry` "BugGrabber.BugGrabbed".
+- Error capture: confirm `seterrorhandler` took; fall back to BugGrabber's `BugGrabber_BugGrabbed` callback (check 5 failed with BugSack installed). Check 4 passed.
+- verify.md: check 2 passed, the addon loads on Forever 1.60.1 after a client restart.
+- .toc: `## Interface` moved to line 1. verify.md: restart the game after a .toc change; check 3 passed (item 2447 = 90 copper).
+- .toc Interface set to 16001 from in-game check 1 (client 1.60.1, build 71139).
+- verify.md: one command per chat line; check 2 now starts with `GetAddOnInfo` to show why an addon did not load.
 - Scaffold: FIREForever.toc (Interface number still TODO), Core.lua with namespace,
   SavedVariables (`FIREForeverDB`, load counter), event dispatch, debug log with Lua error
   capture, and `/fireforever debug log`.
