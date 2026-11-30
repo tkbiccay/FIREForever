@@ -133,35 +133,40 @@ function Deals.Depth(listings, netSell, minProfit)
 end
 
 -- Spend gold once across competing deals. plans: { { key, kind, lots, netSell }, ... } with lots from
--- Deals.Depth. Best total profit first; within a deal, cheapest units first. reserve: copper kept back;
--- relistCapPct: most of the spendable gold one relist item may take (vendor flips have a fixed exit).
--- Returns { [key] = { qty, cost, profit } }, totals { qty, cost, profit, left }.
+-- Deals.Depth. Units are bought in order of profit per copper spent (best return first) across all
+-- deals; on a tie vendor flips come first (fixed exit). reserve: copper kept back; relistCapPct: most of
+-- the spendable gold one relist item may take.
+-- Returns { [key] = { qty, cost, profit } } (only deals that got units), totals { qty, cost, profit, left }.
 function Deals.Allocate(plans, gold, reserve, relistCapPct)
     local spendable = math.max(0, (gold or 0) - (reserve or 0))
     local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
-    local order = {}
-    for i, p in ipairs(plans) do
-        local total = 0
-        for _, l in ipairs(p.lots or {}) do total = total + l.qty * (p.netSell - l.unit) end
-        order[i] = { p = p, total = total }
-    end
-    table.sort(order, function(a, b)
-        if a.total ~= b.total then return a.total > b.total end
-        return a.p.key < b.p.key
-    end)
-    for _, o in ipairs(order) do
-        local p = o.p
-        local cap = left
-        if p.kind == "relist" then cap = math.min(cap, math.floor(spendable * (relistCapPct or 25) / 100)) end
-        local a = { qty = 0, cost = 0, profit = 0 }
+    local lots = {}
+    for _, p in ipairs(plans) do
         for _, l in ipairs(p.lots or {}) do
-            local q = math.min(l.qty, math.floor((cap - a.cost) / l.unit))
-            if q <= 0 then break end
-            a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * (p.netSell - l.unit)
+            if l.unit < p.netSell then
+                lots[#lots + 1] = { p = p, unit = l.unit, qty = l.qty, margin = p.netSell - l.unit }
+            end
         end
-        left = left - a.cost
-        out[p.key] = a
-        tot.qty, tot.cost, tot.profit = tot.qty + a.qty, tot.cost + a.cost, tot.profit + a.profit
+    end
+    table.sort(lots, function(a, b)
+        local x, y = a.margin * b.unit, b.margin * a.unit -- a.margin/a.unit vs b.margin/b.unit, exact
+        if x ~= y then return x > y end
+        if (a.p.kind == "vendor") ~= (b.p.kind == "vendor") then return a.p.kind == "vendor" end
+        if a.p.key ~= b.p.key then return a.p.key < b.p.key end
+        return a.unit < b.unit
+    end)
+    local cap = math.floor(spendable * (relistCapPct or 25) / 100)
+    for _, l in ipairs(lots) do
+        local a = out[l.p.key] or { qty = 0, cost = 0, profit = 0 }
+        local budget = left
+        if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost) end
+        local q = math.min(l.qty, math.floor(budget / l.unit))
+        if q > 0 then
+            a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin
+            out[l.p.key] = a
+            left = left - q * l.unit
+            tot.qty, tot.cost, tot.profit = tot.qty + q, tot.cost + q * l.unit, tot.profit + q * l.margin
+        end
     end
     tot.left = left
     return out, tot

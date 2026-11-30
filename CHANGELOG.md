@@ -11,6 +11,10 @@
   profit first, cheapest units first, keeping a gold reserve and capping one relist item at a share of the
   spendable gold. Shown above Buy, per row (Plan column) and on Overview.
 - Settings: Gold reserve, Relist cap.
+- Independent review applied: the plan buys by profit per copper across all deals (not total profit
+  per deal); depth is cleared after any purchase and ages out on screen; unknown own-auction counts and
+  truncated lists are flagged; the plan recomputes with the current minimum profit; re-browsing at the same
+  price keeps depth; relist profit is labelled "if all resell at the median"; Plan column uses short amounts.
 
 ## 0.5.0 - 2026-11-30
 

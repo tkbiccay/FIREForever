@@ -347,10 +347,11 @@ views.Buy = function(content)
         local rows = ns.Flips.BuyRows(gold)
         local alloc, tot = ns.Depth.Plan(rows, gold)
         local planned = 0
-        for _ in pairs(alloc) do planned = planned + 1 end
+        for _, a in pairs(alloc) do if a.qty > 0 then planned = planned + 1 end end
         plan:SetText(planned == 0 and "Plan: no live depth yet. Click a Vendor or Relist row with the AH open."
-            or string.format("Plan: spend %s for +%s est. on %d items (live listings, last 5 min). %s left%s.",
-                money(tot.cost), money(tot.profit), planned, money(tot.left),
+            or string.format("Plan: spend %s for +%s est. on %d items (listings from the last %d min; relist "
+                .. "if all resell at the median). %s left%s.", money(tot.cost), money(tot.profit), planned,
+                math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
                 ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold"))
                     or ""))
         color(plan, planned > 0 and C.good or C.dim)
@@ -359,8 +360,11 @@ views.Buy = function(content)
             local deal = ns.Flips.found[d.key]
             local a = alloc[d.key]
             if a then
-                r.cells[6]:SetText(a.qty > 0 and string.format("%d = +%s", a.qty, money(a.profit)) or "no gold")
-                color(r.cells[6], a.qty > 0 and C.good or C.bad)
+                r.cells[6]:SetText(string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)))
+                color(r.cells[6], C.good)
+            elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
+                r.cells[6]:SetText("no gold")
+                color(r.cells[6], C.bad)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) then
                 r.cells[6]:SetText("none at price")
                 color(r.cells[6], C.dim)
@@ -376,9 +380,10 @@ views.Buy = function(content)
             r.cells[5]:SetText("+" .. money(d.profit))
             color(r.cells[5], C.good)
             local dp = deal and deal.depth
-            local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s, read %s.", dp.qty,
-                money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinProfit()) or 0), money(dp.cost), money(dp.profit),
-                dp.partial and ", list incomplete" or "", ago(dp.at)) or ""
+            local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
+                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinProfit()) or 0), money(dp.cost), money(dp.profit),
+                dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
+                or "", ago(dp.at)) or ""
             if d.kind == "relist" then
                 r.cells[7]:SetText(d.days .. "d data")
                 r.tip = string.format("Median lowest ask over %d days: %s. Asks are not sales: it may take "
@@ -814,6 +819,7 @@ local function build()
     local wait = 0
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
+        if (current == "Buy" or current == "Overview") and wait >= 30 then pending.buy = true end -- ages out depth
         if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0
             refresh()

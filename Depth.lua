@@ -29,22 +29,26 @@ function Depth.OnCommodityResults(_, itemID)
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumCommoditySearchResults) ~= "function" then
         return
     end
+    if not (ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID]) then
+        ns.Log("depth: item %d listings loaded, no deal for it: ignored", itemID)
+        return
+    end
     local okN, n = pcall(ah.GetNumCommoditySearchResults, itemID)
     if not okN or (n or 0) == 0 then return end
-    local listings, own = {}, 0
+    local listings, own, ownUnknown = {}, 0, false
     for i = 1, math.min(n, Depth.MAX_LISTINGS) do
         local ok, info = pcall(ah.GetCommoditySearchResultInfo, itemID, i)
         if ok and type(info) == "table" then
             local q = tonumber(info.quantity) or 0
-            local mine = tonumber(info.numOwnerItems) or 0 -- your own units are not for sale to you
-            own = own + mine
-            listings[#listings + 1] = { unitPrice = info.unitPrice, quantity = q - mine }
+            local mine = tonumber(info.numOwnerItems) -- your own units are not for sale to you
+            if mine then own = own + mine else ownUnknown = true end
+            listings[#listings + 1] = { unitPrice = info.unitPrice, quantity = q - (mine or 0) }
         end
     end
-    local full = true
-    if type(ah.HasFullCommoditySearchResults) == "function" then
+    local full = n <= Depth.MAX_LISTINGS
+    if full and type(ah.HasFullCommoditySearchResults) == "function" then
         local okF, f = pcall(ah.HasFullCommoditySearchResults, itemID)
-        full = okF and f and n <= Depth.MAX_LISTINGS
+        full = okF and f and true or false
     end
     local minProfit, changed = ns.Flips.MinProfit(), false
     for _, kind in ipairs({ "vendor", "relist" }) do
@@ -52,14 +56,31 @@ function Depth.OnCommodityResults(_, itemID)
         if d then
             local net = Depth.NetSell(d)
             local depth = ns.Deals.Depth(listings, net, minProfit)
-            depth.partial, depth.at, depth.own, depth.net = not full, time and time() or 0, own, net
+            depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
+            depth.own, depth.ownUnknown, depth.net = own, ownUnknown, net
             d.depth, changed = depth, true
-            ns.Log("depth: %s %d: %d units at or under %s, cost %s, profit %s%s", kind, itemID, depth.qty,
+            ns.Log("depth: %s %d: %d units at or under %s, cost %s, profit %s%s%s", kind, itemID, depth.qty,
                 ns.Money.Format(ns.Deals.MaxBuy(net, minProfit) or 0), ns.Money.Format(depth.cost),
-                ns.Money.Format(depth.profit), depth.partial and " (partial list)" or "")
+                ns.Money.Format(depth.profit), depth.partial and " (partial list)" or "",
+                ownUnknown and " (own auctions unknown)" or "")
         end
     end
     if changed then ns.Changed("buy") end
+end
+
+-- After any purchase the listings changed: drop all depth until they are read again.
+function Depth.OnPurchase()
+    local n = 0
+    for _, d in pairs(ns.Flips.found) do
+        if d.depth then
+            d.depth = nil
+            n = n + 1
+        end
+    end
+    if n > 0 then
+        ns.Log("depth: purchase made, cleared live depth on %d deals", n)
+        ns.Changed("buy")
+    end
 end
 
 function Depth.Fresh(d)
@@ -71,8 +92,12 @@ function Depth.Plan(rows, gold)
     local plans = {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
-        if d and Depth.Fresh(d) and d.depth.qty > 0 then
-            plans[#plans + 1] = { key = r.key, kind = r.kind, lots = d.depth.lots, netSell = d.depth.net }
+        if d and Depth.Fresh(d) then
+            -- Recompute from the raw listings with the current minimum profit.
+            local depth = ns.Deals.Depth(d.depth.listings, d.depth.net, ns.Flips.MinProfit())
+            if depth.qty > 0 then
+                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = d.depth.net }
+            end
         end
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
@@ -80,3 +105,5 @@ function Depth.Plan(rows, gold)
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)
+ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", Depth.OnPurchase)
+ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", Depth.OnPurchase)

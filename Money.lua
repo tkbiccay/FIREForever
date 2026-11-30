@@ -33,3 +33,14 @@ function Money.Format(copper)
     if cop > 0 then parts[#parts + 1] = cop .. "c" end
     return (copper < 0 and "-" or "") .. table.concat(parts, " ")
 end
+
+-- Compact form for narrow columns: whole gold when 1g or more ("12g"), else silver ("34s"), else copper.
+-- Rounds down, so it never shows more than the amount. Invalid input: "?".
+function Money.Short(copper)
+    if type(copper) ~= "number" or copper ~= copper or copper == huge or copper == -huge then return "?" end
+    local n, sign = floor(abs(copper)), copper < 0 and "-" or ""
+    if n >= 10000 then return sign .. string.format("%.0fg", floor(n / 10000)) end
+    if n >= 100 then return sign .. floor(n / 100) .. "s" end
+    return sign .. n .. "c"
+end
+
