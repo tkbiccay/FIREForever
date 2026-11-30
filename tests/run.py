@@ -562,7 +562,7 @@ def history_lua():
     lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
     ns = lua.table()
     lua.eval("loadstring")((ROOT / "History.lua").read_text(encoding="ascii"), "@History.lua")("FIREForever", ns)
-    db = lua.eval("{ history = { items = {}, count = 0 }, gold = {} }")
+    db = lua.eval("{ prices = { items = {}, count = 0 }, gold = {} }")
     return lua, ns.History, db
 
 
@@ -595,10 +595,10 @@ def test_history_evicts_least_recently_seen_in_batches():
     H.MAX_ITEMS, H.EVICT_BATCH = 10, 3
     for i in range(1, 14):                               # 13 items: 10 + 3, still below the trigger
         H.RecordPrice(db, i, i, 100)
-    assert db.history.count == 13
+    assert db.prices.count == 13
     H.RecordPrice(db, 99, 99, 100)                       # 14th: evict 3 oldest, then add
-    assert db.history.count == 11
-    kept = sorted(k for k in db.history["items"].keys())
+    assert db.prices.count == 11
+    kept = sorted(k for k in db.prices["items"].keys())
     assert kept == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 99], kept
 
 
@@ -608,7 +608,7 @@ def test_history_never_evicts_items_seen_today_and_refuses_new_when_full():
     for i in range(1, 5):
         assert H.RecordPrice(db, i, 50, 100)             # 4 items, all seen today
     assert H.RecordPrice(db, 5, 50, 100) is False        # full of today's items: refuse
-    assert db.history.count == 4 and db.history["items"][5] is None
+    assert db.prices.count == 4 and db.prices["items"][5] is None
 
 
 def test_history_older_observation_does_not_overwrite_newer_slot():
@@ -644,7 +644,7 @@ def test_history_typical_full_scan_month_is_small():
     for day in range(30):                       # 1000 items seen every day for a month
         for i in range(1000):
             H.RecordPrice(db, i + 1, 20000 + day, 1000 + i)
-    total = sum(len(s.p) + 20 for s in db.history["items"].values())
+    total = sum(len(s.p) + 20 for s in db.prices["items"].values())
     assert total < 400000, total
     assert H.Stats(db, 5, 20029).days == 30
 
@@ -656,6 +656,8 @@ def test_migration_from_v3_converts_ring_series():
     s = ns.History.Stats(ns.db, 42, 20001)
     assert ns.db.dbVersion == 4 and (s.days, s.last, s.min) == (2, 450, 450)
     assert "converted 1 price series" in " ".join(log_lines(ns))
+    # Rollback safety: 0.4.0 reads db.history rings; it must find a valid, empty table there.
+    assert len(list(ns.db.history["items"].values())) == 0 and ns.db.history.count == 0
 
 
 def test_gold_summary_counts_only_characters_with_a_week_of_data():
@@ -715,7 +717,7 @@ def test_relist_flips_come_from_recorded_history():
 def test_browse_results_are_recorded_as_history():
     lua, ns = flips_client(BROWSE)
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    assert ns.db.history.count == 4                       # 4 results with an item id and price
+    assert ns.db.prices.count == 4                       # 4 results with an item id and price
     s = ns.History.Stats(ns.db, 100, ns.Flips.Today())
     assert s.last == 100
 
@@ -798,7 +800,7 @@ def test_migration_from_v1_keeps_data_and_adds_tables():
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     db = lua.globals().FIREForeverDB
     assert db.dbVersion == 4 and db.loadCount == 10 and db.settings.staleDays == 4
-    assert db.history.count == 0 and db.gold is not None and db.ui is None
+    assert db.prices.count == 0 and db.gold is not None and db.ui is None
     assert "migrating dbVersion 1 -> 4" in " ".join(log_lines(ns))
     assert len(list(db.ledger.events.values())) == 0
 

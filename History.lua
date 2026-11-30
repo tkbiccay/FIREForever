@@ -98,7 +98,7 @@ function History.RecordPrice(db, itemID, day, copper)
         return false
     end
     copper = math.floor(copper)
-    local h = db.history
+    local h = db.prices
     local s = h.items[itemID]
     if not s then
         if h.count >= History.MAX_ITEMS + History.EVICT_BATCH then
@@ -133,7 +133,7 @@ end
 -- Drop the least recently seen items until back at MAX_ITEMS. Items seen on `today` are never
 -- dropped, so one big browse cannot wipe itself or churn.
 function History.Evict(db, today)
-    local h, old, n = db.history, {}, 0
+    local h, old, n = db.prices, {}, 0
     for id, s in pairs(h.items) do
         n = n + 1
         if (s.last or 0) < today then old[#old + 1] = { id, s.last or 0 } end
@@ -152,7 +152,7 @@ end
 -- Summary of an item's last PRICE_DAYS days, or nil if never seen.
 -- { median, min, max, days, last, lastDay, change } ; change = last vs median, in percent.
 function History.Stats(db, itemID, today)
-    local s = db.history and db.history.items[itemID]
+    local s = db.prices and db.prices.items[itemID]
     if not s then return nil end
     local pts = History.PricePoints(s, today)
     if #pts == 0 then return nil end
@@ -208,8 +208,8 @@ end
 -- Market view rows: stats for every tracked item, most recently seen first.
 function History.MarketRows(db, today)
     local rows = {}
-    if not (db and db.history) then return rows end
-    for itemID in pairs(db.history.items) do
+    if not (db and db.prices) then return rows end
+    for itemID in pairs(db.prices.items) do
         local s = History.Stats(db, itemID, today)
         if s then
             s.itemID = itemID

@@ -6,8 +6,8 @@
 
 - Price history stores only observed days as a compact string per item; cap raised from 750 to 4000 items
   (a full scan refused 854 items in check 12). Worst case about 2 MB, a month of daily full scans of 1000
-  items under 400 KB. dbVersion 4 converts existing history. Rollback: 0.4.0 cannot read the new format
-  and starts history again (other data unaffected).
+  items under 400 KB. dbVersion 4 moves existing history to the compact `prices` table and leaves the
+  old `history` table empty. Rollback: 0.4.0 loads without errors and starts history again.
 - Sell click puts the item into the AH's own sell slot (Blizzard SetPostItem, owner request); you check the
   price and press Post. Falls back to a confirmed cursor pickup. Fails closed when binding, lock or cursor
   state is unknown; respects IsSellItemValid; ignores double clicks.

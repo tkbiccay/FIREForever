@@ -306,7 +306,7 @@ views.Overview = function(content)
             color(foot, C.dim)
         end
 
-        local tracked = ns.db and ns.db.history and ns.db.history.count or 0
+        local tracked = ns.db and ns.db.prices and ns.db.prices.count or 0
         cards.data.title:SetText("MARKET DATA  >")
         cards.data.value:SetText(tracked .. " items tracked")
         cards.data.sub:SetText(string.format("Auctionator %s.  AH results %s.  Bags %s.",
@@ -456,7 +456,7 @@ local function unitValue(itemID, today)
     local ah = ns.Prices.Auction(itemID)
     local age = ah and ns.Prices.AuctionAge(itemID)
     if ah and age and age <= ns.Setting("staleDays") then return ah, "Auctionator" end
-    local s = ns.db.history and ns.History.Stats(ns.db, itemID, today)
+    local s = ns.db.prices and ns.History.Stats(ns.db, itemID, today)
     if s and s.days >= ns.Flips.MIN_DAYS then return s.median, s.days .. "d median" end
     return nil
 end

@@ -64,7 +64,7 @@ end
 -- repeat the same rows many times).
 local statsCache = {}
 function Flips.StatsFor(db, itemID, today, low)
-    if not (db and db.history) then return nil end
+    if not (db and db.prices) then return nil end
     local c = statsCache[itemID]
     if c and c.day == today and c.low == low then return c.stats end
     local stats = ns.History.Stats(db, itemID, today)
@@ -167,7 +167,7 @@ function Flips.Check(results, today)
         else
             if not seen[itemID] then scan.items = scan.items + 1 end
             seen[itemID] = r.minPrice
-            if db and db.history and not ns.History.RecordPrice(db, itemID, today, r.minPrice) then
+            if db and db.prices and not ns.History.RecordPrice(db, itemID, today, r.minPrice) then
                 scan.historyFull = scan.historyFull + 1
             end
             local vendorPending
