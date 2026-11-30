@@ -52,9 +52,13 @@ end
 -- Where to sell `count` of an item you hold, from the prices we have.
 -- ah: lowest auction price per item (or nil); ageDays: how old that price is (or nil);
 -- vendor: what a vendor pays per item (or nil); bound: true if it cannot go on the AH.
--- Returns { where = "ah"|"vendor", unit, total, stale } or nil and a reason.
+-- Returns { where = "ah"|"vendor"|"hold", unit, total, stale, now? } or nil and a reason.
 -- AH totals are after the 5% cut but before the deposit (deposit is not known yet).
-function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays)
+-- median: 30-day median low ask from History when there is enough history, else nil.
+-- If the current ask is more than HOLD_BELOW % under that median, advise "hold" at the median
+-- instead of dumping into a depressed market (unless a vendor pays more than the median would).
+Deals.HOLD_BELOW = 30
+function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median)
     if type(count) ~= "number" or count < 1 then return nil, "nothing to sell" end
     local hasVendor = positive(vendor)
     local hasAH = positive(ah) and not bound
@@ -65,8 +69,33 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays)
         local net = math.floor(ah * (1 - Deals.AH_CUT))
         if not hasVendor or net > vendor then
             local stale = type(ageDays) ~= "number" or ageDays > (staleDays or 2)
+            if positive(median) and ah * 100 < median * (100 - Deals.HOLD_BELOW) then
+                local heldNet = math.floor(median * (1 - Deals.AH_CUT))
+                if not hasVendor or heldNet > vendor then
+                    return { where = "hold", unit = median, total = heldNet * count, stale = stale,
+                        now = ah }
+                end
+            end
             return { where = "ah", unit = ah, total = net * count, stale = stale }
         end
     end
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
+end
+
+-- Buy on the AH below its recent market and relist near the median.
+-- stats: History.Stats result. Needs minDays of history and a buy at least DISCOUNT % under
+-- the median, so one cheap day or a thin history does not look like a deal.
+-- Returns profit per item after the cut (relisting at the median) and the median, or nil and a reason.
+Deals.DISCOUNT = 20
+function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
+    if not positive(buyPrice) then return nil, "no buy price" end
+    if type(stats) ~= "table" or (stats.days or 0) < (minDays or 5) then
+        return nil, "not enough history"
+    end
+    if buyPrice * 100 > stats.median * (100 - Deals.DISCOUNT) then
+        return nil, "not below market"
+    end
+    local profit, why = Deals.Relist(buyPrice, stats.median, minProfit)
+    if not profit then return nil, why end
+    return profit, stats.median
 end

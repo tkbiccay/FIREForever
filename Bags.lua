@@ -77,11 +77,19 @@ function Bags.SellRows()
     end
     local rows, unpriced = {}, { count = 0, reasons = {} }
     local staleDays = ns.Setting and ns.Setting("staleDays") or 2
+    local today = ns.Flips.Today()
     for _, e in ipairs(Bags.Get()) do
         local ah = not e.bound and ns.Prices.Auction(e.itemID) or nil
         local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
         local vendor = ns.Prices.Vendor(e.itemID)
-        local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays)
+        local median
+        if ah and ns.db and ns.db.history then
+            -- Auctionator's price is an observation from `age` days ago (unknown age: not recorded).
+            if age then ns.History.RecordPrice(ns.db, e.itemID, today - age, ah) end
+            local stats = ns.History.Stats(ns.db, e.itemID, today)
+            median = stats and stats.days >= ns.Flips.MIN_DAYS and stats.median or nil
+        end
+        local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median)
         if advice then
             advice.itemID, advice.count = e.itemID, e.count
             rows[#rows + 1] = advice

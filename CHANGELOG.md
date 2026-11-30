@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-30
+
+- Price history (History.lua, closes #14): every AH search records each item's lowest ask per day;
+  Auctionator prices for bag items too. 30 days per item, 750 items (least recently seen evicted),
+  under 1 MB saved.
+- Market tab: latest, 30-day median, low, high, days of data and change for every tracked item;
+  name filter.
+- Buy: two new opportunity types. Relist: AH listing at least 20% under its 30-day median (5+ days of
+  data) with profit after the cut. Merchant: merchant item below its AH value (idea from
+  KorwinEconomy, MIT; no code copied). Tooltips explain each row.
+- Sell: "Hold" when today's ask is more than 30% under its 30-day median.
+- Overview: account gold across characters with 7-day change (per-character daily balance, keyed by
+  character GUID).
+- Window is resizable (size remembered); tables add rows and stretch the item column.
+- Selftest probes merchant, mail and AH event APIs needed for the transaction ledger (#13).
+- Saved data: dbVersion 2 (adds history, gold, ui). Rollback: 0.1.0 loads it and ignores the new tables.
+
 ## 0.1.0 - 2026-11-30
 
 - Window (`/fireforever`): Overview (gold, flips, sell value, data freshness), Buy (vendor flips: AH price,

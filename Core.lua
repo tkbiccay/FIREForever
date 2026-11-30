@@ -11,7 +11,7 @@ ns = ns or {}
 _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 
 ns.name = addonName or "FIREForever"
-ns.DB_VERSION = 1
+ns.DB_VERSION = 2
 ns.LOG_MAX = 200
 ns.DEFAULTS = {
     minFlipProfit = 100, -- copper per item before a vendor flip is shown
@@ -126,6 +126,26 @@ end
 -- SavedVariables. Account-wide; anything per character must be keyed by
 -- ruleset/account scope, never Name-Realm (Forever has surnames, not realms).
 ---------------------------------------------------------------------------
+-- Schema migrations, oldest first. Each is additive so older addon versions still load the file.
+-- v2 (0.2.0): history = { items = { [itemID] = series }, count }, gold = { [charKey] = series }.
+function ns.Migrate(db)
+    if db.dbVersion < 2 then
+        ns.Log("SavedVariables: migrating dbVersion %d -> 2", db.dbVersion)
+        db.dbVersion = 2
+    end
+    -- Repair shapes every load: a damaged table must not break the addon.
+    if type(db.history) ~= "table" or type(db.history.items) ~= "table" then
+        db.history = { items = {}, count = 0 }
+    end
+    if type(db.history.count) ~= "number" then
+        local n = 0
+        for _ in pairs(db.history.items) do n = n + 1 end
+        db.history.count = n
+    end
+    if type(db.gold) ~= "table" then db.gold = {} end
+    if type(db.ui) ~= "table" or type(db.ui.w) ~= "number" or type(db.ui.h) ~= "number" then db.ui = nil end
+end
+
 function ns.InitDB()
     if type(FIREForeverDB) ~= "table" then
         FIREForeverDB = {}
@@ -139,6 +159,7 @@ function ns.InitDB()
     for k, v in pairs(ns.DEFAULTS) do
         if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
     end
+    ns.Migrate(db)
     db.loadCount = db.loadCount + 1
     ns.db = db
     ns.Log("SavedVariables: dbVersion=%d loadCount=%d", db.dbVersion, db.loadCount)
@@ -189,9 +210,24 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loadedName)
     ns.Log("loaded v%s, interface %s", tostring(ns.version), tostring(iface))
 end)
 
+-- Gold per character per day, for measurable performance. Keyed by the character GUID.
+function ns.RecordGold()
+    if not (ns.db and ns.History and GetMoney) then return end
+    local okKey, key = pcall(UnitGUID, "player")
+    local okName, name = pcall(UnitName, "player")
+    if not okKey or type(key) ~= "string" then
+        ns.Log("gold: no character id, not recorded")
+        return
+    end
+    ns.History.RecordGold(ns.db, key, okName and name or "?", math.floor(time() / 86400), GetMoney())
+    ns.Changed("gold")
+end
+
 ns.RegisterEvent("PLAYER_LOGIN", function()
     ns.Log("PLAYER_LOGIN")
+    ns.RecordGold()
 end)
+ns.RegisterEvent("PLAYER_MONEY", function() ns.RecordGold() end)
 
 ---------------------------------------------------------------------------
 -- Slash command

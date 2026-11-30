@@ -14,7 +14,8 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 ## Data stays small
 
 - Record only watched items. Never mirror Auctionator's database.
-- Per item, keep roughly 30 daily lows as compact number arrays. Cap the watchlist.
+- Per item, keep 30 daily lows (History.lua). No watchlist to configure: every item the player's
+  AH searches show is tracked, capped at 750 items, least recently seen evicted.
 - Target: FIREForeverDB under 1 MB at the cap. A test should measure it once History exists.
 - Settings are a handful of numbers. No options panel until a setting is changed weekly.
 - The saved schema has a dbVersion. A change to it needs a migration and a test.
@@ -23,8 +24,8 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 
 - No libraries (Ace, LibStub and the like) unless a feature cannot work without one. The PR
   must say why.
-- Soft budget: about 1500 lines of addon Lua until in-game results justify more. Going over
-  needs a reason in the PR.
+- Soft budget: about 2500 lines of addon Lua (v0.2.0 is ~1900: UI ~700, engine ~400, adapters ~800).
+  Going over needs a reason in the PR.
 - No minimap button, localisation or options UI until there is a real need.
 - No abstraction until its second use. No setting for a thing with one sensible value.
 - A feature must be expected to find or save gold. Phase 3 and 4 only get built if Phase 2

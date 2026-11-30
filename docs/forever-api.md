@@ -84,4 +84,7 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetMoney()` returns the character's copper. | Unverified | 2026-11-30 | 8 |
 | `AUCTION_HOUSE_SHOW` / `AUCTION_HOUSE_CLOSED` and `BAG_UPDATE_DELAYED` fire on Forever. | Unverified | 2026-11-30 | 8 |
 | Adding a frame name to `UISpecialFrames` makes Escape close it. | Unverified | 2026-11-30 | 8 |
-
+| `UnitGUID("player")` gives a stable per-character id; used to key daily gold. | Unverified | 2026-11-30 | 9 |
+| `PLAYER_MONEY` fires on every gold change. | Unverified | 2026-11-30 | 9 |
+| `GetMerchantNumItems`, `GetMerchantItemInfo(i)` (name, texture, price, quantity, numAvailable, isPurchasable, isUsable, extendedCost) and `GetMerchantItemID(i)`, on `MERCHANT_SHOW`. Price is for `quantity` items. | Unverified | 2026-11-30 | 9 |
+| `frame:SetResizable`, `SetResizeBounds` (or `SetMinResize`/`SetMaxResize`), `StartSizing`. | Unverified | 2026-11-30 | 9 |

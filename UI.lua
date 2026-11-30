@@ -72,20 +72,32 @@ function UI.Button(parent, label, width, height, onClick)
     return b
 end
 
--- Scrolling table with a fixed pool of rows (no frame per data item).
--- columns: { { title, width, justify } ... }; first column shows an icon and the item.
-function UI.Table(parent, columns, visibleRows)
+-- Scrolling table with a pool of reusable rows (no frame per data item). Responsive: the first
+-- column stretches with the window, the others keep their width on the right; rows are added
+-- only when the window grows. columns: { { title, width, justify } ... }; column 1 is the item.
+function UI.Table(parent, columns)
     local t = CreateFrame("Frame", nil, parent)
-    t.columns, t.offset, t.data, t.rows = columns, 0, {}, {}
-    local x = 0
-    for _, col in ipairs(columns) do
-        local h = UI.Text(t, "GameFontDisableSmall", C.dim, col[3])
-        h:SetPoint("TOPLEFT", x + 6, 0)
-        h:SetWidth(col[2] - 10)
-        h:SetText(col[1])
-        x = x + col[2]
+    t.columns, t.offset, t.data, t.rows, t.visible = columns, 0, {}, {}, 0
+    local right = {} -- right offset of each column 2..n
+    local acc = 0
+    for c = #columns, 2, -1 do
+        right[c] = acc
+        acc = acc + columns[c][2]
     end
-    for i = 1, visibleRows do
+    local fixed = acc
+    for c, col in ipairs(columns) do
+        local h = UI.Text(t, "GameFontDisableSmall", C.dim, col[3])
+        if c == 1 then
+            h:SetPoint("TOPLEFT", 6, 0)
+            h:SetPoint("RIGHT", t, "RIGHT", -fixed - 4, 0)
+        else
+            h:SetPoint("TOPRIGHT", t, "TOPRIGHT", -right[c] - 4, 0)
+            h:SetWidth(col[2] - 8)
+        end
+        h:SetText(col[1])
+    end
+
+    local function newRow(i)
         local r = CreateFrame("Button", nil, t)
         r:SetHeight(ROW)
         r:SetPoint("TOPLEFT", 0, -16 - (i - 1) * ROW)
@@ -97,21 +109,24 @@ function UI.Table(parent, columns, visibleRows)
         r.icon:SetSize(ROW - 4, ROW - 4)
         r.icon:SetPoint("LEFT", 4, 0)
         r.cells = {}
-        local cx = 0
         for c, col in ipairs(columns) do
             local fs = UI.Text(r, "GameFontHighlightSmall", C.text, col[3])
-            local pad = (c == 1) and ROW + 4 or 6
-            fs:SetPoint("LEFT", cx + pad, 0)
-            fs:SetWidth(col[2] - pad - 4)
+            if c == 1 then
+                fs:SetPoint("LEFT", ROW + 4, 0)
+                fs:SetPoint("RIGHT", r, "RIGHT", -fixed - 4, 0)
+            else
+                fs:SetPoint("RIGHT", r, "RIGHT", -right[c] - 4, 0)
+                fs:SetWidth(col[2] - 8)
+            end
             fs:SetWordWrap(false)
             r.cells[c] = fs
-            cx = cx + col[2]
         end
         r:SetScript("OnEnter", function()
             r.wash:Show()
-            if r.link and GameTooltip then
+            if (r.link or r.tip) and GameTooltip then
                 GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
-                pcall(GameTooltip.SetHyperlink, GameTooltip, r.link)
+                if r.link then pcall(GameTooltip.SetHyperlink, GameTooltip, r.link) end
+                if r.tip then GameTooltip:AddLine(r.tip, C.accent[1], C.accent[2], C.accent[3], true) end
                 GameTooltip:Show()
             end
         end)
@@ -119,23 +134,37 @@ function UI.Table(parent, columns, visibleRows)
             r.wash:Hide()
             if GameTooltip then GameTooltip:Hide() end
         end)
-        t.rows[i] = r
+        return r
     end
+
+    -- Fit the number of rows to the current height (13 when the height is not known yet).
+    function t:Layout()
+        local h = self:GetHeight()
+        local n = (type(h) == "number" and h > 0) and math.max(1, math.floor((h - 16) / ROW)) or 13
+        for i = #self.rows + 1, n do self.rows[i] = newRow(i) end
+        self.visible = n
+    end
+
     t.empty = UI.Text(t, "GameFontDisableSmall", C.dim, "CENTER")
     t.empty:SetPoint("TOP", 0, -40)
     t.more = UI.Text(t, "GameFontDisableSmall", C.dim, "RIGHT")
-    t.more:SetPoint("TOPRIGHT", t, "TOPRIGHT", -4, 0)
+    t.more:SetPoint("BOTTOMRIGHT", t, "TOPRIGHT", -4, 2)
     t:EnableMouseWheel(true)
     t:SetScript("OnMouseWheel", function(_, delta)
-        local maxOff = math.max(0, #t.data - #t.rows)
+        local maxOff = math.max(0, #t.data - t.visible)
         t.offset = math.min(maxOff, math.max(0, t.offset - delta * 3))
         t:Render()
     end)
+    t:SetScript("OnSizeChanged", function()
+        t:Layout()
+        if t.render then t:Render() end
+    end)
 
-    -- render(row, item) fills r.cells[...], r.icon, r.link from one data item.
+    -- render(row, item) fills r.cells[...], r.icon, r.link, r.tip from one data item.
     function t:SetData(data, render, emptyText)
+        if self.visible == 0 then self:Layout() end
         self.data, self.render = data or {}, render
-        self.offset = math.min(self.offset, math.max(0, #self.data - #self.rows))
+        self.offset = math.min(self.offset, math.max(0, #self.data - self.visible))
         self.empty:SetText(emptyText or "")
         self:Render()
     end
@@ -143,12 +172,12 @@ function UI.Table(parent, columns, visibleRows)
     function t:Render()
         local n = #self.data
         shown(self.empty, n == 0)
-        self.more:SetText(n > #self.rows and string.format("%d-%d of %d  (scroll)", self.offset + 1,
-            math.min(n, self.offset + #self.rows), n) or "")
+        self.more:SetText(n > self.visible and string.format("%d-%d of %d, scroll for more", self.offset + 1,
+            math.min(n, self.offset + self.visible), n) or "")
         for i, r in ipairs(self.rows) do
-            local item = self.data[self.offset + i]
+            local item = i <= self.visible and self.data[self.offset + i]
             if item then
-                r.link = nil
+                r.link, r.tip = nil, nil
                 r.icon:SetTexture(nil)
                 for _, fs in ipairs(r.cells) do
                     fs:SetText("")
@@ -177,7 +206,7 @@ local function color(fs, c) fs:SetTextColor(c[1], c[2], c[3], c[4]) end
 ---------------------------------------------------------------------------
 -- Views
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Sell", "Settings" }
+local views, order = {}, { "Overview", "Buy", "Sell", "Market", "Settings" }
 
 local function note(parent, text)
     local fs = UI.Text(parent, "GameFontDisableSmall", C.dim)
@@ -191,12 +220,9 @@ end
 views.Overview = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    local cards = {}
-    local cw, ch = (W - SIDEBAR - 36) / 2, 92
-    for i, key in ipairs({ "gold", "buy", "sell", "data" }) do
+    local cards, keys, ch = {}, { "gold", "buy", "sell", "data" }, 92
+    for _, key in ipairs(keys) do
         local c = CreateFrame("Button", nil, v)
-        c:SetSize(cw, ch)
-        c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -math.floor((i - 1) / 2) * (ch + 12))
         UI.Fill(c, C.panel)
         local bar = c:CreateTexture(nil, "ARTWORK")
         bar:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.8)
@@ -209,69 +235,106 @@ views.Overview = function(content)
         c.value:SetPoint("TOPLEFT", 12, -28)
         c.sub = UI.Text(c, "GameFontHighlightSmall", C.dim)
         c.sub:SetPoint("TOPLEFT", 12, -56)
-        c.sub:SetWidth(cw - 24)
+        c.sub:SetPoint("RIGHT", c, "RIGHT", -12, 0)
         cards[key] = c
     end
+    -- Two cards per row, sized from the current width.
+    local function layout()
+        local w = v:GetWidth()
+        local cw = math.floor(((type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)) - 12) / 2
+        for i, key in ipairs(keys) do
+            local c = cards[key]
+            c:SetSize(cw, ch)
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -math.floor((i - 1) / 2) * (ch + 12))
+        end
+    end
+    layout()
+    v:SetScript("OnSizeChanged", layout)
     cards.buy:SetScript("OnClick", function() UI.Select("Buy") end)
     cards.sell:SetScript("OnClick", function() UI.Select("Sell") end)
+    cards.data:SetScript("OnClick", function() UI.Select("Market") end)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("TOPLEFT", 0, -2 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")
-    foot:SetText("Realised P&L and ROI need the transaction ledger, which is not built yet. "
+    foot:SetText("Realised P&L and ROI arrive with the transaction ledger. "
         .. "Figures marked est. are estimates from current prices, not results.")
 
     function v.Refresh()
         local gold = GetMoney and GetMoney()
-        cards.gold.title:SetText("LIQUID GOLD")
-        cards.gold.value:SetText(gold and money(gold) or "unknown")
-        cards.gold.sub:SetText("Gold on this character.")
+        local today = ns.Flips.Today()
+        local g = ns.History.GoldSummary(ns.db, today, 7)
+        cards.gold.title:SetText(g.chars > 1 and string.format("ACCOUNT GOLD (%d characters)", g.chars)
+            or "GOLD")
+        cards.gold.value:SetText(money(g.chars > 0 and g.total or gold or 0))
+        local change = g.change and string.format("7 days: %s%s%s.", g.change >= 0 and "+" or "",
+            money(g.change), g.partial > 0 and string.format(" (%d new characters left out)", g.partial) or "")
+            or "7-day change shows after a week of data."
+        cards.gold.sub:SetText(string.format("This character %s.  %s", gold and money(gold) or "?", change))
+        if g.change then color(cards.gold.sub, g.change >= 0 and C.good or C.bad) end
 
         local buy = ns.Flips.BuyRows(gold)
         cards.buy.title:SetText("BUY NOW  >")
-        cards.buy.value:SetText(#buy == 0 and "No flips yet" or (#buy .. " vendor flips"))
-        cards.buy.sub:SetText(#buy == 0 and "Search the AH; flips below vendor price appear here."
+        cards.buy.value:SetText(#buy == 0 and "Nothing yet" or (#buy .. " opportunities"))
+        cards.buy.sub:SetText(#buy == 0 and "Search the AH or open a merchant: deals appear here."
             or string.format("Best +%s per item: %s.", money(buy[1].profit),
                 ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID)))
 
         local sell, unpriced = ns.Bags.SellRows()
-        local ah, vendor = 0, 0
+        local ah, vendor, hold = 0, 0, 0
         for _, r in ipairs(sell) do
-            if r.where == "ah" then ah = ah + r.total else vendor = vendor + r.total end
+            if r.where == "ah" then ah = ah + r.total
+            elseif r.where == "hold" then hold = hold + 1
+            else vendor = vendor + r.total end
         end
         cards.sell.title:SetText("SELL FROM BAGS  >")
         cards.sell.value:SetText(money(ah + vendor) .. " est.")
-        cards.sell.sub:SetText(string.format("AH %s, vendor %s.  %d items without a price.",
-            money(ah), money(vendor), unpriced.count))
+        cards.sell.sub:SetText(string.format("AH %s, vendor %s.  %d to hold, %d without a price.",
+            money(ah), money(vendor), hold, unpriced.count))
 
-        cards.data.title:SetText("DATA")
-        cards.data.value:SetText(rawget(_G, "Auctionator") and "Auctionator on" or "Auctionator off")
-        color(cards.data.value, rawget(_G, "Auctionator") and C.good or C.bad)
-        cards.data.sub:SetText(string.format("AH results: %s.  Bags: %s.",
-            ago(ns.Flips.lastResultsAt), ago(ns.Bags.scannedAt)))
+        local tracked = ns.db and ns.db.history and ns.db.history.count or 0
+        cards.data.title:SetText("MARKET DATA  >")
+        cards.data.value:SetText(tracked .. " items tracked")
+        cards.data.sub:SetText(string.format("Auctionator %s.  AH results %s.  Bags %s.",
+            rawget(_G, "Auctionator") and "on" or "off", ago(ns.Flips.lastResultsAt), ago(ns.Bags.scannedAt)))
     end
     return v
 end
 
+local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
+
 views.Buy = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Vendor flips from your AH searches, best profit per item first. Buy by hand: only the "
-        .. "cheapest listings are flips, so check each listing's price and stack size.")
-    local tbl = UI.Table(v, { { "Item", 180 }, { "AH each", 72, "RIGHT" }, { "Vendor", 72, "RIGHT" },
-        { "Profit each", 80, "RIGHT" }, { "Listed", 50, "RIGHT" }, { "Seen", 56, "RIGHT" } }, 13)
-    tbl:SetPoint("TOPLEFT", 0, -24)
+    note(v, "Best profit per item first. Vendor: sell to any vendor. Relist: list near its 30-day median. "
+        .. "Merchant: buy from that merchant, list on the AH. Check each listing's price and stack first.")
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Type", 62 }, { "Buy", 70, "RIGHT" },
+        { "Sell at", 70, "RIGHT" }, { "Profit", 70, "RIGHT" }, { "Info", 70, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
         tbl:SetData(ns.Flips.BuyRows(GetMoney and GetMoney()), function(r, d)
             itemCell(r, d.itemID)
-            r.cells[2]:SetText(money(d.buy))
-            if not d.affordable then color(r.cells[2], C.bad) end
-            r.cells[3]:SetText(money(d.vendor))
-            r.cells[4]:SetText("+" .. money(d.profit))
-            color(r.cells[4], C.good)
-            r.cells[5]:SetText(d.listed and tostring(d.listed) or "?")
-            r.cells[6]:SetText(ago(d.seenAt))
-        end, "No vendor flips yet. Open the AH and search: results below vendor price land here.")
+            r.cells[2]:SetText(KIND[d.kind] or d.kind)
+            color(r.cells[2], d.kind == "relist" and C.warn or C.dim)
+            r.cells[3]:SetText(money(d.buy))
+            if not d.affordable then color(r.cells[3], C.bad) end
+            r.cells[4]:SetText(money(d.sellAt))
+            r.cells[5]:SetText("+" .. money(d.profit))
+            color(r.cells[5], C.good)
+            if d.kind == "relist" then
+                r.cells[6]:SetText(d.days .. "d data")
+                r.tip = string.format("Median lowest ask over %d days: %s. Asks are not sales: it may take "
+                    .. "time to sell at that price.", d.days, money(d.sellAt))
+            elseif d.kind == "merchant" then
+                r.cells[6]:SetText(d.where or "")
+                r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",
+                    money(d.buy), d.source or "?")
+            else
+                r.cells[6]:SetText(d.listed and (d.listed .. " listed") or ago(d.seenAt))
+                r.tip = "Seen " .. ago(d.seenAt) .. ". Listing count covers all prices, not only the cheapest."
+            end
+        end, "Nothing yet. Search the AH (any search) or open a merchant: deals land here.")
     end
     return v
 end
@@ -279,31 +342,83 @@ end
 views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best place to sell what you hold. AH totals are after the 5% cut, before the deposit. "
-        .. "Amber = price age unknown or older than your stale setting.")
-    local tbl = UI.Table(v, { { "Item", 180 }, { "Have", 44, "RIGHT" }, { "Sell at", 60, "CENTER" },
-        { "Price each", 80, "RIGHT" }, { "Total est.", 90, "RIGHT" } }, 12)
-    tbl:SetPoint("TOPLEFT", 0, -24)
+    note(v, "Best place to sell what you hold, after the 5% cut, before deposit. Hold: today's price is far "
+        .. "under its 30-day median. Amber price: age unknown or older than your stale setting.")
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Have", 44, "RIGHT" }, { "Sell at", 60, "CENTER" },
+        { "Price each", 80, "RIGHT" }, { "Total est.", 90, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
+    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold" }
     function v.Refresh()
         local rows, unpriced = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(d.count)
-            r.cells[3]:SetText(d.where == "ah" and "AH" or "Vendor")
-            color(r.cells[3], d.where == "ah" and C.accent or C.dim)
+            r.cells[3]:SetText(WHERE[d.where])
+            color(r.cells[3], d.where == "ah" and C.accent or d.where == "hold" and C.warn or C.dim)
             r.cells[4]:SetText(money(d.unit))
             if d.stale then color(r.cells[4], C.warn) end
             r.cells[5]:SetText(money(d.total))
+            if d.where == "hold" then
+                r.tip = string.format("Lowest ask now %s, 30-day median %s. Listing now gives away %d%%; "
+                    .. "list near the median or wait.", money(d.now), money(d.unit),
+                    math.floor((d.unit - d.now) * 100 / d.unit))
+            end
         end, "Nothing in your bags has a price yet.")
         local parts = {}
         for why, n in pairs(unpriced.reasons) do parts[#parts + 1] = n .. " " .. why end
         table.sort(parts)
         foot:SetText(unpriced.count == 0 and "Every item has a price."
             or ("Not shown: " .. table.concat(parts, ", ") .. "."))
+    end
+    return v
+end
+
+views.Market = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    note(v, "Lowest ask per day, recorded from your AH searches and Auctionator. Change = latest vs 30-day "
+        .. "median. Most recently seen first.")
+    local filter = CreateFrame("EditBox", nil, v, "InputBoxTemplate")
+    filter:SetSize(160, 18)
+    filter:SetPoint("TOPRIGHT", 0, -12)
+    filter:SetAutoFocus(false)
+    filter:SetScript("OnTextChanged", function() ns.Changed("market") end)
+    filter:SetScript("OnEscapePressed", function() filter:SetText("") filter:ClearFocus() end)
+    local hint = UI.Text(v, "GameFontDisableSmall", C.dim, "RIGHT")
+    hint:SetPoint("RIGHT", filter, "LEFT", -10, 0)
+    hint:SetText("Filter by name")
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Latest", 66, "RIGHT" }, { "Median", 66, "RIGHT" },
+        { "Low", 60, "RIGHT" }, { "High", 60, "RIGHT" }, { "Days", 36, "RIGHT" }, { "Change", 50, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -50)
+    tbl:SetPoint("BOTTOMRIGHT")
+    function v.Refresh()
+        local rows = ns.History.MarketRows(ns.db, ns.Flips.Today())
+        local text = string.lower(filter:GetText() or "")
+        if text ~= "" then
+            local keep = {}
+            for _, s in ipairs(rows) do
+                local name = ns.Prices.Item(s.itemID)
+                if name and string.find(string.lower(name), text, 1, true) then keep[#keep + 1] = s end
+            end
+            rows = keep
+        end
+        tbl:SetData(rows, function(r, s)
+            itemCell(r, s.itemID)
+            r.cells[2]:SetText(money(s.last))
+            r.cells[3]:SetText(money(s.median))
+            r.cells[4]:SetText(money(s.min))
+            r.cells[5]:SetText(money(s.max))
+            r.cells[6]:SetText(s.days)
+            r.cells[7]:SetText((s.change > 0 and "+" or "") .. s.change .. "%")
+            color(r.cells[7], s.change <= -20 and C.good or s.change >= 20 and C.bad or C.dim)
+            r.tip = string.format("Last seen %d day(s) ago. %d days of data in the last 30.",
+                ns.Flips.Today() - s.lastDay, s.days)
+        end, text ~= "" and "No tracked item matches." or
+            "No price history yet. Every AH search records the lowest ask of each item it shows.")
     end
     return v
 end
@@ -373,9 +488,10 @@ end
 local frame, built, current = nil, {}, "Overview"
 -- Which data kinds each view shows; a view redraws only when one of them changed.
 local NEEDS = {
-    Overview = { buy = true, sell = true, settings = true, item = true },
+    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true },
     Buy = { buy = true, settings = true, item = true },
     Sell = { sell = true, settings = true, item = true },
+    Market = { market = true, item = true },
     Settings = { settings = true },
 }
 local pending = {}
@@ -421,7 +537,8 @@ end
 local function build()
     frame = CreateFrame("Frame", "FIREForeverFrame", UIParent)
     UI.frame = frame
-    frame:SetSize(W, H)
+    local size = ns.db and ns.db.ui
+    frame:SetSize(size and size.w or W, size and size.h or H)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
@@ -482,6 +599,34 @@ local function build()
     UI.Fill(foot, C.side)
     frame.footer = UI.Text(foot, "GameFontDisableSmall", C.dim)
     frame.footer:SetPoint("LEFT", 12, 0)
+
+    -- Resizable from the bottom-right corner, within sensible bounds; the size is remembered.
+    frame:SetResizable(true)
+    if frame.SetResizeBounds then
+        frame:SetResizeBounds(W, H, W * 2, H * 2)
+    elseif frame.SetMinResize then
+        frame:SetMinResize(W, H)
+        frame:SetMaxResize(W * 2, H * 2)
+    end
+    local grip = CreateFrame("Button", nil, frame)
+    grip:SetSize(14, 14)
+    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    local gt = grip:CreateTexture(nil, "OVERLAY")
+    gt:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.5)
+    gt:SetPoint("BOTTOMRIGHT")
+    gt:SetSize(8, 2)
+    local gt2 = grip:CreateTexture(nil, "OVERLAY")
+    gt2:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.5)
+    gt2:SetPoint("BOTTOMRIGHT")
+    gt2:SetSize(2, 8)
+    grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
+    grip:SetScript("OnMouseUp", function()
+        frame:StopMovingOrSizing()
+        local w, h = frame:GetWidth(), frame:GetHeight()
+        if ns.db and type(w) == "number" and type(h) == "number" then
+            ns.db.ui = { w = math.floor(w), h = math.floor(h) }
+        end
+    end)
 
     -- Redraw at most 4 times a second, only while shown and only if something changed.
     local wait = 0

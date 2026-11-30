@@ -13,4 +13,5 @@ read_globals = {
     "CreateFrame", "GetBuildInfo", "date", "time", "geterrorhandler", "seterrorhandler",
     "BugGrabber", "EventRegistry",
     "UIParent", "GameTooltip", "UISpecialFrames", "GetMoney",
+    "UnitGUID", "UnitName", "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID",
 }
