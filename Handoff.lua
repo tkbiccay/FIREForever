@@ -42,6 +42,7 @@ function Handoff.Search(itemID, name)
     if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(itemID) then
         return "manual"
     end
+    if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
     local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
     if not ok then

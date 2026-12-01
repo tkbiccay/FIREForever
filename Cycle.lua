@@ -14,13 +14,19 @@ ns.Cycle = Cycle
 
 Cycle.SCAN_STALE = 30 * 60 -- a scan older than this is redone before buying
 
--- s: { now, lastScan, ahOpen, newMail, reposts, deals, plan = { qty, cost, profit },
---      post = { n, total }, vendor = { n, total }, listed } (missing numbers count as 0).
--- Returns { step, view, title, detail } where step is one of "repost", "collect", "scan", "buy",
--- "depth", "post", "vendor", "done", and view the tab that does it (nil for done).
+-- s: { now, lastScan, scanning, scanPages, stopped, ahOpen, newMail, reposts, deals,
+--      plan = { qty, cost, profit }, post = { n, total }, vendor = { n, total }, listed }
+-- (missing numbers count as 0). lastScan: when the last COMPLETE scan finished. stopped: why the latest
+-- scan stopped early, if it is newer than the last complete one.
+-- Returns { step, view, title, detail } where step is one of "scanning", "repost", "collect", "scan",
+-- "buy", "depth", "post", "vendor", "done", and view the tab that does it (nil: nothing to open).
 function Cycle.Next(s)
     s = s or {}
     local plan, post, vendor = s.plan or {}, s.post or {}, s.vendor or {}
+    if s.scanning then
+        return { step = "scanning", title = string.format("Scanning... %d pages", s.scanPages or 0),
+            detail = "Keep the AH open on its Browse tab until it finishes." }
+    end
     if (s.reposts or 0) > 0 and s.ahOpen then
         return { step = "repost", view = "Auctions", title = string.format("Repost %d auctions", s.reposts),
             detail = "Others undercut you. Cancel and relist at the advised price." }
@@ -28,6 +34,11 @@ function Cycle.Next(s)
     if s.newMail then
         return { step = "collect", view = "Reports", title = "Collect your mail",
             detail = "Sales, purchases and returned items are waiting at a mailbox." }
+    end
+    if s.stopped then
+        return { step = "scan", view = "Buy", title = "Scan incomplete: " .. s.stopped,
+            detail = "Deals so far are partial. " .. (s.ahOpen and "Click here to scan again."
+                or "Open the AH, then click here to scan again.") }
     end
     if not s.lastScan or (s.now or 0) - s.lastScan > Cycle.SCAN_STALE then
         return { step = "scan", view = "Buy", title = "Scan the auction house",

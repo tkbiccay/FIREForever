@@ -245,7 +245,9 @@ function Flips.Alert(deal)
         money(deal.buy), LABEL[deal.kind], money(deal.sellAt), extra, money(deal.profit)))
 end
 
+-- Flips.lastRead: how the latest browse event was read { event, ok, count, gen, at }; Scan checks it.
 function Flips.OnBrowseResults(event, added)
+    Flips.lastRead = { event = event, ok = false, count = 0, at = time and time() or 0 }
     local ok, results
     if event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and type(added) == "table" then
         ok, results = true, added -- only the new page, not the whole list again
@@ -266,6 +268,12 @@ function Flips.OnBrowseResults(event, added)
     if event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and not handoff then Flips.ResetScan() end
     local deals, skipped = Flips.Check(results)
     Flips.lastResultsAt = time and time() or nil
+    Flips.lastRead.ok, Flips.lastRead.gen = true, Flips.gen
+    Flips.lastRead.count = type(results) == "table" and #results or 0
+    local r1 = type(results) == "table" and results[1]
+    local k1 = type(r1) == "table" and type(r1.itemKey) == "table" and r1.itemKey or {}
+    Flips.lastRead.sig = string.format("%d:%s:%s", Flips.lastRead.count, tostring(k1.itemID),
+        tostring(type(r1) == "table" and r1.minPrice)) -- to spot a repeated page
     local parts = {}
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)

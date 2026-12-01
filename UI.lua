@@ -369,7 +369,7 @@ local function build()
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
         if wait >= 30 then -- ages out depth, other sellers' prices and time left
-            if current == "Buy" or current == "Overview" then pending.buy = true end
+            if current == "Buy" or current == "Overview" then pending.buy = true end -- also scan progress
             if current == "Auctions" then pending.owned = true end
         end
         if wait >= 0.25 and next(pending) and needsRedraw() then

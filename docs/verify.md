@@ -347,4 +347,10 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 4. Close the AH mid-scan: chat says `Scan stopped (AH closed)`.
 5. If step 1 says `Cannot confirm the AH Browse tab` or `refused`, report it with
    `/dump AuctionHouseFrame.displayMode == AuctionHouseFrameDisplayMode.Buy`.
+6. Event order and ownership: with `/fireforever debug log` after a scan, report the `flips: N results` lines
+   (page 1 from `..._UPDATED`, later pages from `..._ADDED` with only the new rows) and any `scan: ... ignored`
+   lines. During a scan, type a search in the AH box and press Enter: chat must say
+   `Scan stopped (another search replaced the scan)`.
+7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
+   `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
 
