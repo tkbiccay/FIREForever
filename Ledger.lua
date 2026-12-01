@@ -119,8 +119,8 @@ function Ledger.Report(db, fromT, toT)
     return r
 end
 
--- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.
-function Ledger.OpenLots(db)
+-- Unsold purchase lots per item name, oldest first, after FIFO sales; and the itemID seen per name.
+local function openByName(db)
     local lots, ids = {}, {}
     for _, e in ipairs(ordered(db.ledger.events)) do
         lots[e.item] = lots[e.item] or {}
@@ -132,6 +132,35 @@ function Ledger.OpenLots(db)
             consume(lots[e.item], e.qty)
         end
     end
+    return lots, ids
+end
+
+-- Unsold lots keyed by itemID: { [itemID] = { { qty, cost }, ... } }, oldest first. Names with no
+-- recorded itemID are left out (they cannot be matched to an auction).
+function Ledger.LotsByID(db)
+    local lots, ids = openByName(db)
+    local out = {}
+    for item, l in pairs(lots) do
+        local id = ids[item]
+        if id and l[1] then out[id] = l end
+    end
+    return out
+end
+
+-- Cost per unit of the next `qty` units sold from these lots under FIFO, rounded up so a loss is never
+-- hidden, and how many units that covers. nil if no recorded purchase is left. Does not change `lots`.
+function Ledger.UnitCost(lots, qty)
+    if type(lots) ~= "table" or not lots[1] or type(qty) ~= "number" or qty < 1 then return nil end
+    local copy = {}
+    for i, l in ipairs(lots) do copy[i] = { qty = l.qty, cost = l.cost } end
+    local matched, cost = consume(copy, qty)
+    if matched == 0 then return nil end
+    return math.ceil(cost / matched), matched
+end
+
+-- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.
+function Ledger.OpenLots(db)
+    local lots, ids = openByName(db)
     local out = {}
     for item, l in pairs(lots) do
         local qty, cost = 0, 0

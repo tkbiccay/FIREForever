@@ -5,8 +5,11 @@
 - Auctions view (new tab): your active auctions from the AH Auctions tab, undercut ones first. Click a row
   (AH open): Auctionator searches it, and once its listings load you get `Repost at X` (1c under the
   cheapest other seller), `Let expire, vendor` (undercutting would net no more than a vendor pays) or
-  `Lowest: keep`. Expiring under 2 h shows amber. Commodities only; gear rows show without advice. Read-only:
+  `Lowest: keep`, or `Repost at X (loss)` when the repost nets less than you paid (FIFO cost from the
+  ledger, rounded up). Expiring under 2 h shows amber (seconds, or the time-left band if that is all the
+  client sends). Commodities only; gear rows show without advice. Read-only:
   you cancel and repost. Engine: `Deals.Repost`; adapter: `Owned.lua`.
+- `Ledger.LotsByID` and `Ledger.UnitCost` (FIFO cost of the next units sold, read-only).
 - `Depth.ReadCommodity` and `Handoff.Search` extracted so Depth/Buy and Auctions share one code path.
 - Selftest `owned` line: raw fields of your first auction, to confirm the API shape.
 

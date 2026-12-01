@@ -14,10 +14,13 @@ ns = ns or {}
 local Owned = {}
 ns.Owned = Owned
 
-Owned.list = {}       -- { { itemID, qty, unit, timeLeft (seconds or nil) } }, active auctions only
+Owned.list = {}       -- { { itemID, qty, unit, timeLeft (seconds or nil), band } }, active auctions only
 Owned.market = {}     -- [itemID] = { cheapest (nil: nobody else), at, partial }
 Owned.readAt = nil    -- when the list was last read
 Owned.SOON = 2 * 3600 -- under this many seconds left counts as expiring soon
+-- Time-left band when no seconds are given (retail Enum.AuctionHouseTimeLeftBand; unverified on
+-- Forever, check 15): 0 under 30 min, 1 under 2 h, 2 under 12 h, 3 more.
+Owned.BAND = { [0] = "<30m", [1] = "<2h", [2] = "<12h", [3] = ">12h" }
 
 local function fn(t, name)
     return type(t) == "table" and type(t[name]) == "function"
@@ -40,6 +43,7 @@ local function parse(info)
     if not itemID or not qty or qty < 1 then return nil, "no item or quantity" end
     if not unit or unit <= 0 then return nil, "no buyout" end
     return { itemID = itemID, qty = qty, unit = unit, timeLeft = tonumber(info.timeLeftSeconds),
+        band = tonumber(info.timeLeft),
         commodity = type(key) == "table" and (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 }
 end
 
@@ -92,15 +96,21 @@ function Owned.OnListings(itemID, listings, ownUnknown, full)
     ns.Changed("owned")
 end
 
--- Rows for the Auctions view, advice first (undercut, then floor, then the rest), each with
--- { itemID, qty, unit, timeLeft, soon, advice = Deals.Repost result or nil, why }.
-local RANK = { undercut = 1, floor = 2, lowest = 4 }
+-- Rows for the Auctions view, advice first (undercut, loss, floor, then the rest), each with
+-- { itemID, qty, unit, timeLeft, band, soon, cost, advice = Deals.Repost result or nil, why }.
+local RANK = { undercut = 1, loss = 2, floor = 3, lowest = 5 }
 function Owned.Rows()
     local now, fresh = time and time() or 0, ns.Depth.FRESH_SECONDS
+    local lots = (ns.db and ns.db.ledger) and ns.Ledger.LotsByID(ns.db) or {}
+    -- Cost per unit over all your listed units of an item, so two auctions of it share one FIFO rate.
+    local listed, cost = {}, {}
+    for _, a in ipairs(Owned.list) do listed[a.itemID] = (listed[a.itemID] or 0) + a.qty end
+    for id, qty in pairs(listed) do cost[id] = ns.Ledger.UnitCost(lots[id], qty) end
     local rows = {}
     for _, a in ipairs(Owned.list) do
-        local r = { itemID = a.itemID, qty = a.qty, unit = a.unit, timeLeft = a.timeLeft,
-            soon = a.timeLeft and a.timeLeft < Owned.SOON }
+        local r = { itemID = a.itemID, qty = a.qty, unit = a.unit, timeLeft = a.timeLeft, band = a.band,
+            cost = cost[a.itemID] }
+        if a.timeLeft then r.soon = a.timeLeft < Owned.SOON else r.soon = a.band ~= nil and a.band <= 1 end
         local m = Owned.market[a.itemID]
         if not a.commodity then
             r.why = "gear: not compared yet"
@@ -109,10 +119,10 @@ function Owned.Rows()
         elseif m.unknown then
             r.why = "cannot tell your units apart"
         else
-            r.advice, r.why = ns.Deals.Repost(a.unit, m.cheapest, (ns.Prices.Vendor(a.itemID)))
+            r.advice, r.why = ns.Deals.Repost(a.unit, m.cheapest, (ns.Prices.Vendor(a.itemID)), r.cost)
             if r.advice and m.partial then r.partial = true end
         end
-        r.rank = r.advice and RANK[r.advice.action] or 3
+        r.rank = r.advice and RANK[r.advice.action] or 4
         rows[#rows + 1] = r
     end
     table.sort(rows, function(x, y)

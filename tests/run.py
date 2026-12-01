@@ -1817,6 +1817,66 @@ def test_selftest_reports_owned_auction_shape():
             "timeLeftSeconds=3000 timeLeft=nil status=0") in report, report
 
 
+def test_deals_repost_flags_a_loss_against_cost():
+    D = deals_lua()
+    r = D.Repost(1000, 900, 50, 870)              # 899 nets 855 < 870 paid
+    assert (r.action, r.price, r.net, r.loss) == ("loss", 899, 855, 15)
+    assert D.Repost(1000, 900, 50, 855).action == "undercut"   # exactly break-even is not a loss
+    assert D.Repost(1000, 60, 57, 9999).action == "floor"      # vendor still beats a lossy repost
+    assert D.Repost(1000, 1200, 50, 9999).action == "lowest"   # keeping is not judged here
+
+
+def test_ledger_unit_cost_is_fifo_and_read_only():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Cloth", itemID=7, qty=10, gross=1000)    # 100 each
+    add(id="b2", t=2, kind="buy", item="Cloth", itemID=7, qty=10, gross=2000)    # 200 each
+    add(id="s1", t=3, kind="sell", item="Cloth", itemID=7, qty=4, gross=900)
+    add(id="b3", t=4, kind="buy", item="NoID", qty=1, gross=5)
+    lots = L.LotsByID(db)
+    assert lots[7] is not None and len([k for k in lots]) == 1             # name without itemID left out
+    assert L.UnitCost(lots[7], 6) == (100, 6)                               # 6 left at 100
+    assert L.UnitCost(lots[7], 8) == (125, 8)                               # 6x100 + 2x200 = 1000 / 8
+    assert L.UnitCost(lots[7], 7) == (115, 7)                               # 800 / 7 = 114.3 -> 115 (up)
+    assert L.UnitCost(lots[7], 99) == (163, 16)                             # only 16 held: 2600 / 16 = 162.5 -> 163
+    assert L.UnitCost(lots[7], 6) == (100, 6)                               # lots unchanged by the calls
+    assert L.UnitCost(None, 1) is None and L.UnitCost(lots[7], 0) is None
+
+
+def test_owned_loss_advice_uses_recorded_cost():
+    lua, ns = owned_client()
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=10,
+                                              gross=2900)))   # 290 each; 279 nets 266
+    lua.globals().STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    r = [r for r in ns.Owned.Rows().values() if r.itemID == 100][0]
+    assert r.cost == 290 and (r.advice.action, r.advice.loss) == ("loss", 24)
+    lua.execute("""local f = C_AuctionHouse.GetOwnedAuctions
+      C_AuctionHouse.GetOwnedAuctions = function() local t = f()
+        t[#t + 1] = { itemKey = { itemID = 100, itemLevel = 0 }, quantity = 5, buyoutAmount = 310, status = 0 }
+        return t end""")
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b2", t=2, kind="buy", item="Thing", itemID=100, qty=5,
+                                              gross=2000)))   # 400 each
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    costs = {r.cost for r in ns.Owned.Rows().values() if r.itemID == 100}
+    assert costs == {327}, costs                               # (2900 + 2000) / 15 = 326.7 -> 327, both rows
+    ns.UI.Show("Auctions")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    assert "Repost at 2s 79c (loss)" in texts
+
+
+def test_owned_time_band_when_no_seconds():
+    lua, ns = flips_client("{}")
+    lua.execute("""C_AuctionHouse.GetOwnedAuctions = function() return {
+      { itemKey = { itemID = 100 }, quantity = 1, buyoutAmount = 10, timeLeft = 1 },
+      { itemKey = { itemID = 101 }, quantity = 1, buyoutAmount = 10, timeLeft = 3 },
+      { itemKey = { itemID = 102 }, quantity = 1, buyoutAmount = 10 } } end""")
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    rows = {r.itemID: r for r in ns.Owned.Rows().values()}
+    assert rows[100].soon and not rows[101].soon and not rows[102].soon
+    ns.UI.Show("Auctions")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    assert "<2h" in texts and ">12h" in texts and "?" in texts
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
