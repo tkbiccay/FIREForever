@@ -45,7 +45,7 @@ function Flips.Add(deal, seenAt)
     deal.key, deal.seenAt = key, seenAt or (time and time() or nil)
     local known = Flips.found[key]
     if not known then Flips.order[#Flips.order + 1] = key end
-    local same = known and known.buy == deal.buy and known.sellAt == deal.sellAt
+    local same = known and known.buy == deal.buy and known.sellAt == deal.sellAt and known.source == deal.source
     if same then deal.depth = known.depth end -- same price and target: live depth still applies
     Flips.found[key] = deal
     return not same
@@ -65,12 +65,13 @@ end
 -- History.Stats per item, reused while the day and the day's low are unchanged (browse events
 -- repeat the same rows many times).
 local statsCache = {}
+Flips.statsGen = 0 -- bumped when Auctionator's history is re-read
 function Flips.StatsFor(db, itemID, today, low)
     if not (db and db.prices) then return nil end
     local c = statsCache[itemID]
-    if c and c.day == today and c.low == low then return c.stats end
+    if c and c.day == today and c.low == low and c.gen == Flips.statsGen then return c.stats end
     local stats = ns.History.Stats(db, itemID, today, ns.AtrDB and ns.AtrDB.Points(itemID))
-    statsCache[itemID] = { day = today, low = low, stats = stats }
+    statsCache[itemID] = { day = today, low = low, stats = stats, gen = Flips.statsGen }
     return stats
 end
 
@@ -108,14 +109,21 @@ end
 -- Evaluate one observed listing (itemID at minPrice). Appends new/changed deals to `deals`.
 -- Returns the skip reason (nil when a deal was found) and whether the vendor check still waits for
 -- item data. seenAt: when the listing was observed (default now).
-function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey)
+-- source: where the price came from when not a live AH search ("Auctionator, N day(s) old"), nil when live.
+-- noVendor: skip the vendor check (item not cached; asking would send a server request).
+function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey, source, noVendor)
     local db, minProfit = ns.db, Flips.MinProfit()
-    local vendor, venWhy = ns.Prices.Vendor(itemID)
+    local vendor, venWhy
+    if noVendor then
+        venWhy = "item not cached"
+    else
+        vendor, venWhy = ns.Prices.Vendor(itemID)
+    end
     local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, minProfit)
     vWhy = (not vendor and venWhy) or vWhy
     if profit then
         if Flips.Add({ kind = "vendor", itemID = itemID, buy = minPrice, sellAt = vendor,
-            profit = profit, listed = listed, itemKey = itemKey }, seenAt) then
+            profit = profit, listed = listed, itemKey = itemKey, source = source }, seenAt) then
             deals[#deals + 1] = Flips.found["vendor:" .. itemID]
         end
     elseif venWhy ~= "item not cached" then
@@ -125,7 +133,7 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey)
     local rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
     if rProfit and not profit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
-            profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey }, seenAt) then
+            profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
         end
     else

@@ -86,8 +86,8 @@ function Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
     local ah = not e.bound and ns.Prices.Auction(e.itemID) or nil
     local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
     local vendor = ns.Prices.Vendor(e.itemID)
-    -- Hold advice compares AH search observations with each other only (History); Auctionator
-    -- prices are not mixed into that series (their unit may differ, see verify check 10).
+    -- Hold advice uses our AH-search lows merged with Auctionator's daily lows (both per item: check 10).
+    -- The lower price per day is kept, which makes Hold advice conservative.
     local median, recentLow
     local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today, ns.AtrDB.Points(e.itemID))
     if stats and stats.days >= ns.Flips.MIN_DAYS then

@@ -29,7 +29,10 @@ function AtrDB.Table()
     if type(a) ~= "table" or type(db) ~= "table" then return nil, "Auctionator not loaded" end
     local state = rawget(a, "State")
     local realm = type(state) == "table" and state.CurrentRealm or nil
-    if realm ~= nil and type(db[realm]) == "table" then return db[realm] end
+    if realm ~= nil then
+        if type(db[realm]) == "table" then return db[realm] end
+        return nil, "no Auctionator prices for this realm yet (scan in Auctionator)"
+    end
     local found
     for k, v in pairs(db) do
         if k ~= "__dbversion" and type(v) == "table" then
@@ -48,7 +51,8 @@ local function ourDay(atrDay)
     local day0 = type(c) == "table" and tonumber(c.SCAN_DAY_0)
     local n = tonumber(atrDay)
     if not (day0 and n) then return nil end
-    return math.floor((n * 86400 + day0) / 86400)
+    -- day0 is local midnight; local noon of that day falls in the same UTC day in every timezone.
+    return math.floor((n * 86400 + day0 + 43200) / 86400)
 end
 AtrDB.OurDay = ourDay
 
@@ -68,37 +72,83 @@ end
 
 -- Read every plain-item entry in chunks and evaluate it as a deal: Auctionator's current lowest
 -- price is the buy price, tagged with its age. These are leads from Auctionator's last scan; live
--- depth (a click) confirms them before anything enters the buy plan.
-local frame, ids, pos, token = nil, nil, 0, 0
+-- depth (a click) confirms them before anything enters the buy plan. A deal found live (by an AH
+-- search in the last 15 minutes) is left alone: cached data never overrides it.
+AtrDB.LIVE_SECONDS = 900
+local frame, ids, pos, token, reads = nil, nil, 0, 0, 0
+local seenKeys, prevKeys, uncached = {}, {}, 0
+
+local function liveDeal(id, now)
+    for _, kind in ipairs({ "vendor", "relist" }) do
+        local d = ns.Flips.found[kind .. ":" .. id]
+        if d and not d.source and d.seenAt and now - d.seenAt <= AtrDB.LIVE_SECONDS then return true end
+    end
+    return false
+end
 
 local function finish()
     frame:SetScript("OnUpdate", nil)
+    -- Leads from the previous read that did not come back are gone (sold, stale or no longer a deal),
+    -- unless they have been confirmed with live depth since.
+    local dropped = 0
+    for key in pairs(prevKeys) do
+        local d = ns.Flips.found[key]
+        if d and d.source and not seenKeys[key] and not (ns.Depth and ns.Depth.Fresh(d)) then
+            ns.Flips.Remove(key)
+            dropped = dropped + 1
+        end
+    end
+    prevKeys = seenKeys
     AtrDB.status, AtrDB.readAt = "read", time and time() or 0
-    ns.Log("atrdb: read %d items, %d deals from Auctionator's last scan", #ids, AtrDB.found)
-    if AtrDB.found > 0 then
+    ns.Log("atrdb: read %d items, %d deals from Auctionator's last scan, %d old leads dropped, %d not cached "
+        .. "(vendor check skipped)", #ids, AtrDB.found, dropped, uncached)
+    if reads == 1 and AtrDB.found > 0 then -- only after the login read; later reads just log
         ns.Print(string.format("%d deals from Auctionator's last scan. Open Buy to see them.", AtrDB.found))
     end
     ns.Changed("buy")
 end
 
-local function step(my)
-    if my ~= token then return end
-    local today, deals = ns.Flips.Today(), {}
-    local now = time and time() or 0
+local function cached(id)
+    local f = C_Item and C_Item.IsItemDataCachedByID
+    if type(f) ~= "function" then return true end
+    local ok, yes = pcall(f, id)
+    return ok and yes and true or false
+end
+
+local function chunk()
+    local today, now = ns.Flips.Today(), time and time() or 0
     for i = pos + 1, math.min(#ids, pos + AtrDB.CHUNK) do
         local id = ids[i]
         local price = ns.Prices.Auction(id)
         local age = price and ns.Prices.AuctionAge(id)
-        if price and age and age <= ns.Setting("staleDays") then
-            local before = #deals
-            ns.Flips.Evaluate(id, price, nil, today, deals, now - age * 86400)
-            for j = before + 1, #deals do
-                deals[j].source = string.format("Auctionator, %d day(s) old", age)
+        if price and age and age <= ns.Setting("staleDays") and not liveDeal(id, now) then
+            local isCached = cached(id)
+            if not isCached then uncached = uncached + 1 end
+            local deals = {}
+            ns.Flips.Evaluate(id, price, nil, today, deals, now - age * 86400, nil,
+                string.format("Auctionator, %d day(s) old", age), not isCached)
+            for _, kind in ipairs({ "vendor", "relist" }) do
+                if ns.Flips.found[kind .. ":" .. id] then seenKeys[kind .. ":" .. id] = true end
             end
+            AtrDB.found = AtrDB.found + #deals
         end
     end
-    AtrDB.found = AtrDB.found + #deals
-    pos = pos + AtrDB.CHUNK
+end
+
+local function step(my)
+    if my ~= token then return end
+    local from = pos
+    pos = pos + AtrDB.CHUNK -- advance first: an error cannot repeat on the same items every frame
+    local save = pos
+    pos = from
+    local ok, err = pcall(chunk)
+    pos = save
+    if not ok then
+        frame:SetScript("OnUpdate", nil)
+        AtrDB.status = "stopped: " .. tostring(err)
+        ns.Log("atrdb: read stopped by an error: %s", tostring(err))
+        return
+    end
     if pos >= #ids then finish() end
 end
 
@@ -109,13 +159,14 @@ function AtrDB.Read()
         ns.Log("atrdb: %s", why)
         return
     end
-    ids, pos, AtrDB.found = {}, 0, 0
+    ids, pos, AtrDB.found, uncached, seenKeys = {}, 0, 0, 0, {}
     for k in pairs(t) do
         local id = type(k) == "string" and k:match("^%d+$") and tonumber(k) or (type(k) == "number" and k)
         if id then ids[#ids + 1] = id end
     end
     table.sort(ids)
-    token = token + 1
+    token, reads = token + 1, reads + 1
+    ns.Flips.statsGen = (ns.Flips.statsGen or 0) + 1
     local my = token
     AtrDB.status = "reading"
     frame = frame or CreateFrame("Frame")

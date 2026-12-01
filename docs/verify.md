@@ -363,3 +363,4 @@ Full restart (new file). After login (no AH needed):
 2. Buy tab: rows found this way say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the AH:
    live depth confirms or drops it.
 3. Market tab / a Relist row: days of data now include Auctionator's history.
+4. `/dump Auctionator.State.CurrentRealm` prints your realm name (FIREForever uses it to pick the table).

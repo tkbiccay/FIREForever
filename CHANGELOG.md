@@ -7,6 +7,10 @@
   setting, 400 per frame, re-read when Auctionator updates), marked with their age and planned only after live
   depth; price stats merge Auctionator's daily lows with our own (lower per day), so Relist, Hold and Portfolio
   start with Auctionator's history. KorwinEconomy and TradeSkillMaster installed copies reviewed.
+  Independent review applied: the Auctionator label is kept on every re-read and dropped when a live search
+  finds the deal; leads that vanish are removed (not ones confirmed with live depth); cached data never
+  overrides a live deal; days convert at local noon (correct east of UTC); uncached items skip the vendor
+  check instead of flooding item requests; an error stops the read with a status; chat only after login.
 - One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
   AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
   - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;
