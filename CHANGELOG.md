@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Vendor sales in the ledger: selling AH-bought stock to a merchant is recorded as a sale (fee 0) when one
+  item leaves the bags and money rises by exactly its vendor value; buybacks in the same visit undo it;
+  repairs and worthless items do not block it; anything that does not match exactly is logged, not
+  recorded. Items with no recorded purchase are not added. Realised profit and held stock now include
+  vendor flips (check 20). `Ledger.MatchVendorSale` (pure), `Ledger.Remove`.
+
 - One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
   AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
   - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;

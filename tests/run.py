@@ -797,7 +797,7 @@ def test_gold_change_needs_a_balance_from_about_a_week_ago():
 def test_merchant_without_api_is_logged_not_fatal():
     lua, ns = ui_client()
     lua.globals().STUB.FireEvent("MERCHANT_SHOW")
-    assert "merchant API missing" in log_lines(ns)[-1]
+    assert any("merchant API missing" in l for l in log_lines(ns))
 
 
 def test_migration_from_v1_keeps_data_and_adds_tables():
@@ -2630,6 +2630,94 @@ def test_tab_unknown_falls_back_to_manual_searches():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # the player's own empty search
     ns.UI.Show("Overview")
     assert "Scan the auction house" not in overview_texts(lua, ns)
+
+
+def test_ledger_match_vendor_sale():
+    lua, L, db, add = ledger_lua()
+    price = lambda i: {7: 25, 8: 10}.get(i)
+    M = lambda b, a, d: L.MatchVendorSale(lua.table_from(b), lua.table_from(a), d, price)
+    r = M({7: 5, 8: 2}, {7: 3, 8: 2}, 50)
+    assert (r.itemID, r.qty, r.gross, r.back) == (7, 2, 50, None)
+    r = M({7: 3}, {7: 5}, -50)
+    assert (r.itemID, r.qty, r.back) == (7, 2, True)
+    assert M({7: 5}, {}, 125).qty == 5                                      # whole stack sold
+    assert M({7: 5, 8: 2}, {7: 4, 8: 1}, 35) == (None, "several items changed")
+    assert M({7: 5}, {7: 4}, 24) == (None, "money does not match")
+    assert M({9: 5}, {9: 4}, 1) == (None, "no vendor price")
+    assert M({7: 5}, {7: 5}, 10) == (None, "no item changed")
+
+
+VENDOR = """
+MONEY = 100000
+GetMoney = function() return MONEY end
+BAG = { [1] = { 100, 6 }, [2] = { 5, 4 } }
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 2 end return 0 end,
+  GetContainerItemID = function(bag, slot) local b = BAG[slot] return b and b[1] end,
+  GetContainerItemInfo = function(bag, slot)
+    local b = BAG[slot] if not b then return nil end
+    return { stackCount = b[2], isBound = false, isLocked = false } end,
+}
+"""
+
+
+def vendor_client():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + VENDOR)
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=6, gross=600)))
+    g.STUB.FireEvent("MERCHANT_SHOW")
+    return lua, ns, g
+
+
+def sells(ns):
+    return [e for e in ns.db.ledger.events.values() if e.kind == "sell"]
+
+
+def test_vendor_sale_of_bought_stock_is_recorded():
+    lua, ns, g = vendor_client()
+    lua.execute("BAG[1] = { 100, 2 }")                            # sold 4 Thing (vendor 2s 50c each)
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # bags first: wait for the money
+    assert sells(ns) == []
+    lua.execute("MONEY = MONEY + 1000")
+    g.STUB.FireEvent("PLAYER_MONEY")
+    s = sells(ns)
+    assert len(s) == 1 and (s[0].item, s[0].qty, s[0].gross, s[0].fee) == ("Thing", 4, 1000, 0)
+    r = ns.Ledger.Report(ns.db)
+    assert (r.units, r.profit) == (4, 1000 - 400)
+
+
+def test_vendor_buyback_repair_and_unrecorded_items():
+    lua, ns, g = vendor_client()
+    lua.execute("MONEY = MONEY - 5000")                            # repair: money only, down
+    g.STUB.FireEvent("PLAYER_MONEY")
+    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert len(sells(ns)) == 1                                     # matched despite the repair before it
+    lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 250")         # bought back
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert sells(ns) == [] and any("buyback" in l for l in log_lines(ns))
+    lua.execute("BAG[2] = nil MONEY = MONEY + 0")                  # junk (vendor 0): not attributed
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 499")         # off by 1c: not recorded
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert sells(ns) == [] and any("money does not match" in l for l in log_lines(ns))
+    g.STUB.FireEvent("MERCHANT_CLOSED")
+    lua.execute("BAG[1] = { 100, 1 } MONEY = MONEY + 750")         # merchant closed: nothing recorded
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert sells(ns) == []
+
+
+def test_vendor_sale_without_recorded_purchase_is_not_recorded():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + VENDOR)
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("MERCHANT_SHOW")
+    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert sells(ns) == [] and any("no recorded purchase" in l for l in log_lines(ns))
 
 
 def main():

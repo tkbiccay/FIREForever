@@ -354,3 +354,12 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
    `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
 
+## 20. Vendor sales in the ledger
+
+1. Buy a vendor flip on the AH and collect it from the mail (it is in the ledger as a purchase).
+2. Sell it to a merchant. `/fireforever debug log` shows `vendor: sold N x <item> for X: recorded`, and Reports
+   shows the sale with its profit (vendor price minus what you paid).
+3. Buy it back from the merchant's buyback tab: the log says `buyback ... sale removed`.
+4. Selling something you did not buy on the AH logs `no recorded purchase: not in the ledger`. Repairing at
+   the merchant first must not stop step 2 from being recorded. Report any `change not recorded (...)` line.
+

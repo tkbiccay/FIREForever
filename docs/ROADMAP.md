@@ -27,7 +27,7 @@ Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` no
    feeding the existing coverage and deal logic. Needs a verify check.
 3. [ ] **Post queue.** One list of what to post: bought flips priced at the plan's target, other stock from
    Sell advice; quantity and duration recommended; clicking hands it to the sell slot as today.
-4. [ ] **Ledger integrity (was 6).** Expired/cancelled auctions, returned stock, deposits, vendor sales:
+4. [~] **Ledger integrity (was 6).** Vendor sales recorded (check 20). Still open: Expired/cancelled auctions, returned stock, deposits, vendor sales:
    real net profit per cycle.
 5. [ ] **Learn (was 9).** Outlier-resistant fair value; time to sell and sell-through from the ledger
    tune buy thresholds and the relist cap.
