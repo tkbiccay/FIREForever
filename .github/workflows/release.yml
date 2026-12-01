@@ -1,0 +1,32 @@
+name: release
+
+# When main carries a version (FIREForever.toc "## Version:") that has no tag yet, tag it and publish a
+# GitHub release with that version's CHANGELOG section. These tags are the rollback points (docs/RELEASE.md).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^## Version: *//p' FIREForever.toc | tr -d '\r')
+          echo "version: $v"
+          case "$v" in ''|*[!0-9.]*) echo "no valid version"; exit 0;; esac
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "v$v already tagged"; exit 0; fi
+          awk -v h="## $v" 'index($0, h) == 1 {on = 1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$v" -m "FIREForever $v"
+          git push origin "v$v"
+          gh release create "v$v" --title "FIREForever $v" --notes-file notes.md --prerelease
