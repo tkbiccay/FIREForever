@@ -1240,7 +1240,7 @@ def test_sell_click_puts_the_item_in_the_ah_sell_slot():
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     assert "sell it to any vendor" in ns.Handoff.Sell(vendor) and g.POSTED is None
     msg = ns.Handoff.Sell(ah)
-    assert g.POSTED == "0:1" and "in the AH sell slot" in msg and "press Post" in msg
+    assert g.POSTED == "0:1" and "in the AH sell slot" in msg and "price to post follows" in msg
     assert "Suggested 12s 34c each (11s 73c after the cut)" in msg
 
 
@@ -2735,6 +2735,160 @@ def test_tab_unknown_falls_back_to_manual_searches():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # the player's own empty search
     ns.UI.Show("Overview")
     assert "Scan the auction house" not in overview_texts(lua, ns)
+
+
+
+
+def post_client(rows):
+    """rows: Lua list of listings used for whichever item is in the AH row."""
+    lua, ns, g = handoff_client(SELL_SLOT + """
+        C_AuctionHouse = C_AuctionHouse or {}
+        ROWS = """ + rows + """
+        C_AuctionHouse.GetNumCommoditySearchResults = function(id) return #ROWS end
+        C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ROWS[i] end
+        C_AuctionHouse.HasFullCommoditySearchResults = function() return true end""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ah, _ = sell_rows(ns)
+    return lua, ns, g, ah
+
+
+
+
+
+
+
+
+def post_client(rows, full="true"):
+    """rows: Lua list of listings used for whichever item is in the AH row."""
+    lua, ns, g = handoff_client(SELL_SLOT + """
+        C_AuctionHouse = C_AuctionHouse or {}
+        ROWS = """ + rows + """
+        FULL = """ + full + """
+        C_AuctionHouse.GetNumCommoditySearchResults = function(id) if ROWS == 'throw' then error('x') end return #ROWS end
+        C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ROWS[i] end
+        C_AuctionHouse.HasFullCommoditySearchResults = function() return FULL end""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ah, _ = sell_rows(ns)
+    return lua, ns, g, ah
+
+
+def posted(lua, ns, g, ah):
+    ns.Handoff.Sell(ah)
+    before = len(printed(lua))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    out = printed(lua)
+    return out[-1] if len(out) > before else None
+
+
+def test_post_price_follows_live_listings_after_handoff():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    msg = posted(lua, ns, g, ah)
+    assert "POST at 9s 99c each (1c under the cheapest other seller), 24h (provisional)" in msg, msg
+    assert "before the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    assert printed(lua)[-1] == msg                                 # said once
+
+
+
+
+def test_post_price_review_for_loss_or_below_target():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b", t=1, kind="buy", item="Thing", itemID=ah.itemID, qty=1,
+                                             gross=2000)))
+    msg = posted(lua, ns, g, ah)
+    assert msg.startswith("FIREForever: Thing: REVIEW") or "REVIEW" in msg
+    assert "Below your estimated cost by" in msg and "POST at" not in msg
+
+
+def test_post_advice_is_dropped_when_context_changes():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert not ns.Handoff.Posting(ah.itemID)
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ns.Handoff.Sell(ah)
+    lua.execute("local f = C_Container.GetContainerItemID C_Container.GetContainerItemID = function() return 999 end")
+    before = len(printed(lua))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    assert len(printed(lua)) == before and not ns.Handoff.Posting(ah.itemID)   # slot changed: silent
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    g.STUB.Slash("/fireforever", "keep " + str(ah.itemID))
+    before = len(printed(lua))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    assert not any("POST" in l for l in printed(lua)[before:])     # now protected: no advice
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function() end } } }")
+    ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
+    assert not ns.Handoff.Posting(ah.itemID)                       # another search replaced the listings
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    lua.execute("time = function() return 1000000 + 121 end")
+    assert not ns.Handoff.Posting(ah.itemID)
+
+
+def test_deals_post_price():
+    D = deals_lua()
+    r = D.PostPrice(300, True, 400, 50, None, None)
+    assert (r.action, r.unit, r.net, r.basis) == ("post", 299, 284, "undercut")    # floor(299 x 0.95)
+    r = D.PostPrice(300, False, 400, 50, None, None)
+    assert (r.action, r.basis) == ("estimate", "undercut")         # cheapest seen so far: provisional
+    assert D.PostPrice(None, True, 400, 50, None, None).basis == "no competition"
+    assert D.PostPrice(None, False, 400, 50, None, None).action == "estimate"
+    assert D.PostPrice(60, True, 400, 57, None, None).action == "vendor"           # 59 -> at least 56 <= 57
+    assert D.PostPrice(60, False, 400, 57, None, None).action == "estimate"        # no vendor verdict on partial data
+    assert D.PostPrice(1, True, 400, 5, None, None).action == "vendor"
+    assert D.PostPrice(1, False, 400, 5, None, None) == (None, "cannot undercut a 1c listing")
+    assert D.PostPrice(1, True, 400, None, None, None) == (None, "cannot undercut a 1c listing")
+    for bad in (0, -5, float("nan"), "x"):
+        assert D.PostPrice(bad, True, 400, 50, None, None) == (None, "bad listing price"), bad
+    r = D.PostPrice(12, True, 400, 1, 11, None)                    # check 11: 17 x 11c nets 178c < 187c
+    assert (r.action, r.unit, r.net, r.loss) == ("review", 11, 10, 1)              # 10c each is the safe floor
+    r = D.PostPrice(300, True, 400, 50, None, 350)
+    assert (r.action, r.belowTarget) == ("review", 350)
+    assert D.PostPrice(None, True, None, 50, None, None) == (None, "no price")
+
+
+def test_post_price_incomplete_and_unknown_listings_are_not_confident():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }", "false")
+    msg = posted(lua, ns, g, ah)
+    assert "PROVISIONAL 9s 99c each (1c under the cheapest seller seen so far)" in msg and "POST at" not in msg
+    assert ns.Handoff.Posting(ah.itemID)                           # still waiting for a complete read
+    lua.execute("FULL = true")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    msg = printed(lua)[-1]
+    assert "POST at 9s 99c each (1c under the cheapest other seller)" in msg and "Cost unknown." in msg
+    assert not ns.Handoff.Posting(ah.itemID)
+    lua, ns, g, ah = post_client("{}", "false")
+    assert "PROVISIONAL" in posted(lua, ns, g, ah)
+    lua, ns, g, ah = post_client("'throw'")
+    assert "PROVISIONAL" in posted(lua, ns, g, ah)
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5 } }")
+    msg = posted(lua, ns, g, ah)
+    assert "no price is given" in msg and "suggested" not in msg
+    lua, ns, g, ah = post_client("{ { unitPrice = 1, quantity = 5, numOwnerItems = 0 } }")
+    assert "do not post" in posted(lua, ns, g, ah)
+
+
+def test_post_advice_needs_the_item_still_selected():
+    for setup in ("LOCKED = {}",                                   # released from the sell frame
+                  "local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) "
+                  "local i = f(b, s) if i then i.isBound = true end return i end",
+                  "local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) "
+                  "local i = f(b, s) if i then i.isLocked = nil end return i end",
+                  "AuctionHouseFrameDisplayMode = { Buy = {}, CommoditiesSell = {}, ItemSell = {} } "
+                  "AuctionHouseFrame.displayMode = AuctionHouseFrameDisplayMode.Buy"):
+        lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+        ns.Handoff.Sell(ah)
+        lua.execute(setup)
+        before = len(printed(lua))
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+        assert len(printed(lua)) == before and not ns.Handoff.Posting(ah.itemID), setup
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    lua.execute("AuctionHouseFrameDisplayMode = { Buy = {}, CommoditiesSell = {}, ItemSell = {} } "
+                "AuctionHouseFrame.displayMode = AuctionHouseFrameDisplayMode.CommoditiesSell")
+    assert "POST at" in posted(lua, ns, g, ah)                     # sell tab confirmed: advice given
 
 
 def main():

@@ -27,7 +27,7 @@ Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` no
    feeding the existing coverage and deal logic. Needs a verify check.
 2b. [v] **Auctionator's price table (v0.11.0, check 19).** Deals at login without a scan; Auctionator's
    daily lows merged into history. Read-only, owner-approved.
-3. [ ] **Post queue.** One list of what to post: bought flips priced at the plan's target, other stock from
+3. [v] **Post queue (v0.12.0, check 20): Sell tab is the queue; per-unit post price from live listings, review below cost or plan target; 24h provisional.** Remaining: One list of what to post: bought flips priced at the plan's target, other stock from
    Sell advice; quantity and duration recommended; clicking hands it to the sell slot as today.
 4. [ ] **Ledger integrity (was 6).** Expired/cancelled auctions, returned stock, deposits, vendor sales:
    real net profit per cycle.

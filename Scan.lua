@@ -143,6 +143,7 @@ function Scan.Start()
             msg = "The AH is busy. Click Scan again in a moment."
         else
             Scan.gen, Scan.pages, Scan.at, Scan.queried, Scan.seen = Scan.gen + 1, 0, now(), false, {}
+            ns.Handoff.posting = nil -- the scan replaces the sell item's listings
             ns.Flips.handoffUntil = nil -- our first page must restart the coverage counters
             Scan.state = "starting"
             watch(true)

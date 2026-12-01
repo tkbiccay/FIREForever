@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-01
+
+- Post price (per unit): after a Sell click puts an item in the AH sell slot, the listings the client
+  loads for it give `POST at X each (1c under the cheapest other seller), 24h (provisional)`. Nets are a
+  conservative floor (95% of the price, rounded down: the cut is rounded on the whole sale), before the
+  deposit; unknown cost is said. Only from complete listings: otherwise `PROVISIONAL` (cheapest seen so
+  far, or no other seller seen yet) and it waits for a complete read; no vendor or loss verdict on partial
+  data; unmarked own listings or an invalid price give no price. `do not post` when a vendor pays at least
+  the net; `REVIEW` (your decision) below the estimated FIFO cost or the current deal's target. Advice
+  needs the item still selected: in its slot, unbound and locked by the sell frame, AH on a sell tab where
+  that can be told; dropped on AH close, a new Sell click, a scan or Buy search, a posted auction, or after
+  120 s. Never sets the price or posts. `Deals.PostPrice`, `Handoff.OnPostListings` (check 20).
+
+## 0.11.0 - 2026-12-01
+
 - Auctionator's price table, read-only (v0.11.0, owner decision 2026-12-01; AtrDB.lua, approach from
   KorwinEconomy, MIT): deals at login without an AH scan (every item Auctionator priced within the stale
   setting, 400 per frame, re-read when Auctionator updates), marked with their age and planned only after live
@@ -11,6 +26,9 @@
   finds the deal; leads that vanish are removed (not ones confirmed with live depth); cached data never
   overrides a live deal; days convert at local noon (correct east of UTC); uncached items skip the vendor
   check instead of flooding item requests; an error stops the read with a status; chat only after login.
+
+## 0.10.0 - 2026-12-01
+
 - One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
   AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
   - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;

@@ -43,6 +43,7 @@ function Handoff.Search(itemID, name)
         return "manual"
     end
     if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
+    Handoff.posting = nil -- a new search replaces the sell item's listings
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
     local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
     if not ok then
@@ -50,6 +51,89 @@ function Handoff.Search(itemID, name)
         return "failed"
     end
     return "ok"
+end
+
+-- The item last placed in the sell slot, if within POST_SECONDS: its listings give the price to post.
+Handoff.POST_SECONDS = 120
+function Handoff.Posting(itemID)
+    local p = Handoff.posting
+    return p and p.itemID == itemID and (time and time() or 0) - p.at <= Handoff.POST_SECONDS or false
+end
+
+-- Listings for the item in the sell slot loaded (Blizzard searches it when it is placed): say the price per
+-- unit to post at. Never sets the price or posts. Re-checks the item, its slot and its protection first.
+-- A complete read ends the context; an incomplete one gives a provisional line once and keeps waiting.
+-- Still selected for posting: the item sits locked (the sell frame holds it), unbound, in the slot placed,
+-- and the AH is on a sell tab where that can be told. Anything else: no advice.
+local function stillSelected(p, itemID)
+    local c = C_Container
+    if type(c) ~= "table" or type(c.GetContainerItemID) ~= "function" or type(c.GetContainerItemInfo) ~= "function" then
+        return false
+    end
+    local okID, id = pcall(c.GetContainerItemID, p.slot[1], p.slot[2])
+    local okI, info = pcall(c.GetContainerItemInfo, p.slot[1], p.slot[2])
+    if not (okID and id == itemID and okI and type(info) == "table" and info.isBound == false
+        and info.isLocked == true) then
+        return false
+    end
+    local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
+    if type(f) == "table" and type(modes) == "table" and f.displayMode ~= nil
+        and (modes.CommoditiesSell ~= nil or modes.ItemSell ~= nil) then
+        return f.displayMode == modes.CommoditiesSell or f.displayMode == modes.ItemSell
+    end
+    return true
+end
+
+function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
+    local p = Handoff.posting
+    local name = ns.Prices.Item(itemID) or ("item " .. itemID)
+    if not stillSelected(p, itemID) or ns.Bags.GuardFor(itemID, true) then
+        Handoff.posting = nil
+        return ns.Log("post: item %d no longer selected for posting, or now protected: no advice", itemID)
+    end
+    if ownUnknown then
+        Handoff.posting = nil
+        return say("%s: the listings do not show which are yours, so no price is given. Check the list yourself.",
+            name)
+    end
+    local complete = full and (bad or 0) == 0
+    if not complete and p.provisional then return end -- already said; wait for a complete read
+    local cheapest
+    for _, l in ipairs(listings) do
+        if l.quantity >= 1 and (not cheapest or l.unitPrice < cheapest) then cheapest = l.unitPrice end
+    end
+    local cost, total, matched
+    if ns.db and ns.db.ledger then
+        local lots = ns.Ledger.LotsByID(ns.db)[itemID]
+        if lots then total, matched = ns.Ledger.Basis(lots, 1) end
+        if total and matched == 1 then cost = total end
+    end
+    local deal = ns.Flips.found["relist:" .. itemID]
+    local r, why = ns.Deals.PostPrice(cheapest, complete, p.unit, (ns.Prices.Vendor(itemID)), cost,
+        deal and deal.sellAt or nil)
+    ns.Log("post: item %d, cheapest other %s, complete %s: %s %s", itemID, cheapest and money(cheapest) or "none",
+        tostring(complete), r and r.action or "no advice", r and money(r.unit) or tostring(why))
+    if complete then Handoff.posting = nil else p.provisional = true end
+    if not r then return say("%s: no price to post at (%s).", name, why) end
+    local paid = cost and "" or " Cost unknown."
+    if r.action == "vendor" then
+        return say("%s: do not post. A vendor pays at least what listing at %s nets; sell it to a vendor.", name,
+            money(r.unit))
+    end
+    if r.action == "estimate" then
+        return say("%s: PROVISIONAL %s each (%s). Listings not fully loaded: check the list before posting.", name,
+            money(r.unit), r.basis == "undercut" and "1c under the cheapest seller seen so far"
+                or "no other seller seen yet")
+    end
+    local where = r.basis == "undercut" and " (1c under the cheapest other seller)" or " (nobody else lists it)"
+    if r.action == "review" then
+        return say("%s: REVIEW. %s each%s nets at least %s each after the cut, before the deposit.%s%s Your "
+            .. "decision: post, hold or vendor.", name, money(r.unit), where, money(r.net),
+            r.loss and string.format(" Below your estimated cost by up to %s each.", money(r.loss)) or "",
+            r.belowTarget and string.format(" Below the deal's target %s.", money(r.belowTarget)) or "")
+    end
+    return say("%s: POST at %s each%s, %dh (provisional). Nets at least %s each after the cut, before the "
+        .. "deposit.%s", name, money(r.unit), where, ns.Deals.POST_HOURS, money(r.net), paid)
 end
 
 -- Buy row clicked. Returns the message shown (for tests).
@@ -157,6 +241,7 @@ function Handoff.Sell(row)
         if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
         lastClick.id, lastClick.at = row.itemID, now
     end
+    Handoff.posting = nil -- a new Sell click (not a double click) replaces any earlier post advice
     local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
         money(ns.Deals.Net(row.unit)), row.stale and ", price may be stale" or "")
     local s, why = sellableSlot(row)
@@ -170,7 +255,9 @@ function Handoff.Sell(row)
     end
     local placed, reason = toSellSlot(s)
     if placed then
-        return say("%s is in the AH sell slot. %s. Check the price, then press Post.", name, price)
+        Handoff.posting = { itemID = row.itemID, slot = s, unit = row.unit, at = time and time() or 0 }
+        return say("%s is in the AH sell slot. %s. The price to post follows when its listings load.", name,
+            price)
     end
     if reason == "not sellable" then return say("The AH says %s cannot be sold there.", name) end
     -- Fallback: the cursor, only if it is known to be empty and the pickup is confirmed.
@@ -191,4 +278,6 @@ ns.RegisterEvent("PLAYER_LOGIN", function() -- after a /reload with the AH open
     local ah = rawget(_G, "AuctionHouseFrame")
     if type(ah) == "table" and type(ah.IsShown) == "function" then Handoff.ahOpen = ah:IsShown() and true or false end
 end)
-ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen = false end)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting = false, nil end)
+-- A posted auction ends the advice for it (event name unverified on Forever: harmless if absent).
+ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function() Handoff.posting = nil end)
