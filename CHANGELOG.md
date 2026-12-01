@@ -5,13 +5,15 @@
 ## 0.11.0 - 2026-12-01
 
 - Post price (per unit): after a Sell click puts an item in the AH sell slot, the listings the client
-  loads for it give `POST at X each (1c under the cheapest other seller), 24h (provisional)`, net after the
-  cut and before the deposit. Not confident from bad data: incomplete listings say "cheapest seen so far"
-  or give only a provisional estimate and keep waiting for a complete read; unmarked own listings or an
-  invalid price give no price. `do not post` when a vendor pays at least as much; `REVIEW` (your decision)
-  when the price nets below your estimated FIFO cost or below the buy plan's target. Advice is dropped if
-  the item leaves its slot, becomes protected, the AH closes, another search runs, or after 120 s. Never
-  sets the price or posts. `Deals.PostPrice`, `Handoff.OnPostListings` (check 19).
+  loads for it give `POST at X each (1c under the cheapest other seller), 24h (provisional)`. Nets are a
+  conservative floor (95% of the price, rounded down: the cut is rounded on the whole sale), before the
+  deposit; unknown cost is said. Only from complete listings: otherwise `PROVISIONAL` (cheapest seen so
+  far, or no other seller seen yet) and it waits for a complete read; no vendor or loss verdict on partial
+  data; unmarked own listings or an invalid price give no price. `do not post` when a vendor pays at least
+  the net; `REVIEW` (your decision) below the estimated FIFO cost or the current deal's target. Advice
+  needs the item still selected: in its slot, unbound and locked by the sell frame, AH on a sell tab where
+  that can be told; dropped on AH close, a new Sell click, a scan or Buy search, a posted auction, or after
+  120 s. Never sets the price or posts. `Deals.PostPrice`, `Handoff.OnPostListings` (check 19).
 
 ## 0.10.0 - 2026-12-01
 

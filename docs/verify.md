@@ -361,7 +361,10 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
    `<item>: POST at X each (1c under the cheapest other seller), 24h (provisional). Nets Y each ...`
 2. Compare X with the cheapest other seller in the AH list (your own excluded): X must be 1c under it.
    Type X as the unit price, 24h duration, press Post. Report the quantity the AH proposed and the order of
-   `post:` lines in `/fireforever debug log` (listing load on placement is unverified).
+   `post:` lines in `/fireforever debug log` (listing load on placement is unverified). Also report
+   `/dump C_Container.GetContainerItemInfo(BAG, SLOT)` for the placed item while it is in the sell slot
+   (`isLocked` should be true) and
+   `/dump AuctionHouseFrame.displayMode == AuctionHouseFrameDisplayMode.CommoditiesSell`.
 3. If nothing follows within a few seconds, report it with `/fireforever debug log` (no `post:` line means the
    client did not load listings when the item was placed).
 4. An item whose cheapest listing nets no more than a vendor pays: chat says `do not post ... sell it to a vendor`.
