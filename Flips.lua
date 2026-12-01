@@ -129,8 +129,18 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     elseif venWhy ~= "item not cached" then
         Flips.Remove("vendor:" .. itemID) -- evaluated and no longer a vendor flip
     end
-    local stats = Flips.StatsFor(db, itemID, today, minPrice)
-    local rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
+    -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
+    -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
+    local stack = ns.Prices.StackSize(itemID)
+    local rProfit, rInfo, stats
+    if stack == nil then
+        rInfo = "not enough history" -- unknown until the item is cached; re-checked when it is
+    elseif stack <= 1 then
+        rInfo = "gear: price varies by variant"
+    else
+        stats = Flips.StatsFor(db, itemID, today, minPrice)
+        rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
+    end
     if rProfit and not profit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
             profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source }, seenAt) then
@@ -245,13 +255,39 @@ end
 
 local LABEL = { vendor = "sell to vendor", relist = "relist on AH", merchant = "buy from merchant, list on AH" }
 
+-- Chat alerts: at most ALERT_MAX detailed lines per ALERT_WINDOW seconds; the rest are counted and
+-- summed up in one line (a full scan finds dozens of deals; Buy lists them all).
+Flips.ALERT_MAX, Flips.ALERT_WINDOW = 3, 10
+local win = { start = -1000, shown = 0, more = 0, best = nil }
+
+function Flips.FlushAlerts()
+    if win.more > 0 then
+        ns.Print(string.format("... and %d more deals, best %s +%s each. Open Buy (/fireforever) for all.",
+            win.more, itemText(win.best.itemID), money(win.best.profit)))
+    end
+    win.shown, win.more, win.best = 0, 0, nil
+end
+
 function Flips.Alert(deal)
+    local now = time and time() or 0
+    if now - win.start > Flips.ALERT_WINDOW then
+        Flips.FlushAlerts()
+        win.start = now
+    end
+    if win.shown >= Flips.ALERT_MAX then
+        win.more = win.more + 1
+        if not win.best or deal.profit > win.best.profit then win.best = deal end
+        return
+    end
+    win.shown = win.shown + 1
     local extra = deal.kind == "relist" and string.format(" (median of %d days)", deal.days or 0)
         or deal.where and (" at " .. deal.where) or ""
     local tag = deal.kind == "merchant" and "MERCHANT" or "FLIP"
     ns.Print(string.format("%s %s: buy %s, %s %s%s, +%s each.", tag, itemText(deal.itemID),
         money(deal.buy), LABEL[deal.kind], money(deal.sellAt), extra, money(deal.profit)))
 end
+
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Flips.FlushAlerts() end)
 
 -- Identity of a page of browse rows: row count and a hash of every row's item key, price and quantity.
 function Flips.PageID(results)

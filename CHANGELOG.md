@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.14.2 - 2026-12-01
+
+- Relist and Hold only for stackable goods. In game, a full scan alerted dozens of "relists" on suffix gear
+  ("of the Bear" etc.): variants share an itemID but not a price, so a median over all of them is no resale
+  price for the cheap variant. Gear keeps vendor flips (vendor price does not vary by suffix).
+- Chat: at most 3 deal alerts per 10 seconds, then one summary line (count and best deal); Buy lists them all.
+
 ## 0.14.1 - 2026-12-01
 
 - Deposits, independent review: each post pairs in order with its own money drop (drops within 2 s of a purchase
