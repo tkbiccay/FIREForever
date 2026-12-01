@@ -23,3 +23,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q lua-check
           luacheck . --no-color
+      - name: line budget
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin "${{ github.base_ref }}"
+          mkdir -p ../base && git archive FETCH_HEAD | tar -x -C ../base
+          python tools/budget.py ../base >> "$GITHUB_STEP_SUMMARY"
