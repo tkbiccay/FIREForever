@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-01
+
+- Rollback note: versions before 0.8.0 ignore the keep list and the Review guard. Do not roll back while
+  relying on inventory protection.
+
 - Protected stock (v0.8.0): the Sell list never offers quest items or items on your keep list
   (`/fireforever keep <item>`, `unkeep`, `keep` to list). Equipment (white or better), items whose binding
   or item data cannot be read (or is incomplete) show as `Review`: not counted in estimates, never handed
