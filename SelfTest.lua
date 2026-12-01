@@ -166,9 +166,12 @@ local function priceLines(lines)
         local ah, ahWhy = ns.Prices.Auction(id)
         local age, ageWhy = ns.Prices.AuctionAge(id)
         local vendor, vendorWhy = ns.Prices.Vendor(id)
-        lines[#lines + 1] = string.format("INFO price %d: auction=%s age=%s vendor=%s",
-            id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
-            vendor and money(vendor) or vendorWhy)
+        local c = ns.Prices.Class(id)
+        local guard, why = ns.Deals.Guard(c)
+        lines[#lines + 1] = string.format("INFO price %d: auction=%s age=%s vendor=%s quality=%s equip=%s "
+            .. "class=%s bind=%s guard=%s", id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
+            vendor and money(vendor) or vendorWhy, tostring(c.quality), tostring(c.equipLoc), tostring(c.classID),
+            tostring(c.bindType), guard and (guard .. " (" .. why .. ")") or "sell")
     end
 end
 

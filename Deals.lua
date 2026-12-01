@@ -140,6 +140,23 @@ function Deals.Repost(mine, cheapest, qty, vendor, cost)
     return r
 end
 
+-- Whether a bag item may be offered for sale. Fails closed: anything not known to be safe is "review".
+-- info: { kept, cached, classID, bindType, equipLoc, quality, boundKnown }.
+-- Returns nil (fine to sell), or "keep" (never offered) / "review" (shown, not counted, not handed off)
+-- and the reason.
+Deals.QUEST_CLASS, Deals.QUEST_BIND = 12, 4
+function Deals.Guard(info)
+    if type(info) ~= "table" then return "review", "item info not loaded" end
+    if info.kept then return "keep", "on your keep list" end
+    if not info.cached then return "review", "item info not loaded" end
+    if info.classID == Deals.QUEST_CLASS or info.bindType == Deals.QUEST_BIND then return "keep", "quest item" end
+    if info.boundKnown == false then return "review", "binding unknown" end
+    if type(info.equipLoc) == "string" and info.equipLoc ~= "" and (info.quality or 1) >= 1 then
+        return "review", "equipment: check it is not an upgrade"
+    end
+    return nil
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

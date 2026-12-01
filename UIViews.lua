@@ -94,7 +94,7 @@ views.Overview = function(content)
         for _, r in ipairs(sell) do
             if r.where == "ah" then ah = ah + r.total
             elseif r.where == "hold" then hold = hold + 1
-            else vendor = vendor + r.total end
+            elseif r.where == "vendor" then vendor = vendor + r.total end
         end
         cards.sell.title:SetText("SELL FROM BAGS  >")
         cards.sell.value:SetText(money(ah + vendor) .. " est.")
@@ -219,17 +219,23 @@ views.Sell = function(content)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
-    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold" }
+    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold", review = "Review" }
     function v.Refresh()
-        local rows, unpriced = ns.Bags.SellRows()
+        local rows, unpriced, kept = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(d.count)
             r.cells[3]:SetText(WHERE[d.where])
-            color(r.cells[3], d.where == "ah" and C.accent or d.where == "hold" and C.warn or C.dim)
-            r.cells[4]:SetText(money(d.unit))
+            color(r.cells[3], d.where == "ah" and C.accent or (d.where == "hold" or d.where == "review") and C.warn
+                or C.dim)
+            r.cells[4]:SetText(d.unit and money(d.unit) or "")
             if d.stale then color(r.cells[4], C.warn) end
-            r.cells[5]:SetText(money(d.total))
+            r.cells[5]:SetText(d.where == "review" and "-" or money(d.total))
+            if d.where == "review" then
+                color(r.cells[5], C.dim)
+                r.tip = "Not offered for sale: " .. d.why .. ". Not counted in estimates. Sell it yourself if you "
+                    .. "are sure, or /fireforever keep it to hide it."
+            end
             if d.where == "hold" then
                 color(r.cells[5], C.dim)
                 r.tip = string.format("Latest lowest ask %s, 30-day median %s. Listing now gives away %d%%; "
@@ -240,8 +246,11 @@ views.Sell = function(content)
         local parts = {}
         for why, n in pairs(unpriced.reasons) do parts[#parts + 1] = n .. " " .. why end
         table.sort(parts)
-        foot:SetText(unpriced.count == 0 and "Every item has a price."
-            or ("Not shown: " .. table.concat(parts, ", ") .. "."))
+        local keptParts = {}
+        for why, n in pairs(kept and kept.reasons or {}) do keptParts[#keptParts + 1] = n .. " " .. why end
+        table.sort(keptParts)
+        foot:SetText((unpriced.count == 0 and "Every item has a price." or ("Not shown: " .. table.concat(parts, ", ")
+            .. ".")) .. (#keptParts > 0 and ("  Kept: " .. table.concat(keptParts, ", ") .. ".") or ""))
     end
     return v
 end

@@ -313,3 +313,15 @@ Needs at least one commodity you have listed (for example a stack of cloth or he
    (your own excluded).
 4. If Advice says `cannot tell your units apart`, report it: listings lack `numOwnerItems` for that item.
 
+## 16. Protected stock (v0.8.0)
+
+Carry a quest item, a piece of equipment (green or better), a grey item and a plain trade good.
+
+1. `/fireforever selftest`: each `price` line now ends with `quality=.. equip=.. class=.. bind=.. guard=..`.
+   Expected: quest item `class=12` or `bind=4` and `guard=keep (quest item)`; equipment `equip=INVTYPE_...`
+   and `guard=review (...)`; grey gear and trade goods `guard=sell`. Report the lines.
+2. Sell tab: the quest item is not listed; the footer says `Kept: 1 quest item.` The equipment shows `Review`
+   with `-` as total; clicking it says `not offered for sale`. The Overview sell estimate leaves it out.
+3. `/fireforever keep` then shift-click a trade good: it leaves the Sell list; footer shows
+   `1 on your keep list`. `/fireforever unkeep` + shift-click brings it back.
+

@@ -117,6 +117,9 @@ local lastClick = { id = nil, at = 0 }
 -- Sell row clicked. Returns the message shown (for tests).
 function Handoff.Sell(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
+    if row.where == "review" then
+        return say("%s: not offered for sale (%s). Decide yourself, or /fireforever keep it.", name, row.why or "?")
+    end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "hold" then
         return say("%s: hold. Recent low %s is far under its median %s.", name, money(row.now), money(row.unit))

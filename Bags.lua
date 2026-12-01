@@ -14,7 +14,7 @@ ns.Bags = Bags
 
 Bags.BAGS = 4       -- backpack (0) plus bags 1-4
 Bags.dirty = true
-Bags.items = {}     -- array of { itemID, count, bound }, one per distinct item
+Bags.items = {}     -- array of { itemID, count, bound, boundKnown, slots }, one per distinct item
 Bags.scannedAt = nil
 
 local function fn(t, name)
@@ -38,18 +38,18 @@ function Bags.Get()
         for slot = 1, (okSlots and tonumber(slots) or 0) do
             local okID, id = pcall(C_Container.GetContainerItemID, bag, slot)
             if okID and type(id) == "number" then
-                local count, bound = 1, false
+                local count, bound, known = 1, false, false
                 if hasInfo then
                     local okInfo, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
                     if okInfo and type(info) == "table" then
                         count = tonumber(info.stackCount) or 1
-                        bound = info.isBound == true
+                        bound, known = info.isBound == true, type(info.isBound) == "boolean"
                     end
                 end
-                local key = id .. (bound and ":b" or "")
+                local key = id .. (bound and ":b" or known and "" or ":?")
                 local e = byID[key]
                 if not e then
-                    e = { itemID = id, count = 0, bound = bound, slots = {} }
+                    e = { itemID = id, count = 0, bound = bound, boundKnown = known, slots = {} }
                     byID[key] = e
                     list[#list + 1] = e
                 end
@@ -66,7 +66,9 @@ function Bags.Get()
 end
 
 -- Rows for the Sell view: where to sell each item and for how much, biggest total first.
--- Also returns { count, reasons = { why = n } } for items left out because they have no price.
+-- Also returns { count, reasons = { why = n } } for items left out because they have no price, and the
+-- same for items never offered (Deals.Guard "keep"). Guarded "review" items stay in the rows with
+-- where = "review" and the reason: shown, never counted in estimates or handed off.
 -- Cached until the bags, settings or item info change, or for at most a minute (prices move).
 Bags.SELL_CACHE_SECONDS = 60
 
@@ -74,13 +76,21 @@ function Bags.SellRows()
     local now = time and time() or 0
     local c = Bags.sellCache
     if c and not Bags.dirty and not Bags.sellDirty and now - c.at < Bags.SELL_CACHE_SECONDS then
-        return c.rows, c.unpriced
+        return c.rows, c.unpriced, c.kept
     end
-    local rows, unpriced = {}, { count = 0, reasons = {} }
+    local rows, unpriced, kept = {}, { count = 0, reasons = {} }, { count = 0, reasons = {} }
+    local keep = ns.db and ns.db.keep or {}
     local staleDays = ns.Setting and ns.Setting("staleDays") or 2
     local today = ns.Flips.Today()
     for _, e in ipairs(Bags.Get()) do
-        local ah = not e.bound and ns.Prices.Auction(e.itemID) or nil
+        local info = ns.Prices.Class(e.itemID)
+        info.kept, info.boundKnown = keep[e.itemID] == true, e.boundKnown
+        local guard, guardWhy = ns.Deals.Guard(info)
+        if guard == "keep" then
+            kept.count = kept.count + 1
+            kept.reasons[guardWhy] = (kept.reasons[guardWhy] or 0) + 1
+        end
+        local ah = guard ~= "keep" and not e.bound and ns.Prices.Auction(e.itemID) or nil
         local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
         local vendor = ns.Prices.Vendor(e.itemID)
         -- Hold advice compares AH search observations with each other only (History); Auctionator
@@ -91,11 +101,17 @@ function Bags.SellRows()
             median = stats.median
             if today - stats.lastDay <= staleDays then recentLow = stats.last end
         end
-        local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
+        local advice, why
+        if guard ~= "keep" then
+            advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
+        end
+        if guard == "review" then
+            advice = { where = "review", why = guardWhy, unit = advice and advice.unit, total = 0, stale = false }
+        end
         if advice then
             advice.itemID, advice.count, advice.slots = e.itemID, e.count, e.slots
             rows[#rows + 1] = advice
-        else
+        elseif guard ~= "keep" then -- kept items are counted above, not as unpriced
             unpriced.count = unpriced.count + 1
             unpriced.reasons[why] = (unpriced.reasons[why] or 0) + 1
         end
@@ -104,9 +120,43 @@ function Bags.SellRows()
         if a.total ~= b.total then return a.total > b.total end
         return a.itemID < b.itemID
     end)
-    Bags.sellCache, Bags.sellDirty = { rows = rows, unpriced = unpriced, at = now }, false
-    return rows, unpriced
+    Bags.sellCache, Bags.sellDirty = { rows = rows, unpriced = unpriced, kept = kept, at = now }, false
+    return rows, unpriced, kept
 end
+
+-- Keep list: items you never want offered for sale (reserved reagents and the like), by itemID.
+-- /fireforever keep <item link or ID>, /fireforever unkeep <...>, /fireforever keep (lists them).
+local function itemArg(args)
+    local text = table.concat(args, " ")
+    return tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
+end
+
+local function setKeep(id, on)
+    ns.db.keep[id] = on or nil
+    Bags.sellDirty = true
+    ns.Changed("sell")
+    local name = ns.Prices.Item(id) or ("item " .. id)
+    ns.Print(string.format(on and "%s is on your keep list: never offered for sale." or
+        "%s removed from your keep list.", name))
+end
+
+ns.AddCommand("keep", "<item> - never offer this item for sale (no item: list them)", function(args)
+    if not ns.db then return ns.Print("Not loaded yet.") end
+    local id = itemArg(args)
+    if id then return setKeep(id, true) end
+    local names = {}
+    for kid in pairs(ns.db.keep) do names[#names + 1] = ns.Prices.Item(kid) or ("item " .. kid) end
+    table.sort(names)
+    ns.Print(#names == 0 and "Keep list is empty. /fireforever keep <shift-click an item>" or
+        ("Keep list: " .. table.concat(names, ", ")))
+end)
+
+ns.AddCommand("unkeep", "<item> - take an item off the keep list", function(args)
+    if not ns.db then return ns.Print("Not loaded yet.") end
+    local id = itemArg(args)
+    if not id then return ns.Print("Usage: /fireforever unkeep <shift-click an item>") end
+    setKeep(id, false)
+end)
 
 ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
     Bags.dirty = true

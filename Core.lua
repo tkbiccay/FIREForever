@@ -163,6 +163,7 @@ function ns.Migrate(db)
         db.history = { items = {}, count = 0 }
     end
     if type(db.gold) ~= "table" then db.gold = {} end
+    if type(db.keep) ~= "table" then db.keep = {} end -- [itemID] = true: never offered for sale
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
         db.ledger = { events = {}, ids = {} }
     end

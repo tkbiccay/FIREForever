@@ -480,7 +480,7 @@ def ui_client():
 
 def test_bags_sell_rows_merge_stacks_and_explain_unpriced():
     lua, ns = ui_client()
-    rows, unpriced = ns.Bags.SellRows()
+    rows, unpriced, _ = ns.Bags.SellRows()
     rows = list(rows.values())
     # 100: slots 1+2 = 3 items, AH 1234 -> 1173 after the cut (61c cut, rounded down), beats vendor 250.
     # 2: no auction price, vendor 250 x 3. 6: bound and vendors for 0 -> not shown, with reason.
@@ -532,7 +532,7 @@ C_Container = {
   GetContainerItemInfo = function(bag, slot) return { stackCount = 2, isBound = slot == 2 } end,
 }""")
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
-    rows, _ = ns.Bags.SellRows()
+    rows, _, _ = ns.Bags.SellRows()
     assert sorted((r.where, r.count) for r in rows.values()) == [("ah", 2), ("vendor", 2)]
 
 
@@ -1228,7 +1228,7 @@ end
 
 
 def sell_rows(ns):
-    rows, _ = ns.Bags.SellRows()
+    rows, _, _ = ns.Bags.SellRows()
     rows = list(rows.values())
     return [r for r in rows if r.where == "ah"][0], [r for r in rows if r.where == "vendor"][0]
 
@@ -1657,7 +1657,7 @@ def test_selftest_all_pass_on_a_good_client():
     assert failed == 0, report
     assert "PASS build: version=0.0.0 build=00000 date=Jan 1 2026 interface=16000" in report
     assert "PASS auctionator: priceAPI=true ageAPI=true badIdThrows=true" in report
-    assert "INFO price 100: auction=12s 34c age=3d vendor=2s 50c" in report
+    assert "INFO price 100: auction=12s 34c age=3d vendor=2s 50c quality=nil equip=nil class=nil bind=nil guard=sell" in report
     assert "INFO price 6: auction=12s 34c age=3d vendor=no vendor price" in report
     assert report.count("INFO price 100") == 1  # duplicates skipped
     assert ns.db.selftest.report == report
@@ -2067,6 +2067,91 @@ def test_owned_market_dropped_when_your_auctions_change():
     lua.execute("C_AuctionHouse.GetOwnedAuctions = function() error('x') end")
     g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
     assert next(iter(ns.Owned.market.items()), None) is None       # failed read drops every snapshot
+
+
+def test_deals_guard_fails_closed():
+    lua, D = deals_rt()
+    G = lambda **k: D.Guard(lua.table_from(k))
+    assert D.Guard(None) == ("review", "item info not loaded")
+    assert G(cached=False) == ("review", "item info not loaded")
+    assert G(cached=False, kept=True) == ("keep", "on your keep list")
+    assert G(cached=True, classID=12) == ("keep", "quest item")
+    assert G(cached=True, bindType=4) == ("keep", "quest item")
+    assert G(cached=True, boundKnown=False) == ("review", "binding unknown")
+    assert G(cached=True, equipLoc="INVTYPE_CHEST", quality=2) == ("review", "equipment: check it is not an upgrade")
+    assert G(cached=True, equipLoc="INVTYPE_CHEST") == ("review", "equipment: check it is not an upgrade")
+    assert G(cached=True, equipLoc="INVTYPE_CHEST", quality=0) is None      # grey gear: fine to vendor
+    assert G(cached=True, equipLoc="", classID=7, quality=1, boundKnown=True) is None
+
+
+GUARD_BAGS = """
+C_Container = {
+  GetContainerNumSlots = function(bag) if bag == 0 then return 6 end return 0 end,
+  GetContainerItemID = function(bag, slot) return ({ 100, 300, 301, 302, 303, 304 })[slot] end,
+  GetContainerItemInfo = function(bag, slot)
+    if slot == 6 then return { stackCount = 1 } end            -- isBound missing
+    return { stackCount = 2, isBound = false } end,
+}
+CLASS = { [300] = { 12, nil, "" }, [301] = { 7, nil, "" }, [302] = { 4, nil, "INVTYPE_CHEST", 2 },
+          [303] = { 4, nil, "INVTYPE_CHEST", 0 }, [304] = { 7, nil, "" }, [100] = { 7, nil, "" } }
+C_Item = { GetItemInfo = function(id)
+  local c = CLASS[id]
+  if not c then return nil end
+  return "Item" .. id, "|cff|Hitem:" .. id .. "|h[x]|h|r", c[4] or 1, nil, nil, nil, nil, nil, c[3], nil, 250, c[1], nil, c[2]
+end }
+"""
+
+
+def guard_client():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + GUARD_BAGS)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+def test_sell_rows_keep_quest_and_listed_items_and_review_the_rest():
+    lua, ns = guard_client()
+    assert lua.globals().STUB.Slash("/fireforever", "keep |cff|Hitem:301::|h[Reagent]|h|r")   # lowercased by the parser
+    assert ns.db.keep[301] is True
+    rows, unpriced, kept = ns.Bags.SellRows()
+    got = {r.itemID: (r.where, r.why) for r in rows.values()}
+    assert 300 not in got and 301 not in got
+    assert (kept.count, kept.reasons["quest item"], kept.reasons["on your keep list"]) == (2, 1, 1)
+    assert got[302] == ("review", "equipment: check it is not an upgrade")
+    assert got[304] == ("review", "binding unknown")
+    assert got[303][0] in ("ah", "vendor") and got[100][0] in ("ah", "vendor")   # grey gear and plain items sell
+    assert unpriced.count == 0
+    review = [r for r in rows.values() if r.where == "review"][0]
+    assert ns.Handoff.Sell(review).startswith("Item30")                          # never handed off
+    assert "not offered for sale" in ns.Handoff.Sell(review)
+    ns.UI.Show("Overview")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    total = sum(r.total for r in rows.values() if r.where in ("ah", "vendor"))
+    assert ns.Money.Format(total) + " est." in texts                              # review rows not counted
+    ns.UI.Select("Sell")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    assert any("Kept: 1 on your keep list, 1 quest item." in t for t in texts)
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
+def test_keep_list_unkeep_and_saved_data():
+    lua, ns = guard_client()
+    g = lua.globals()
+    g.STUB.Slash("/fireforever", "keep 301")
+    g.STUB.Slash("/fireforever", "unkeep 301")
+    assert ns.db.keep[301] is None
+    g.STUB.Slash("/fireforever", "keep")
+    assert any("Keep list is empty" in l for l in printed(lua))
+    lua2, ns2 = new_client("FIREForeverDB = { dbVersion = 4, loadCount = 1, keep = 'junk' }")
+    lua2.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert len(list(ns2.db.keep.items())) == 0
+
+
+def test_prices_class_reads_guard_fields():
+    lua, ns = guard_client()
+    c = ns.Prices.Class(302)
+    assert (c.cached, c.quality, c.equipLoc, c.classID) == (True, 2, "INVTYPE_CHEST", 4)
+    assert ns.Prices.Class(999).cached is False and ns.Prices.Class("x").cached is False
 
 
 def main():
