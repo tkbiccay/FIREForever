@@ -37,3 +37,22 @@ Reviewed 2026-11-30. Primary reference: https://github.com/handmade0octopus/Korw
 5. Reporting/analytics from product-requirements.md, with version attribution and feedback. Only then expand crafting and disenchanting where useful.
 
 No upstream APIs or game behaviour are certified by this review. Add numbered /dump or /run verification for each new capability and run Lua 5.1 regression tests before runtime commits. Record the upstream file/blob and exact commit when code is actually reused.
+
+## Installed-copy review, 2026-12-01 (lead)
+
+Installed KorwinEconomy 1.1.1 (MIT, interface 16001, 4,290 lines) and TradeSkillMaster v4.15.10 (All rights
+reserved by TradeSkillMaster LLC: ideas only; its .toc lists 16001, so it supports Forever) were reviewed in the
+owner's AddOns folder.
+
+- KorwinEconomy finds candidates without any AH scan: it reads the keys of `AUCTIONATOR_PRICE_DATABASE[realm]`
+  (realm from `Auctionator.State.CurrentRealm`), read-only and in pcall, then prices each item through
+  `Auctionator.API.v1`. FIREForever's policy so far is public API only; adopting this needs the owner's decision.
+- Auctionator's saved database (v8) is packed per realm and unpacked at run time. Each entry carries `m` (current
+  lowest), `l` (lowest per day), `h` (highest per day) and `a` (quantity available per day), day-keyed (about 17
+  days seen on the owner's client). Gear keys include item level (`gr:<itemID>:<level>`). That is a ready daily
+  price history for every scanned item, which FIREForever's own History rebuilds from scratch.
+- Reusable (MIT, keep notice): merchant pack pricing (price / quantity, reputation discount already included),
+  bounded chunked reading (400 items per frame, token to cancel stale work), listing tallies under a threshold
+  with own listings excluded and a "+" when the client has not sent every listing.
+- Disenchant.lua: Classic disenchant tables with one Forever difference observed by others; seed data, to verify.
+- Recipe.lua: cheapest reagent sourcing and "buy below" per reagent; P2 on the roadmap.
