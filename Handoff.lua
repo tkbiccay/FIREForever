@@ -78,7 +78,7 @@ local function sellableSlot(row)
         local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
         local okI, info = pcall(c.GetContainerItemInfo, s[1], s[2])
         if ok and id == row.itemID and okI and type(info) == "table" and info.isBound == false
-            and not info.isLocked then
+            and info.isLocked == false then
             return s
         end
     end
@@ -115,12 +115,40 @@ end
 local lastClick = { id = nil, at = 0 }
 
 -- Sell row clicked. Returns the message shown (for tests).
+-- A slot of the row that still holds the item and reports its binding (bound or not), or nil.
+local function liveSlot(row)
+    local c = C_Container
+    if type(c) ~= "table" or type(c.GetContainerItemInfo) ~= "function" then return nil end
+    for _, s in ipairs(row.slots or {}) do
+        local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
+        local okI, info = pcall(c.GetContainerItemInfo, s[1], s[2])
+        if ok and id == row.itemID and okI and type(info) == "table" and type(info.isBound) == "boolean" then
+            return s
+        end
+    end
+    return nil
+end
+
 function Handoff.Sell(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
+    -- Re-check now: the row may predate a keep change, new item data or a bag change. Any advice needs
+    -- the item still in a listed slot with readable binding; the AH path then needs it unbound and unlocked.
+    if not liveSlot(row) then
+        ns.Bags.dirty = true
+        ns.Changed("sell")
+        return say("Cannot confirm %s is still in your bags with known binding; the list will refresh.", name)
+    end
+    local guard, guardWhy = ns.Bags.GuardFor(row.itemID, true)
+    if row.where == "review" or guard then
+        ns.Bags.sellDirty = true
+        ns.Changed("sell")
+        return say("%s: not offered for sale (%s).", name, guard and guardWhy or row.why or "?")
+    end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "hold" then
         return say("%s: hold. Recent low %s is far under its median %s.", name, money(row.now), money(row.unit))
     end
+    if row.where ~= "ah" then return say("%s: no AH advice for it.", name) end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end
     if inCombat() then return say("Not in combat.") end
     if type(rawget(_G, "GetTime")) == "function" then

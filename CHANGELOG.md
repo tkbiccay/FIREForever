@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Protected stock (v0.8.0): the Sell list never offers quest items or items on your keep list
+  (`/fireforever keep <item>`, `unkeep`, `keep` to list). Equipment (white or better), items whose binding
+  or item data cannot be read (or is incomplete) show as `Review`: not counted in estimates, never handed
+  off. Grey gear and trade goods are unchanged. Engine `Deals.Guard` (fails closed); `Prices.Class`.
+- Sell clicks re-check at click time: the item must still be in a listed slot with readable binding (else no
+  advice, Vendor included), the keep list and item data are re-checked, only AH rows are handed off, and the
+  AH path needs the slot unbound and `isLocked == false`.
+- Saved data: `keep = { [itemID] = true }` (additive; missing on upgrade = empty). Fails closed on load: a
+  valid ID with any value stays protected; unreadable IDs go to `keepRejected` (reported); a damaged list
+  sets `keepUnreadable` (saved), making every sellable item Review until `/fireforever keep reset`.
+- Selftest price lines show quality, equip slot, class, bind type and the guard result (check 16).
+
 ## 0.7.0 - 2026-12-01
 
 - Auctions tab (v0.7.0): your active auctions (read when you open the AH Auctions tab), undercut first.
