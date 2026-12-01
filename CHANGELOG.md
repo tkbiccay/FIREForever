@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-01
+
+- Fix (in game): Sell clicks on trade goods said "equipment: check it is not an upgrade". Modern clients report
+  INVTYPE_NON_EQUIP_IGNORE as the equip slot of non-equipment; the guard now treats it as not equipment.
+- Relist safety (in game: +225g and +156g "deals" in thin markets): skipped when the 30-day high is over 3x the
+  low; the target is the lower of the 30-day median and the last three days' median.
+- Vendor flips (owner request: snipe anything under vendor price): new setting Minimum vendor flip profit,
+  default 1c per item, since the exit is certain; the plan sizes them by live depth. Relist/merchant keep the
+  silver minimum, which also gates chat alerts.
+
 ## 0.14.2 - 2026-12-01
 
 - Relist and Hold only for stackable goods. In game, a full scan alerted dozens of "relists" on suffix gear

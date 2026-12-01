@@ -546,8 +546,10 @@ views.Settings = function(content)
         e.Load = load
         return e
     end
-    local minProfit = numberBox(label("Minimum flip profit (silver)",
-        "Vendor flips earning less than this per item are ignored."), "minFlipProfit", 100)
+    local minProfit = numberBox(label("Minimum relist profit (silver)",
+        "Relist and merchant deals under this per item are ignored; chat alerts use it too."), "minFlipProfit", 100)
+    local minVendor = numberBox(label("Minimum vendor flip profit (copper)",
+        "Buying under what a vendor pays has a sure exit: 1 counts any margin."), "minVendorProfit", 1)
     local stale = numberBox(label("Stale price after (days)",
         "Older Auctionator prices are shown amber in Sell."), "staleDays", 1)
     local reserve = numberBox(label("Gold reserve (gold)",
@@ -567,6 +569,7 @@ views.Settings = function(content)
     dl:SetPoint("LEFT", st, "RIGHT", 8, 0)
     function v.Refresh()
         minProfit.Load()
+        minVendor.Load()
         stale.Load()
         reserve.Load()
         cap.Load()

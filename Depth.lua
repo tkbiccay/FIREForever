@@ -33,11 +33,12 @@ end
 -- Store depth for both deal kinds of an item from listings read just now. Empty listings (none left,
 -- or an error) still replace older depth, so a quote that vanished cannot stay in the plan.
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
-    local minProfit, changed = ns.Flips.MinProfit(), false
+    local changed = false
     for _, kind in ipairs({ "vendor", "relist" }) do
         local d = ns.Flips.found[kind .. ":" .. itemID]
         if d then
             local net = Depth.NetSell(d)
+            local minProfit = ns.Flips.MinFor(kind)
             local depth = ns.Deals.Depth(listings, net, minProfit, Depth.MaxCap(d))
             depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
             depth.own, depth.ownUnknown, depth.net, depth.source = own, ownUnknown, net, source
@@ -195,7 +196,7 @@ function Depth.Plan(rows, gold)
         if d and Depth.Fresh(d) and not d.depth.ownUnknown and readable then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
-            local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinProfit(), Depth.MaxCap(d))
+            local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinFor(d.kind), Depth.MaxCap(d))
             if depth.qty > 0 then
                 -- Exposure already taken: tradeable copies in bags plus your own auctions, at resale value.
                 local held = 0

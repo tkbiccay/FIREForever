@@ -97,17 +97,23 @@ end
 -- the median, so one cheap day or a thin history does not look like a deal.
 -- Returns profit per item after the cut (relisting at the median) and the median, or nil and a reason.
 Deals.DISCOUNT = 20
+Deals.VOLATILE = 3
 function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     if not positive(buyPrice) then return nil, "no buy price" end
     if type(stats) ~= "table" or (stats.days or 0) < (minDays or 5) then
         return nil, "not enough history"
     end
-    if buyPrice * 100 > stats.median * (100 - Deals.DISCOUNT) then
+    -- Thin or spiky markets (in game: +225g "deals" on a coin seen at wildly different prices) are no basis
+    -- for a resale price: skip when the high is more than VOLATILE x the low in the window.
+    if positive(stats.min) and stats.max > stats.min * Deals.VOLATILE then return nil, "price too volatile" end
+    -- Target the lower of the 30-day median and the last days' median: a falling market sells lower.
+    local target = math.min(stats.median, stats.recent or stats.median)
+    if buyPrice * 100 > target * (100 - Deals.DISCOUNT) then
         return nil, "not below market"
     end
-    local profit, why = Deals.Relist(buyPrice, stats.median, minProfit)
+    local profit, why = Deals.Relist(buyPrice, target, minProfit)
     if not profit then return nil, why end
-    return profit, stats.median
+    return profit, target
 end
 
 -- Advice for one of your auctions of qty units. mine: your price per unit; cheapest: lowest price per
@@ -160,7 +166,10 @@ function Deals.Guard(info)
         return "review", "item info incomplete"
     end
     if info.boundKnown ~= true then return "review", "binding unknown" end
-    if info.equipLoc ~= "" and info.quality >= 1 then return "review", "equipment: check it is not an upgrade" end
+    -- Not equipment: "" on older clients, INVTYPE_NON_EQUIP_IGNORE on modern ones (in game 2026-12-01: Linen
+    -- Cloth, Light Leather and Tough Jerky were flagged as equipment before this).
+    local equippable = info.equipLoc ~= "" and info.equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
+    if equippable and info.quality >= 1 then return "review", "equipment: check it is not an upgrade" end
     return nil
 end
 
