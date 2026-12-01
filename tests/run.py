@@ -140,6 +140,16 @@ def test_settings_defaults_fill_in_without_touching_existing_values():
     assert s.staleDays == 5 and s.minFlipProfit == 100 and s.openWithAH is True
 
 
+def test_old_default_relist_minimum_moves_to_the_new_default_once():
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settings = { minFlipProfit = 100 } }')
+    ns.DEFAULTS.minFlipProfit = 5000
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.settings.minFlipProfit == 5000 and ns.db.settingsRev == 1
+    lua2, ns2 = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settingsRev = 1, settings = { minFlipProfit = 100 } }')
+    lua2.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns2.db.settings.minFlipProfit == 100                    # chosen after the change: kept
+
+
 def test_one_failing_event_handler_does_not_stop_the_others():
     lua, ns = new_client()
     lua.execute("ERRS = {} STUB.errorhandler = function(e) ERRS[#ERRS+1] = e end")
