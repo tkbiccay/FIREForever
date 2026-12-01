@@ -354,7 +354,33 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
    `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
 
-## 20. Vendor sales in the ledger
+## 19. Deals and history from Auctionator's table (v0.11.0)
+
+Full restart (new file). After login (no AH needed):
+
+1. Chat may say `N deals from Auctionator's last scan`. `/fireforever debug log`: an `atrdb: read N items,
+   M deals ...` line (N in the thousands) or the reason it could not read.
+2. Buy tab: rows found this way say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the AH:
+   live depth confirms or drops it.
+3. Market tab / a Relist row: days of data now include Auctionator's history.
+4. `/dump Auctionator.State.CurrentRealm` prints your realm name (FIREForever uses it to pick the table).
+
+## 20. Post price (v0.12.0)
+
+1. AH open, Sell tab of FIREForever: click a trade good with an `AH` row. Chat: `... is in the AH sell slot ...
+   The price to post follows when its listings load.` Within a second or two:
+   `<item>: POST at X each (1c under the cheapest other seller), 24h (provisional). Nets Y each ...`
+2. Compare X with the cheapest other seller in the AH list (your own excluded): X must be 1c under it.
+   Type X as the unit price, 24h duration, press Post. Report the quantity the AH proposed and the order of
+   `post:` lines in `/fireforever debug log` (listing load on placement is unverified). Also report
+   `/dump C_Container.GetContainerItemInfo(BAG, SLOT)` for the placed item while it is in the sell slot
+   (`isLocked` should be true) and
+   `/dump AuctionHouseFrame.displayMode == AuctionHouseFrameDisplayMode.CommoditiesSell`.
+3. If nothing follows within a few seconds, report it with `/fireforever debug log` (no `post:` line means the
+   client did not load listings when the item was placed).
+4. An item whose cheapest listing nets no more than a vendor pays: chat says `do not post ... sell it to a vendor`.
+
+## 21. Vendor sales in the ledger (v0.13.0)
 
 1. Buy a vendor flip on the AH and collect it from the mail (it is in the ledger as a purchase).
 2. Sell it to a merchant. `/fireforever debug log` shows `vendor: sold N x <item> for X: recorded`, and Reports

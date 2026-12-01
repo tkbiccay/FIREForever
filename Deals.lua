@@ -164,6 +164,46 @@ function Deals.Guard(info)
     return nil
 end
 
+-- Listing price per unit for an item you are about to post. All amounts per unit, before the deposit. net is
+-- a conservative floor: floor(95% of unit). The cut is rounded on the whole sale, so any quantity nets at
+-- least this per unit. cheapest: lowest other seller per unit (nil: none seen; anything else non-positive
+-- is invalid); complete: listings fully read with your units marked; fallback: the Sell estimate (used
+-- only when no other seller is seen); vendor: per unit; cost: estimated FIFO cost per unit (nil: unknown);
+-- target: the current relist deal's expected sale price (nil: none).
+-- Returns { action, unit, net, basis, loss, belowTarget } or nil and a reason. action:
+--   "post"     complete listings: list at unit (basis "undercut": 1c under the cheapest other seller;
+--              "no competition": nobody else lists it, at the estimate)
+--   "estimate" listings incomplete: unit is provisional (basis says from what); no vendor/loss verdict
+--   "vendor"   complete listings and a vendor pays at least the net
+--   "review"   complete listings, but the net is below your estimated cost or unit below the target
+Deals.POST_HOURS = 24 -- provisional: longest duration, fewest reposts (deposit per duration unverified)
+function Deals.PostPrice(cheapest, complete, fallback, vendor, cost, target)
+    if cheapest ~= nil and not positive(cheapest) then return nil, "bad listing price" end
+    local unit, basis
+    if cheapest then
+        unit, basis = math.floor(cheapest) - 1, "undercut"
+        if unit < 1 then
+            if complete and positive(vendor) then return { action = "vendor", unit = 0, net = 0, basis = basis } end
+            return nil, "cannot undercut a 1c listing"
+        end
+    elseif positive(fallback) then
+        unit, basis = math.floor(fallback), "no competition"
+    else
+        return nil, "no price"
+    end
+    local r = { unit = unit, net = math.floor(unit * 95 / 100), basis = basis }
+    if not complete then
+        r.action = "estimate"
+    elseif positive(vendor) and r.net <= vendor then
+        r.action = "vendor"
+    else
+        if positive(cost) and r.net < cost then r.loss = cost - r.net end
+        if positive(target) and unit < target then r.belowTarget = target end
+        r.action = (r.loss or r.belowTarget) and "review" or "post"
+    end
+    return r
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

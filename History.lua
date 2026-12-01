@@ -172,10 +172,22 @@ end
 
 -- Summary of an item's last PRICE_DAYS days, or nil if never seen.
 -- { median, min, max, days, last, lastDay, change } ; change = last vs median, in percent.
-function History.Stats(db, itemID, today)
+-- extra (optional): more { day, copper } observations (Auctionator's daily lows), merged per day
+-- with our own at the lower price.
+function History.Stats(db, itemID, today, extra)
     local s = db.prices and db.prices.items[itemID]
-    if not s then return nil end
-    local pts = History.PricePoints(s, today)
+    local pts = s and History.PricePoints(s, today) or {}
+    if extra and #extra > 0 then
+        local byDay = {}
+        for _, p in ipairs(pts) do byDay[p[1]] = p[2] end
+        for _, p in ipairs(extra) do
+            local d, v = p[1], p[2]
+            if d <= today and d > today - History.PRICE_DAYS and (not byDay[d] or v < byDay[d]) then byDay[d] = v end
+        end
+        pts = {}
+        for d, v in pairs(byDay) do pts[#pts + 1] = { d, v } end
+        table.sort(pts, function(a, b) return a[1] < b[1] end)
+    end
     if #pts == 0 then return nil end
     local vals = {}
     for i, p in ipairs(pts) do vals[i] = p[2] end
