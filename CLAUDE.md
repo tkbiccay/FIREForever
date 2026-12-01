@@ -4,6 +4,25 @@ A personal auction-house addon for **World of Warcraft: Forever**, built to make
 Repo: tkbiccay/FIREForever (public, GPL-3). Addon files live at the repo root, the .toc is FIREForever.toc.
 Not published. Correctness and in-game verification matter more than polish.
 
+## Mission (owner direction, 2026-12-01)
+
+Maximum gold, minimum intervention, measurable performance. The player's whole job is the cycle:
+
+**Login -> Scan -> Buy recommendations -> Post -> Logout -> Login -> Collect revenue -> Reinvest -> Repeat**
+
+- **Player (executor):** starts the scan, makes the recommended purchases, posts the recommended auctions,
+  collects mail. Nothing else: no market research, margin maths, price watching or capital decisions.
+- **FIREForever (strategist, analyst, risk manager, accountant):** finds opportunities; decides what to buy,
+  how many and at what price; allocates gold; prepares listings (price, quantity, duration); protects
+  valuable stock; advises hold, repost or liquidate; tracks revenue, expenses, deposits and real profit;
+  learns from outcomes; reinvests; uses permitted offline data where available.
+- **Decision test for every change:** does it make the cycle more profitable, more reliable or need fewer
+  player actions? If not, it does not ship. No extra manual steps, configuration or features outside the
+  cycle. Finish the whole cycle before adding strategies. Success = sustainable net gold per player minute,
+  measured from the ledger.
+- The player always performs buy, post, cancel and sell actions (hardware clicks). Automate everything else
+  the client permits.
+
 ## Environment facts (verify with `/dump` before relying on them)
 
 - Lua **5.1** only: no `goto`, no `//`, no bitwise operators. Source files are plain ASCII.

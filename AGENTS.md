@@ -15,7 +15,7 @@ Owner direction (2026-11-30): ChatGPT and Claude collaborate on FIREForever; use
 
 ### Mission and roles
 
-Maximise sustainable realised net gold per active player minute, with reliable accounting, conservative risk and minimum manual effort. The player always performs buy, cancel, sell and repost actions. No unattended gameplay or mandatory external AI.
+The mission and the gold-compounding cycle are defined once, in CLAUDE.md (Mission). Every work package must serve that cycle. The player always performs buy, cancel, sell and repost actions. No unattended gameplay or mandatory external AI.
 
 - **Claude Code: lead developer and architect** (owner direction 2026-11-30). Final say on architecture
   (CLAUDE.md, docs/DESIGN.md), reviews and integrates every PR, resolves conflicts between contributors,
