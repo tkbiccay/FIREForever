@@ -21,33 +21,48 @@ ns.DEFAULTS = {
     relistCapPct = 25,   -- most of the spendable gold one relist item may take
 }
 
--- Keep list: [itemID] = true, never offered for sale. Recoverable entries (string IDs, any true-ish
--- value) are normalised; anything else is set aside in keepRejected and reported, never silently lost.
+-- Keep list: [itemID] = true, never offered for sale. Fails closed:
+-- - a valid itemID with any stored value is protected (unclear values too, until /fireforever unkeep);
+-- - entries with an unreadable ID are set aside in keepRejected and reported;
+-- - a list that is not a table sets keepUnreadable: every sellable item is Review until the player runs
+--   /fireforever keep reset. The flag is saved, so a reload does not quietly lift it.
+-- A missing list (first load, upgrade) is simply empty.
 function ns.LoadKeep(db)
     local raw = db.keep
     db.keep = {}
-    if raw == nil then return end
-    if type(raw) ~= "table" then
-        db.keepRejected = { damaged = raw }
-        ns.Print("Keep list was damaged and could not be read; it is empty now. Re-add items with "
-            .. "/fireforever keep. The old value is kept in saved data (keepRejected).")
+    if raw == nil then
+        if db.keepUnreadable then ns.Print("Keep list unreadable: sell advice paused. /fireforever keep reset") end
         return
     end
-    local rejected = 0
+    if type(raw) ~= "table" then
+        db.keepRejected = db.keepRejected or {}
+        db.keepRejected.damaged = raw
+        db.keepUnreadable = true
+        ns.Print("Keep list was damaged and could not be read. Sell advice is paused (every item is Review) "
+            .. "until you check your items and run /fireforever keep reset.")
+        return
+    end
+    local rejected, unclear = 0, 0
     for k, v in pairs(raw) do
         local id = tonumber(k)
-        if id and id > 0 and id == math.floor(id) and id < math.huge and v ~= false and v ~= nil then
+        if id and id > 0 and id == math.floor(id) and id < 2147483648 then
             db.keep[id] = true
+            if v ~= true then unclear = unclear + 1 end
         else
             db.keepRejected = db.keepRejected or {}
             db.keepRejected[k] = v
             rejected = rejected + 1
         end
     end
+    if unclear > 0 then
+        ns.Print(string.format("%d keep-list entries had unclear values and stay protected; /fireforever unkeep "
+            .. "any you want to sell.", unclear))
+    end
     if rejected > 0 then
         ns.Print(string.format("%d keep-list entries could not be read and are not protected; they are kept "
             .. "in saved data (keepRejected). Re-add those items with /fireforever keep.", rejected))
     end
+    if db.keepUnreadable then ns.Print("Keep list unreadable: sell advice paused. /fireforever keep reset") end
 end
 
 function ns.Setting(key)

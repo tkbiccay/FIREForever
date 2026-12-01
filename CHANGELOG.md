@@ -6,10 +6,12 @@
   (`/fireforever keep <item>`, `unkeep`, `keep` to list). Equipment (white or better), items whose binding
   or item data cannot be read (or is incomplete) show as `Review`: not counted in estimates, never handed
   off. Grey gear and trade goods are unchanged. Engine `Deals.Guard` (fails closed); `Prices.Class`.
-- Sell clicks re-check the keep list and item data at click time, hand off only AH rows, and need the slot's
-  binding and lock state to be known (`isLocked == false`).
-- Saved data: `keep = { [itemID] = true }` (additive). On load, string IDs and true-ish values are
-  normalised; unreadable entries or a damaged list are set aside in `keepRejected` and reported in chat.
+- Sell clicks re-check at click time: the item must still be in a listed slot with readable binding (else no
+  advice, Vendor included), the keep list and item data are re-checked, only AH rows are handed off, and the
+  AH path needs the slot unbound and `isLocked == false`.
+- Saved data: `keep = { [itemID] = true }` (additive; missing on upgrade = empty). Fails closed on load: a
+  valid ID with any value stays protected; unreadable IDs go to `keepRejected` (reported); a damaged list
+  sets `keepUnreadable` (saved), making every sellable item Review until `/fireforever keep reset`.
 - Selftest price lines show quality, equip slot, class, bind type and the guard result (check 16).
 
 ## 0.7.0 - 2026-12-01

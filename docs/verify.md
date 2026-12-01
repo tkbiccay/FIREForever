@@ -324,5 +324,6 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 2. Sell tab: the quest item is not listed; the footer says `Kept: 1 quest item.` The equipment shows `Review`
    with `-` as total; clicking it says `not offered for sale`. The Overview sell estimate leaves it out.
 3. `/fireforever keep` then shift-click a trade good: it leaves the Sell list; footer shows
-   `1 on your keep list`. `/fireforever unkeep` + shift-click brings it back.
+   `1 on your keep list`. `/fireforever unkeep` + shift-click brings it back. `/fireforever keep reset`
+   says `nothing to reset`.
 

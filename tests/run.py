@@ -1270,7 +1270,7 @@ def test_sell_click_fails_closed_on_bound_locked_or_unknown_state():
     lua.execute("local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) local i = f(b, s) i.isLocked = true return i end")
     assert "bound or locked" in ns.Handoff.Sell(ah) and g.POSTED is None
     lua.execute("CLOCK = 5 C_Container.GetContainerItemInfo = function() return { stackCount = 1 } end")   # isBound unknown
-    assert "bound or locked" in ns.Handoff.Sell(ah) and g.POSTED is None
+    assert "Cannot confirm Thing is still in your bags" in ns.Handoff.Sell(ah) and g.POSTED is None
     lua.execute("CLOCK = 9 C_Container.GetContainerItemInfo = nil")
     assert "Cannot confirm" in ns.Handoff.Sell(ah) and g.POSTED is None
 
@@ -2229,20 +2229,65 @@ def test_unloaded_item_with_prices_is_review_not_sell():
     assert (r.where, r.why, r.total) == ("review", "item info not loaded", 0)
 
 
-def test_keep_list_load_normalises_and_reports_damage():
+def test_keep_list_load_normalises_and_fails_closed():
     lua, ns = new_client("""FIREForeverDB = { dbVersion = 4, loadCount = 1,
-        keep = { [301] = true, ["302"] = true, [303] = 1, ["junk"] = true, [-5] = true, [304] = false } }""")
+        keep = { [301] = true, ["302"] = true, [303] = 1, ["junk"] = true, [-5] = true, [304] = false,
+                 [1e300] = true } }""")
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     k = ns.db.keep
-    assert (k[301], k[302], k[303], k[304]) == (True, True, True, None)
-    assert ns.db.keepRejected["junk"] is True and ns.db.keepRejected[-5] is True and ns.db.keepRejected[304] is False
-    assert any("3 keep-list entries could not be read" in l for l in printed(lua))
-    lua2, ns2 = new_client("FIREForeverDB = { dbVersion = 4, loadCount = 1, keep = 'junk' }")
-    lua2.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
-    assert ns2.db.keepRejected.damaged == "junk" and any("Keep list was damaged" in l for l in printed(lua2))
+    assert (k[301], k[302], k[303], k[304]) == (True, True, True, True)     # unclear values stay protected
+    assert ns.db.keepRejected["junk"] is True and ns.db.keepRejected[-5] is True
+    out = printed(lua)
+    assert any("2 keep-list entries had unclear values and stay protected" in l for l in out)
+    assert any("3 keep-list entries could not be read" in l for l in out)
+    assert not ns.db.keepUnreadable
     lua3, ns3 = new_client("FIREForeverDB = { dbVersion = 4, loadCount = 1, keep = { [301] = true } }")
     lua3.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     assert ns3.db.keep[301] is True and ns3.db.keepRejected is None        # reload keeps valid entries
+    lua4, ns4 = new_client("FIREForeverDB = { dbVersion = 4, loadCount = 1 }")
+    lua4.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert len(list(ns4.db.keep.items())) == 0 and not ns4.db.keepUnreadable   # upgrade: empty, valid
+
+
+def test_unreadable_keep_list_pauses_sell_advice_until_reset():
+    saved = "FIREForeverDB = { dbVersion = 4, loadCount = 1, keep = 'junk' }"
+    lua, ns = new_client(saved)
+    lua.execute(ATR_OK + GUARD_BAGS)
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.keepUnreadable and ns.db.keepRejected.damaged == "junk"
+    rows, _, kept = ns.Bags.SellRows()
+    where = {r.itemID: (r.where, r.why) for r in rows.values()}
+    assert where[100] == ("review", "keep list unreadable: /fireforever keep reset")
+    assert 300 not in where                                                  # quest items still kept
+    # The flag is saved: a reload with the (now empty) list stays paused.
+    lua2, ns2 = new_client("FIREForeverDB = { dbVersion = 4, loadCount = 2, keep = {}, keepUnreadable = true }")
+    lua2.execute(ATR_OK + GUARD_BAGS)
+    lua2.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    rows2, _, _ = ns2.Bags.SellRows()
+    assert all(r.where == "review" for r in rows2.values())
+    assert any("sell advice paused" in l for l in printed(lua2))
+    lua2.globals().STUB.Slash("/fireforever", "keep reset")
+    assert not ns2.db.keepUnreadable
+    rows3, _, _ = ns2.Bags.SellRows()
+    assert any(r.where in ("ah", "vendor") for r in rows3.values())
+
+
+def test_keep_command_rejects_huge_ids():
+    lua, ns = guard_client()
+    lua.globals().STUB.Slash("/fireforever", "keep " + "9" * 40)
+    assert any("Not an item" in l for l in printed(lua)) and len(list(ns.db.keep.items())) == 0
+
+
+def test_stale_vendor_row_needs_the_item_still_in_bags():
+    lua, ns, g, ah, vendor = protect_click_client()
+    lua.execute("""local f = C_Container.GetContainerItemInfo
+        C_Container.GetContainerItemInfo = function(b, s) local i = f(b, s) if i then i.isBound = nil end return i end""")
+    msg = ns.Handoff.Sell(vendor)
+    assert "Cannot confirm" in msg and "vendor" not in msg and no_handoff(g)
+    lua.execute("C_Container.GetContainerItemID = function() return 999 end")    # slot now holds another item
+    msg = ns.Handoff.Sell(vendor)
+    assert "Cannot confirm" in msg and "vendor" not in msg and no_handoff(g)
 
 
 def test_keep_command_rejects_non_items():

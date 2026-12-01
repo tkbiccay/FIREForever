@@ -77,6 +77,7 @@ function Bags.GuardFor(itemID, boundKnown, keep)
     keep = keep or (ns.db and ns.db.keep) or {}
     local info = ns.Prices.Class(itemID)
     info.kept, info.boundKnown = keep[itemID] == true, boundKnown
+    info.keepUnreadable = ns.db and ns.db.keepUnreadable or nil
     return ns.Deals.Guard(info)
 end
 
@@ -138,7 +139,7 @@ end
 local function itemArg(args)
     local text = table.concat(args, " ")
     local id = tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
-    return id and id > 0 and id or nil
+    return id and id > 0 and id < 2147483648 and id or nil
 end
 
 local function setKeep(id, on)
@@ -152,6 +153,13 @@ end
 
 ns.AddCommand("keep", "<item> - never offer this item for sale (no item: list them)", function(args)
     if not ns.db then return ns.Print("Not loaded yet.") end
+    if args[1] == "reset" and #args == 1 then
+        if not ns.db.keepUnreadable then return ns.Print("Keep list is readable; nothing to reset.") end
+        ns.db.keepUnreadable = nil
+        Bags.sellDirty = true
+        ns.Changed("sell")
+        return ns.Print("Keep list reset: sell advice resumed. Re-add items with /fireforever keep.")
+    end
     local id = itemArg(args)
     if id then return setKeep(id, true) end
     if #args > 0 then return ns.Print("Not an item: shift-click it or give its item ID.") end

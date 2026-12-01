@@ -141,7 +141,8 @@ function Deals.Repost(mine, cheapest, qty, vendor, cost)
 end
 
 -- Whether a bag item may be offered for sale. Fails closed: anything not known to be safe is "review".
--- info: { kept, cached, classID, bindType, equipLoc, quality, boundKnown }. classID, bindType and quality
+-- info: { kept, keepUnreadable, cached, classID, bindType, equipLoc, quality, boundKnown }.
+-- classID, bindType and quality
 -- must be whole numbers, equipLoc a string ("" for none) and boundKnown true (bag binding read).
 -- Returns nil (fine to sell), or "keep" (never offered) / "review" (shown, not counted, not handed off)
 -- and the reason. Equipment of quality 1 (white) or better is review-only; grey gear may be sold.
@@ -152,6 +153,7 @@ function Deals.Guard(info)
     if info.kept then return "keep", "on your keep list" end
     -- Known quest evidence wins even when other fields are missing.
     if info.classID == Deals.QUEST_CLASS or info.bindType == Deals.QUEST_BIND then return "keep", "quest item" end
+    if info.keepUnreadable then return "review", "keep list unreadable: /fireforever keep reset" end
     if not info.cached then return "review", "item info not loaded" end
     if not (whole(info.classID) and whole(info.bindType) and whole(info.quality) and type(info.equipLoc) == "string")
     then
