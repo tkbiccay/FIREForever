@@ -138,8 +138,7 @@ views.Overview = function(content)
         -- Scanned = a complete one-click scan; a manual search counts only where one-click scan is unavailable.
         local S = ns.Scan
         local lastScan = S.completeAt or (not S.Available() and ns.Flips.lastResultsAt) or nil
-        local stopped = S.last and not S.last.complete and (not S.completeAt or S.last.at > S.completeAt)
-            and S.last.why or nil
+        local stopped = S.last and not S.last.complete and S.last.why or nil
         local step = ns.Cycle.Next({ now = time(), lastScan = lastScan, scanning = S.Active(), scanPages = S.pages,
             stopped = stopped, ahOpen = ns.Handoff.ahOpen,
             newMail = okMail and mail and true or false, reposts = reposts, deals = #buy, plan = plan,

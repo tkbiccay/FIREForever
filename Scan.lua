@@ -34,7 +34,9 @@ local function api()
     return a
 end
 
-function Scan.Available() return api() ~= nil end
+-- false when this client cannot be scanned with one click (no API, or the Browse tab or query could not
+-- be confirmed): manual searches then count as the scan.
+function Scan.Available() return api() ~= nil and not Scan.manualOnly end
 function Scan.Active() return Scan.state ~= "idle" end
 
 -- true on the Browse (buy) tab, false on another tab, nil when it cannot be told.
@@ -81,16 +83,19 @@ function Scan.Stop(why)
     watch(false)
     local s = ns.Flips.scan
     Scan.last = { at = now(), why = why, complete = complete, pages = Scan.pages, items = s.items, deals = s.deals,
-        pending = s.pending - s.recovered }
+        evaluated = s.evaluated, pending = math.max(0, s.pending - s.recovered - s.unresolved) }
     if complete then Scan.completeAt = Scan.last.at end
     ns.Log("scan: stopped (%s) after %d pages, %d items, %d deals, %d awaiting item data", why, Scan.pages,
         s.items, s.deals, Scan.last.pending)
-    ns.Print(complete and string.format("Scan done: %d items checked, %d deals%s. See Buy.", s.items, s.deals,
-            Scan.last.pending > 0 and string.format(", %d still loading item data", Scan.last.pending) or "")
+    ns.Print(complete and string.format("Scan done: %d of %d items evaluated, %d deals%s. See Buy.", s.evaluated,
+            s.items, s.deals, Scan.last.pending > 0 and string.format(", %d still loading item data",
+            Scan.last.pending) or "")
         or string.format("Scan stopped (%s): incomplete, %d items checked so far. Click Scan to try again.",
             why, s.items))
     ns.Changed("buy")
 end
+
+local function late() return now() - (Scan.at or 0) > Scan.STUCK end
 
 -- Send the next request if everything still allows it, else wait for the AH or stop.
 local function request()
@@ -130,22 +135,25 @@ function Scan.Start()
         elseif why == "combat" then
             msg = "Not in combat."
         elseif why == "Browse tab unknown" then
+            Scan.manualOnly = true -- this client cannot be scanned safely: manual searches count instead
             msg = "Cannot confirm the AH Browse tab is open: search with an empty search box instead."
         elseif why then
             msg = "Switch the AH to its Browse tab (not Sell or Auctions), then click Scan."
         elseif not ready(a) then
             msg = "The AH is busy. Click Scan again in a moment."
         else
-            Scan.gen, Scan.pages, Scan.at, Scan.queried = Scan.gen + 1, 0, now(), false
+            Scan.gen, Scan.pages, Scan.at, Scan.queried, Scan.seen = Scan.gen + 1, 0, now(), false, {}
             ns.Flips.handoffUntil = nil -- our first page must restart the coverage counters
             Scan.state = "starting"
             watch(true)
             request()
             if Scan.state == "idle" then
                 msg = "The scan could not start (" .. ((Scan.last and Scan.last.why) or "?") .. ")."
+                if Scan.last and Scan.last.why == "request failed" then Scan.manualOnly = true end
             else
                 ns.Log("scan: started")
                 msg = "Scanning the auction house..."
+                ns.Changed("buy")
             end
         end
     end
@@ -153,28 +161,42 @@ function Scan.Start()
     return msg
 end
 
--- A browse event arrived (Flips has already read it). Accept it only as the page we asked for.
+-- Asked by Flips before it reads a browse event: should this page be processed? A new search (UPDATED)
+-- always is; an added page only while our request is out, after page 1, and not seen before in this scan.
+function Scan.Expect(event, id)
+    if Scan.state == "idle" or event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then return true end
+    return Scan.state == "awaiting" and Scan.pages > 0 and not late() and not Scan.seen[id]
+end
+
+-- A browse event arrived (Flips has already read it, or skipped it). Accept it only as the page we
+-- asked for, read cleanly in this scan, with new rows.
 function Scan.OnResults(event)
     if Scan.state == "idle" then return end
+    if late() then return Scan.Stop("no reply") end
     local first = Scan.pages == 0
     if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and not first then
         return Scan.Stop("another search replaced the scan")
+    end
+    local r = ns.Flips.lastRead
+    if r and r.ignored and r.event == event then
+        ns.Log("scan: %s ignored (repeat, or no request out for it)", tostring(event))
+        return
     end
     if Scan.state ~= "awaiting" or (event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and first) then
         ns.Log("scan: %s ignored (no request out for it)", tostring(event))
         return
     end
-    local r = ns.Flips.lastRead
-    if not r or r.event ~= event or not r.ok or r.gen ~= ns.Flips.gen then return Scan.Stop("results not readable") end
-    if r.count == 0 and not first then return Scan.Stop("no progress") end
-    if not first and r.sig == Scan.sig then
-        ns.Log("scan: repeated page ignored")
-        return
+    if not r or r.event ~= event or not r.ok or (r.bad or 0) > 0
+        or (first and r.gen ~= ns.Flips.gen) or (not first and r.gen ~= Scan.flipsGen) then
+        return Scan.Stop("results not readable")
     end
-    Scan.sig, Scan.pages, Scan.at = r.sig, Scan.pages + 1, now()
+    if r.count == 0 and not first then return Scan.Stop("no progress") end
+    if first then Scan.flipsGen = r.gen end
+    Scan.seen[r.id], Scan.pages, Scan.at = true, Scan.pages + 1, now()
     local a = api()
-    local okF, full = false, false
-    if a then okF, full = pcall(a.HasFullBrowseResults) end
+    local why = blocked(a)
+    if why then return Scan.Stop(why) end
+    local okF, full = pcall(a.HasFullBrowseResults)
     if okF and full == true then return Scan.Stop("complete") end
     if Scan.pages >= Scan.MAX_PAGES then return Scan.Stop("page limit") end
     request()
@@ -182,7 +204,9 @@ end
 
 -- The AH can take requests again: resume only if we were waiting for exactly that.
 function Scan.OnReady()
-    if Scan.state == "throttled" then request() end
+    if Scan.state ~= "throttled" then return end
+    if late() then return Scan.Stop("no reply") end
+    request()
 end
 
 -- Another search (a Buy click asking Auctionator) would replace ours: stop first.

@@ -5,13 +5,16 @@
 - One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
   AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
   - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;
-  - one request out at a time; a page counts only if it answers that request, was read cleanly in this
-    scan and adds new results (repeats ignored, empty or unreadable pages stop it);
+  - one request out at a time; a page counts only if it answers that request, was read cleanly (a real
+    table, no malformed rows) in this scan's generation and is new: every page's full identity is kept for
+    the scan, so repeats (A/B/A included) are skipped before the deal finder counts them; empty later pages,
+    non-table or malformed results stop it. An empty market (first page empty, list full) completes;
+  - the 60 s deadline is checked on every incoming page and ready event, and completion re-checks the tab;
   - another search replacing the list, or a Buy click searching, stops it;
   - a watchdog stops it after 60 s without a page or a ready AH, with no click needed; late events after a
     stop are ignored. Also stops at 200 pages and on AH close.
-  - The cycle counts only a complete scan as "scanned" (a manual search counts only on clients without the
-    browse API). The NEXT STEP card shows `Scanning... N pages` and `Scan incomplete: <why>`.
+  - The cycle counts only a complete scan as "scanned". Where one-click scan cannot be used (no API, Browse
+    tab or query not confirmed) manual searches count instead. The NEXT STEP card shows `Scanning... N pages` and `Scan incomplete: <why>`.
 
 - Overview NEXT STEP card (v0.9.0): the one thing to do now, in cycle order: repost undercut auctions (at the
   AH), collect mail, scan (none in 30 min), buy the plan, check deals' live listings, post, vendor, or

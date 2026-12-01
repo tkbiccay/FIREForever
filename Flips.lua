@@ -245,7 +245,22 @@ function Flips.Alert(deal)
         money(deal.buy), LABEL[deal.kind], money(deal.sellAt), extra, money(deal.profit)))
 end
 
--- Flips.lastRead: how the latest browse event was read { event, ok, count, gen, at }; Scan checks it.
+-- Identity of a page of browse rows: row count and a hash of every row's item key, price and quantity.
+function Flips.PageID(results)
+    local h, n = 0, 0
+    for _, r in ipairs(results) do
+        local t = type(r) == "table" and r or {}
+        local k = type(t.itemKey) == "table" and t.itemKey or {}
+        local s = table.concat({ tostring(k.itemID), tostring(k.itemSuffix), tostring(k.itemLevel),
+            tostring(t.minPrice), tostring(t.totalQuantity) }, ":")
+        for i = 1, #s do h = (h * 31 + s:byte(i)) % 2147483647 end
+        h, n = (h * 31 + 59) % 2147483647, n + 1
+    end
+    return n .. "#" .. h
+end
+
+-- Flips.lastRead: how the latest browse event was read { event, ok, count, bad, gen, id, ignored, at };
+-- Scan checks it.
 function Flips.OnBrowseResults(event, added)
     Flips.lastRead = { event = event, ok = false, count = 0, at = time and time() or 0 }
     local ok, results
@@ -263,17 +278,27 @@ function Flips.OnBrowseResults(event, added)
         ns.Log("flips: GetBrowseResults error: %s", tostring(results))
         return
     end
+    if type(results) ~= "table" then
+        ns.Log("flips: browse results not readable (%s)", type(results))
+        return
+    end
+    -- During a one-click scan, a page it did not ask for (a repeat, or one while no request is out) is not
+    -- processed at all, so it cannot change the scan's counters.
+    local id = Flips.PageID(results)
+    Flips.lastRead.id = id
+    if ns.Scan and not ns.Scan.Expect(event, id) then
+        Flips.lastRead.ignored = true
+        ns.Log("flips: %s ignored (not the page the scan asked for)", event)
+        return
+    end
     -- A new search restarts the counters, except the one a Buy click just asked Auctionator for.
     local handoff = Flips.handoffUntil and (time and time() or 0) <= Flips.handoffUntil
     if event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and not handoff then Flips.ResetScan() end
     local deals, skipped = Flips.Check(results)
     Flips.lastResultsAt = time and time() or nil
     Flips.lastRead.ok, Flips.lastRead.gen = true, Flips.gen
-    Flips.lastRead.count = type(results) == "table" and #results or 0
-    local r1 = type(results) == "table" and results[1]
-    local k1 = type(r1) == "table" and type(r1.itemKey) == "table" and r1.itemKey or {}
-    Flips.lastRead.sig = string.format("%d:%s:%s", Flips.lastRead.count, tostring(k1.itemID),
-        tostring(type(r1) == "table" and r1.minPrice)) -- to spot a repeated page
+    Flips.lastRead.count = #results
+    Flips.lastRead.bad = skipped["no item id or price"] or 0 -- malformed rows
     local parts = {}
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)
