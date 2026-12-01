@@ -2,16 +2,20 @@
 
 ## Unreleased
 
-- Auctions view (new tab): your active auctions from the AH Auctions tab, undercut ones first. Click a row
-  (AH open): Auctionator searches it, and once its listings load you get `Repost at X` (1c under the
-  cheapest other seller), `Let expire, vendor` (undercutting would net no more than a vendor pays) or
-  `Lowest: keep`, or `Repost at X (loss)` when the repost nets less than you paid (FIFO cost from the
-  ledger, rounded up). Expiring under 2 h shows amber (seconds, or the time-left band if that is all the
-  client sends). Commodities only; gear rows show without advice. Read-only:
-  you cancel and repost. Engine: `Deals.Repost`; adapter: `Owned.lua`.
-- `Ledger.LotsByID` and `Ledger.UnitCost` (FIFO cost of the next units sold, read-only).
-- `Depth.ReadCommodity` and `Handoff.Search` extracted so Depth/Buy and Auctions share one code path.
-- Selftest `owned` line: raw fields of your first auction, to confirm the API shape.
+- Auctions tab (v0.7.0): your active auctions (read when you open the AH Auctions tab), undercut first.
+  Click a row (AH open) to load other sellers; advice: `Repost at X`, `Repost at X (loss)`,
+  `Let expire, vendor` or `Lowest: keep`. Read-only: you cancel and repost.
+  - The cut is taken on the whole sale (check 11), deposit not included. Loss only when every listed unit
+    has a recorded purchase (FIFO, shared pro rata across auctions of the item, rounded up) and the item
+    name maps to one itemID; otherwise the cost is shown as unknown with the reason.
+  - "Lowest" only from complete listings (every row read, full, own units marked). Incomplete listings that
+    still show a cheaper seller give provisional advice (`?`); a failed read gives none.
+  - Advice expires 5 min after a check, on purchase and on AH close; time left counts down from the read.
+    A failed owned-auction read is shown as failed, not as an empty list.
+- `Depth.ReadCommodity` validates every row (whole positive price and quantity, 0 <= own <= quantity) and
+  counts a failed count read as unreadable; shared by Buy depth and Auctions. `Handoff.Search` shared too.
+- Ledger: `LotsByID` (withholds ambiguous name/ID), `Basis` (exact FIFO cost and coverage).
+- Selftest `owned` line: raw fields of your first auction (check 15).
 
 ## 0.6.2 - 2026-11-30
 

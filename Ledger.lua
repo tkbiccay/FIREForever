@@ -119,12 +119,16 @@ function Ledger.Report(db, fromT, toT)
     return r
 end
 
--- Unsold purchase lots per item name, oldest first, after FIFO sales; and the itemID seen per name.
+-- Unsold purchase lots per item name, oldest first, after FIFO sales; the itemID seen per name; and
+-- names seen with more than one itemID.
 local function openByName(db)
-    local lots, ids = {}, {}
+    local lots, ids, mixed = {}, {}, {}
     for _, e in ipairs(ordered(db.ledger.events)) do
         lots[e.item] = lots[e.item] or {}
-        if e.itemID then ids[e.item] = e.itemID end
+        if e.itemID then
+            if ids[e.item] and ids[e.item] ~= e.itemID then mixed[e.item] = true end
+            ids[e.item] = e.itemID
+        end
         if e.kind == "buy" then
             local l = lots[e.item]
             l[#l + 1] = { qty = e.qty, cost = e.gross }
@@ -132,30 +136,34 @@ local function openByName(db)
             consume(lots[e.item], e.qty)
         end
     end
-    return lots, ids
+    return lots, ids, mixed
 end
 
--- Unsold lots keyed by itemID: { [itemID] = { { qty, cost }, ... } }, oldest first. Names with no
--- recorded itemID are left out (they cannot be matched to an auction).
+-- Unsold lots keyed by itemID: { [itemID] = { { qty, cost }, ... } }, oldest first. false when the
+-- identity is ambiguous (a name seen with two itemIDs, or two names with one itemID): cost withheld.
+-- Names with no recorded itemID are left out.
 function Ledger.LotsByID(db)
-    local lots, ids = openByName(db)
-    local out = {}
+    local lots, ids, mixed = openByName(db)
+    local out, names = {}, {}
     for item, l in pairs(lots) do
         local id = ids[item]
-        if id and l[1] then out[id] = l end
+        if id then
+            names[id] = (names[id] or 0) + 1
+            if mixed[item] or names[id] > 1 then out[id] = false elseif l[1] then out[id] = l end
+        end
     end
     return out
 end
 
--- Cost per unit of the next `qty` units sold from these lots under FIFO, rounded up so a loss is never
--- hidden, and how many units that covers. nil if no recorded purchase is left. Does not change `lots`.
-function Ledger.UnitCost(lots, qty)
+-- Exact cost of the next qty units sold from these lots under FIFO, and how many units that covers
+-- (fewer than qty when fewer are recorded). nil if none. Does not change `lots`.
+function Ledger.Basis(lots, qty)
     if type(lots) ~= "table" or not lots[1] or type(qty) ~= "number" or qty < 1 then return nil end
     local copy = {}
     for i, l in ipairs(lots) do copy[i] = { qty = l.qty, cost = l.cost } end
     local matched, cost = consume(copy, qty)
     if matched == 0 then return nil end
-    return math.ceil(cost / matched), matched
+    return cost, matched
 end
 
 -- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.

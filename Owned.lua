@@ -14,9 +14,10 @@ ns = ns or {}
 local Owned = {}
 ns.Owned = Owned
 
-Owned.list = {}       -- { { itemID, qty, unit, timeLeft (seconds or nil), band } }, active auctions only
-Owned.market = {}     -- [itemID] = { cheapest (nil: nobody else), at, partial }
-Owned.readAt = nil    -- when the list was last read
+Owned.list = {}       -- { { itemID, qty, unit, timeLeft (seconds at readAt, or nil), band } }, active only
+Owned.market = {}     -- [itemID] = { at, cheapest, complete, unknown, gear } from the latest listings read
+Owned.readAt = nil    -- when the list was last read successfully
+Owned.failed = nil    -- true when the last read failed: the list is not shown as current
 Owned.SOON = 2 * 3600 -- under this many seconds left counts as expiring soon
 -- Time-left band when no seconds are given (retail Enum.AuctionHouseTimeLeftBand; unverified on
 -- Forever, check 15): 0 under 30 min, 1 under 2 h, 2 under 12 h, 3 more.
@@ -25,6 +26,8 @@ Owned.BAND = { [0] = "<30m", [1] = "<2h", [2] = "<12h", [3] = ">12h" }
 local function fn(t, name)
     return type(t) == "table" and type(t[name]) == "function"
 end
+
+local function now() return time and time() or 0 end
 
 function Owned.Has(itemID)
     for _, a in ipairs(Owned.list) do
@@ -40,28 +43,35 @@ local function parse(info)
     local key = info.itemKey
     local itemID = type(key) == "table" and tonumber(key.itemID)
     local qty, unit = tonumber(info.quantity), tonumber(info.buyoutAmount)
-    if not itemID or not qty or qty < 1 then return nil, "no item or quantity" end
-    if not unit or unit <= 0 then return nil, "no buyout" end
+    if not itemID or not qty or qty < 1 or qty ~= math.floor(qty) then return nil, "no item or quantity" end
+    if not unit or unit <= 0 or unit ~= math.floor(unit) then return nil, "no buyout" end
     return { itemID = itemID, qty = qty, unit = unit, timeLeft = tonumber(info.timeLeftSeconds),
-        band = tonumber(info.timeLeft),
-        commodity = type(key) == "table" and (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 }
+        band = tonumber(info.timeLeft) }
 end
 
--- Read every owned auction the client holds. Tries GetOwnedAuctions(), then the indexed API.
+-- Read every owned auction the client holds. Tries GetOwnedAuctions(), then the indexed API. A failed
+-- read keeps nothing: the view says so instead of showing an empty or old list as current.
 function Owned.Read()
     local ah = C_AuctionHouse
-    local raw = {}
+    local raw, ok = {}, true
     if fn(ah, "GetOwnedAuctions") then
-        local ok, t = pcall(ah.GetOwnedAuctions)
-        if ok and type(t) == "table" then raw = t end
+        local okT, t = pcall(ah.GetOwnedAuctions)
+        if okT and type(t) == "table" then raw = t else ok = false end
     elseif fn(ah, "GetNumOwnedAuctions") and fn(ah, "GetOwnedAuctionInfo") then
         local okN, n = pcall(ah.GetNumOwnedAuctions)
-        for i = 1, (okN and tonumber(n) or 0) do
-            local ok, info = pcall(ah.GetOwnedAuctionInfo, i)
-            if ok then raw[#raw + 1] = info end
+        ok = okN and type(tonumber(n)) == "number"
+        for i = 1, (ok and tonumber(n) or 0) do
+            local okI, info = pcall(ah.GetOwnedAuctionInfo, i)
+            if okI then raw[#raw + 1] = info else ok = false end
         end
     else
         ns.Log("owned: no owned-auction API")
+        return
+    end
+    if not ok then
+        Owned.list, Owned.readAt, Owned.failed = {}, nil, true
+        ns.Log("owned: reading your auctions failed: list cleared")
+        ns.Changed("owned")
         return
     end
     local list, skipped = {}, {}
@@ -69,7 +79,7 @@ function Owned.Read()
         local a, why = parse(info)
         if a then list[#list + 1] = a else skipped[why] = (skipped[why] or 0) + 1 end
     end
-    Owned.list, Owned.readAt = list, time and time() or 0
+    Owned.list, Owned.readAt, Owned.failed = list, now(), nil
     Owned.first = raw[1] -- kept for the selftest probe
     local parts = {}
     for why, n in pairs(skipped) do parts[#parts + 1] = n .. " " .. why end
@@ -78,58 +88,99 @@ function Owned.Read()
     ns.Changed("owned")
 end
 
--- Live listings for an item you have listed (from Depth): remember the cheapest other seller.
-function Owned.OnListings(itemID, listings, ownUnknown, full)
-    if ownUnknown then
-        -- Your own units might be among the cheapest: comparing would be wrong.
-        Owned.market[itemID] = { unknown = true, at = time and time() or 0 }
-        ns.Log("owned: item %d listings do not say which units are yours: no repost advice", itemID)
-    else
-        local cheapest
+-- Commodity listings for an item you have listed (from Depth). complete: every row read, the client says
+-- the list is full, and every row says how many units are yours. Only then is "nobody cheaper" a fact.
+function Owned.OnListings(itemID, listings, ownUnknown, full, bad)
+    local cheapest
+    if not ownUnknown then
         for _, l in ipairs(listings) do
             if l.quantity >= 1 and (not cheapest or l.unitPrice < cheapest) then cheapest = l.unitPrice end
         end
-        Owned.market[itemID] = { cheapest = cheapest, at = time and time() or 0, partial = not full }
-        ns.Log("owned: item %d cheapest other seller %s", itemID,
-            cheapest and ns.Money.Format(cheapest) or "none")
     end
+    local complete = full and (bad or 0) == 0 and not ownUnknown
+    Owned.market[itemID] = { at = now(), cheapest = cheapest, complete = complete, unknown = ownUnknown }
+    ns.Log("owned: item %d listings %s, cheapest other seller %s", itemID,
+        ownUnknown and "do not mark your units" or complete and "complete" or "incomplete",
+        cheapest and ns.Money.Format(cheapest) or "none seen")
     ns.Changed("owned")
 end
 
+-- Non-commodity listings loaded for an item you have listed: no advice (per-auction pricing not yet done).
+function Owned.OnNotCommodity(itemID)
+    Owned.market[itemID] = { at = now(), gear = true }
+    ns.Changed("owned")
+end
+
+function Owned.ClearMarket(why)
+    if next(Owned.market) then
+        Owned.market = {}
+        ns.Log("owned: %s: other sellers' prices cleared", why)
+        ns.Changed("owned")
+    end
+end
+
+-- Seconds left now, from the seconds the client gave at readAt.
+function Owned.Left(a)
+    if not a.timeLeft then return nil end
+    return math.max(0, a.timeLeft - (now() - (Owned.readAt or now())))
+end
+
+-- Your estimated cost for each item's listed units: FIFO over the units of that item you have listed in
+-- total, shared pro rata (rounded up) across its auctions. Only when every listed unit is covered by a
+-- recorded purchase and the item's identity is unambiguous; otherwise the reason it is unknown.
+local function costs()
+    local lots = (ns.db and ns.db.ledger) and ns.Ledger.LotsByID(ns.db) or {}
+    local listed, out = {}, {}
+    for _, a in ipairs(Owned.list) do listed[a.itemID] = (listed[a.itemID] or 0) + a.qty end
+    for id, qty in pairs(listed) do
+        if lots[id] == false then
+            out[id] = { why = "item name is ambiguous in the ledger" }
+        else
+            local total, matched = ns.Ledger.Basis(lots[id], qty)
+            if not total then
+                out[id] = { why = "no recorded purchase" }
+            elseif matched < qty then
+                out[id] = { why = string.format("purchases recorded for %d of %d listed", matched, qty) }
+            else
+                out[id] = { total = total, listed = qty }
+            end
+        end
+    end
+    return out
+end
+
 -- Rows for the Auctions view, advice first (undercut, loss, floor, then the rest), each with
--- { itemID, qty, unit, timeLeft, band, soon, cost, advice = Deals.Repost result or nil, why }.
+-- { itemID, qty, unit, left, band, soon, cost (total or nil), costWhy, advice, provisional, why }.
 local RANK = { undercut = 1, loss = 2, floor = 3, lowest = 5 }
 function Owned.Rows()
-    local now, fresh = time and time() or 0, ns.Depth.FRESH_SECONDS
-    local lots = (ns.db and ns.db.ledger) and ns.Ledger.LotsByID(ns.db) or {}
-    -- Cost per unit over all your listed units of an item, so two auctions of it share one FIFO rate.
-    local listed, cost = {}, {}
-    for _, a in ipairs(Owned.list) do listed[a.itemID] = (listed[a.itemID] or 0) + a.qty end
-    for id, qty in pairs(listed) do cost[id] = ns.Ledger.UnitCost(lots[id], qty) end
+    local t, fresh, c = now(), ns.Depth.FRESH_SECONDS, costs()
     local rows = {}
     for _, a in ipairs(Owned.list) do
-        local r = { itemID = a.itemID, qty = a.qty, unit = a.unit, timeLeft = a.timeLeft, band = a.band,
-            cost = cost[a.itemID] }
-        if a.timeLeft then r.soon = a.timeLeft < Owned.SOON else r.soon = a.band ~= nil and a.band <= 1 end
+        local k = c[a.itemID]
+        local r = { itemID = a.itemID, qty = a.qty, unit = a.unit, left = Owned.Left(a), band = a.band,
+            cost = k.total and math.ceil(k.total * a.qty / k.listed) or nil, costWhy = k.why }
+        if r.left then r.soon = r.left < Owned.SOON else r.soon = a.band ~= nil and a.band <= 1 end
         local m = Owned.market[a.itemID]
-        if not a.commodity then
-            r.why = "gear: not compared yet"
-        elseif not m or now - m.at > fresh then
+        if not m or t - m.at > fresh then
             r.why = "click to check other sellers"
+        elseif m.gear then
+            r.why = "not a commodity: not compared yet"
         elseif m.unknown then
             r.why = "cannot tell your units apart"
+        elseif m.complete or (m.cheapest and m.cheapest <= a.unit) then
+            -- Incomplete listings still prove a cheaper seller exists; the price is then provisional
+            -- (an unread row may be cheaper still), and "nobody cheaper" is never concluded from them.
+            r.advice, r.why = ns.Deals.Repost(a.unit, m.cheapest, a.qty, (ns.Prices.Vendor(a.itemID)), r.cost)
+            r.provisional = r.advice and not m.complete or nil
         else
-            r.advice, r.why = ns.Deals.Repost(a.unit, m.cheapest, (ns.Prices.Vendor(a.itemID)), r.cost)
-            if r.advice and m.partial then r.partial = true end
+            r.why = "listings incomplete: click again"
         end
         r.rank = r.advice and RANK[r.advice.action] or 4
         rows[#rows + 1] = r
     end
     table.sort(rows, function(x, y)
         if x.rank ~= y.rank then return x.rank < y.rank end
-        if (x.timeLeft or math.huge) ~= (y.timeLeft or math.huge) then
-            return (x.timeLeft or math.huge) < (y.timeLeft or math.huge)
-        end
+        if (x.left or math.huge) ~= (y.left or math.huge) then return (x.left or math.huge) < (y.left or math.huge) end
         return x.itemID < y.itemID
     end)
     return rows
@@ -154,3 +205,4 @@ function Owned.Check(row)
 end
 
 ns.RegisterEvent("OWNED_AUCTIONS_UPDATED", Owned.Read)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Owned.ClearMarket("AH closed") end)

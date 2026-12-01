@@ -273,27 +273,27 @@ views.Auctions = function(content)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(d.qty)
             r.cells[3]:SetText(money(d.unit))
-            r.cells[4]:SetText(left(d.timeLeft, d.band))
+            r.cells[4]:SetText(left(d.left, d.band))
             color(r.cells[4], d.soon and C.warn or C.dim)
             local a = d.advice
-            r.cells[5]:SetText(a and (string.format(ACTION[a.action], money(a.price)) .. (d.partial and " *" or ""))
+            r.cells[5]:SetText(a and (string.format(ACTION[a.action], money(a.price)) .. (d.provisional and " ?" or ""))
                 or d.why or "")
             color(r.cells[5], not a and C.dim or a.action == "undercut" and C.accent
                 or (a.action == "floor" or a.action == "loss") and C.warn or C.good)
-            local paid = d.cost and string.format(" You paid %s each.", money(d.cost))
-                or " Cost unknown (no recorded purchase)."
-            if a and (a.action == "undercut" or a.action == "loss") then
-                r.tip = string.format("Someone lists at or under your %s. At %s you net %s each after the cut.%s%s%s",
-                    money(d.unit), money(a.price), money(a.net), paid,
-                    a.loss and string.format(" That loses %s each.", money(a.loss)) or "",
-                    d.partial and " Listings only partly loaded." or "")
-            elseif a and a.action == "floor" then
-                r.tip = string.format("Undercutting nets %s each, no more than a vendor pays.", money(a.net))
+            local paid = d.cost and string.format(" Your estimated cost: %s (FIFO from recorded purchases).",
+                money(d.cost)) or (" Cost unknown: " .. (d.costWhy or "?") .. ".")
+            if a and a.price then
+                r.tip = string.format("If you cancel (deposit lost) and relist all %d at %s each, you net %s "
+                    .. "after the cut (%s each).%s%s%s", d.qty, money(a.price), money(a.net), money(a.netEach), paid,
+                    a.loss and string.format(" That is %s less than you paid.", money(a.loss)) or "",
+                    d.provisional and " Listings were incomplete: a cheaper seller may exist; click again." or "")
             end
         end, "No auctions read yet. Open the AH and its Auctions tab.")
         local at = ns.Owned.readAt
-        foot:SetText(at and string.format("%d auctions, read %s. Reopen the Auctions tab to refresh.", #rows,
-            ago(at)) or "Your auctions appear after you open the AH Auctions tab.")
+        foot:SetText(ns.Owned.failed and "Reading your auctions failed: reopen the AH Auctions tab."
+            or at and string.format("%d auctions, read %s. Reopen the Auctions tab to refresh. Advice expires "
+                .. "5 min after a check.", #rows, ago(at))
+            or "Your auctions appear after you open the AH Auctions tab.")
     end
     return v
 end
