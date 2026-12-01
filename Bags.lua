@@ -72,6 +72,40 @@ end
 -- Cached until the bags, settings or item info change, or for at most a minute (prices move).
 Bags.SELL_CACHE_SECONDS = 60
 
+-- Protection for an item right now: current keep list and item data (Deals.Guard).
+function Bags.GuardFor(itemID, boundKnown, keep)
+    keep = keep or (ns.db and ns.db.keep) or {}
+    local info = ns.Prices.Class(itemID)
+    info.kept, info.boundKnown = keep[itemID] == true, boundKnown
+    return ns.Deals.Guard(info)
+end
+
+-- One bag entry's Sell row (guard "review" or nil), or an unpriced tally. Kept items never get here.
+function Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
+    local ah = not e.bound and ns.Prices.Auction(e.itemID) or nil
+    local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
+    local vendor = ns.Prices.Vendor(e.itemID)
+    -- Hold advice compares AH search observations with each other only (History); Auctionator
+    -- prices are not mixed into that series (their unit may differ, see verify check 10).
+    local median, recentLow
+    local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today)
+    if stats and stats.days >= ns.Flips.MIN_DAYS then
+        median = stats.median
+        if today - stats.lastDay <= staleDays then recentLow = stats.last end
+    end
+    local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
+    if guard == "review" then
+        advice = { where = "review", why = guardWhy, unit = advice and advice.unit, total = 0, stale = false }
+    end
+    if advice then
+        advice.itemID, advice.count, advice.slots = e.itemID, e.count, e.slots
+        rows[#rows + 1] = advice
+    else
+        unpriced.count = unpriced.count + 1
+        unpriced.reasons[why] = (unpriced.reasons[why] or 0) + 1
+    end
+end
+
 function Bags.SellRows()
     local now = time and time() or 0
     local c = Bags.sellCache
@@ -83,37 +117,12 @@ function Bags.SellRows()
     local staleDays = ns.Setting and ns.Setting("staleDays") or 2
     local today = ns.Flips.Today()
     for _, e in ipairs(Bags.Get()) do
-        local info = ns.Prices.Class(e.itemID)
-        info.kept, info.boundKnown = keep[e.itemID] == true, e.boundKnown
-        local guard, guardWhy = ns.Deals.Guard(info)
+        local guard, guardWhy = Bags.GuardFor(e.itemID, e.boundKnown, keep)
         if guard == "keep" then
             kept.count = kept.count + 1
             kept.reasons[guardWhy] = (kept.reasons[guardWhy] or 0) + 1
-        end
-        local ah = guard ~= "keep" and not e.bound and ns.Prices.Auction(e.itemID) or nil
-        local age = ah and ns.Prices.AuctionAge(e.itemID) or nil
-        local vendor = ns.Prices.Vendor(e.itemID)
-        -- Hold advice compares AH search observations with each other only (History); Auctionator
-        -- prices are not mixed into that series (their unit may differ, see verify check 10).
-        local median, recentLow
-        local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today)
-        if stats and stats.days >= ns.Flips.MIN_DAYS then
-            median = stats.median
-            if today - stats.lastDay <= staleDays then recentLow = stats.last end
-        end
-        local advice, why
-        if guard ~= "keep" then
-            advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
-        end
-        if guard == "review" then
-            advice = { where = "review", why = guardWhy, unit = advice and advice.unit, total = 0, stale = false }
-        end
-        if advice then
-            advice.itemID, advice.count, advice.slots = e.itemID, e.count, e.slots
-            rows[#rows + 1] = advice
-        elseif guard ~= "keep" then -- kept items are counted above, not as unpriced
-            unpriced.count = unpriced.count + 1
-            unpriced.reasons[why] = (unpriced.reasons[why] or 0) + 1
+        else
+            Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
         end
     end
     table.sort(rows, function(a, b)
@@ -128,7 +137,8 @@ end
 -- /fireforever keep <item link or ID>, /fireforever unkeep <...>, /fireforever keep (lists them).
 local function itemArg(args)
     local text = table.concat(args, " ")
-    return tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
+    local id = tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
+    return id and id > 0 and id or nil
 end
 
 local function setKeep(id, on)
@@ -144,6 +154,7 @@ ns.AddCommand("keep", "<item> - never offer this item for sale (no item: list th
     if not ns.db then return ns.Print("Not loaded yet.") end
     local id = itemArg(args)
     if id then return setKeep(id, true) end
+    if #args > 0 then return ns.Print("Not an item: shift-click it or give its item ID.") end
     local names = {}
     for kid in pairs(ns.db.keep) do names[#names + 1] = ns.Prices.Item(kid) or ("item " .. kid) end
     table.sort(names)
@@ -154,7 +165,7 @@ end)
 ns.AddCommand("unkeep", "<item> - take an item off the keep list", function(args)
     if not ns.db then return ns.Print("Not loaded yet.") end
     local id = itemArg(args)
-    if not id then return ns.Print("Usage: /fireforever unkeep <shift-click an item>") end
+    if not id then return ns.Print("Not an item. Usage: /fireforever unkeep <shift-click an item>") end
     setKeep(id, false)
 end)
 

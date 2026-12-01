@@ -319,7 +319,8 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 
 1. `/fireforever selftest`: each `price` line now ends with `quality=.. equip=.. class=.. bind=.. guard=..`.
    Expected: quest item `class=12` or `bind=4` and `guard=keep (quest item)`; equipment `equip=INVTYPE_...`
-   and `guard=review (...)`; grey gear and trade goods `guard=sell`. Report the lines.
+   and `guard=review (...)`; grey gear and trade goods `bound=false guard=sell`. Any `nil` field or
+   `bound=unknown` means the layout differs: report the lines before relying on the guard.
 2. Sell tab: the quest item is not listed; the footer says `Kept: 1 quest item.` The equipment shows `Review`
    with `-` as total; clicking it says `not offered for sale`. The Overview sell estimate leaves it out.
 3. `/fireforever keep` then shift-click a trade good: it leaves the Sell list; footer shows

@@ -21,6 +21,35 @@ ns.DEFAULTS = {
     relistCapPct = 25,   -- most of the spendable gold one relist item may take
 }
 
+-- Keep list: [itemID] = true, never offered for sale. Recoverable entries (string IDs, any true-ish
+-- value) are normalised; anything else is set aside in keepRejected and reported, never silently lost.
+function ns.LoadKeep(db)
+    local raw = db.keep
+    db.keep = {}
+    if raw == nil then return end
+    if type(raw) ~= "table" then
+        db.keepRejected = { damaged = raw }
+        ns.Print("Keep list was damaged and could not be read; it is empty now. Re-add items with "
+            .. "/fireforever keep. The old value is kept in saved data (keepRejected).")
+        return
+    end
+    local rejected = 0
+    for k, v in pairs(raw) do
+        local id = tonumber(k)
+        if id and id > 0 and id == math.floor(id) and id < math.huge and v ~= false and v ~= nil then
+            db.keep[id] = true
+        else
+            db.keepRejected = db.keepRejected or {}
+            db.keepRejected[k] = v
+            rejected = rejected + 1
+        end
+    end
+    if rejected > 0 then
+        ns.Print(string.format("%d keep-list entries could not be read and are not protected; they are kept "
+            .. "in saved data (keepRejected). Re-add those items with /fireforever keep.", rejected))
+    end
+end
+
 function ns.Setting(key)
     local s = ns.db and ns.db.settings
     if s and s[key] ~= nil then return s[key] end
@@ -163,7 +192,7 @@ function ns.Migrate(db)
         db.history = { items = {}, count = 0 }
     end
     if type(db.gold) ~= "table" then db.gold = {} end
-    if type(db.keep) ~= "table" then db.keep = {} end -- [itemID] = true: never offered for sale
+    ns.LoadKeep(db)
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
         db.ledger = { events = {}, ids = {} }
     end

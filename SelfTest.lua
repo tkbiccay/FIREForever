@@ -167,11 +167,15 @@ local function priceLines(lines)
         local age, ageWhy = ns.Prices.AuctionAge(id)
         local vendor, vendorWhy = ns.Prices.Vendor(id)
         local c = ns.Prices.Class(id)
+        for _, e in ipairs(ns.Bags and ns.Bags.Get() or {}) do
+            if e.itemID == id then c.boundKnown, c.bound = e.boundKnown, e.bound break end
+        end
         local guard, why = ns.Deals.Guard(c)
         lines[#lines + 1] = string.format("INFO price %d: auction=%s age=%s vendor=%s quality=%s equip=%s "
-            .. "class=%s bind=%s guard=%s", id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
+            .. "class=%s bind=%s bound=%s guard=%s", id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
             vendor and money(vendor) or vendorWhy, tostring(c.quality), tostring(c.equipLoc), tostring(c.classID),
-            tostring(c.bindType), guard and (guard .. " (" .. why .. ")") or "sell")
+            tostring(c.bindType), c.boundKnown and tostring(c.bound) or "unknown",
+            guard and (guard .. " (" .. why .. ")") or "sell")
     end
 end
 
