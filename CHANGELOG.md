@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-01
+
+- Responsiveness (owner request): a 500-row AH page took about 68 ms inside the event (a visible hitch on every
+  page of a scan); now 3-5 ms. Relist checks for pages over 50 rows run in the background at most 4 ms per frame;
+  vendor checks and the scan's own bookkeeping stay immediate. Auctionator's table is read under the same 4 ms
+  frame budget; its scan-day index is built during that read (was a 48 ms rebuild); price points and liquidity
+  are cached per item until the next read.
+- A deal is alerted once per session at the same price (rescans no longer repeat alerts).
+- "evaluated" counts each item once per search (a scan said 7624 of 7240).
+- In game 2026-12-01: first full cycle by hand. A Vendor tab click found Mystic's Robe at 8s, bought, sold to a
+  vendor for 8s 15c.
+
 ## 0.17.1 - 2026-12-01
 
 - Liquidity, independent review: measured against days Auctionator actually scanned (listed on at least half of

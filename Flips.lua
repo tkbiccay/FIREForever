@@ -95,6 +95,7 @@ Flips.pending, Flips.pendingCount = {}, 0
 Flips.scan = { results = 0, items = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
     historyFull = 0 }
 Flips.seenThisSearch = {} -- itemID -> lowest minPrice evaluated in the current search
+Flips.evalSeen = {}       -- itemID -> true once counted as evaluated in the current search
 
 -- Counters restart with each new search; pending rows are kept (they expire by age), so a small
 -- search, such as the one a Buy click starts, cannot throw away a big search's pending work.
@@ -104,6 +105,7 @@ function Flips.ResetScan()
     Flips.scan = { results = 0, items = 0, evaluated = 0, pending = 0, recovered = 0, unresolved = 0, deals = 0,
         historyFull = 0 }
     Flips.seenThisSearch = {}
+    Flips.evalSeen = {}
 end
 
 -- Pending rows older than PENDING_SECONDS are stale observations: count them unresolved and drop them.
@@ -145,6 +147,13 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
     local variants = ns.Prices.HasVariants(itemID)
     local rProfit, rInfo, stats, liq
+    if variants == false and Flips.deferRelist then
+        -- Big page: the relist check (history and liquidity) runs in the background under a frame budget.
+        Flips.QueueRelist(itemID, minPrice, listed, today, seenAt, itemKey, source)
+        local vendorPending = venWhy == "item not cached"
+        if profit then return nil, vendorPending end
+        return vendorPending and vWhy or "relist check queued", vendorPending
+    end
     if variants == nil then
         rInfo = "not enough history" -- unknown until the item is cached; re-checked when it is
     elseif variants then
@@ -227,7 +236,10 @@ function Flips.Check(results, today)
                     Flips.pending[itemID] = nil
                     Flips.pendingCount = Flips.pendingCount - 1
                 end
-                scan.evaluated = scan.evaluated + 1
+                if not Flips.evalSeen[itemID] then
+                    Flips.evalSeen[itemID] = true
+                    scan.evaluated = scan.evaluated + 1
+                end
             end
         end
         if why then skipped[why] = (skipped[why] or 0) + 1 end
@@ -251,7 +263,11 @@ function Flips.OnItemInfo(_, itemID, success)
         local v, vWhy = ns.Prices.Vendor(itemID)
         if p.gen == Flips.gen then -- counters describe the current search only
             if v or vWhy ~= "item not cached" then
-                scan.recovered, scan.evaluated = scan.recovered + 1, scan.evaluated + 1
+                scan.recovered = scan.recovered + 1
+                if not Flips.evalSeen[itemID] then
+                    Flips.evalSeen[itemID] = true
+                    scan.evaluated = scan.evaluated + 1
+                end
             else
                 scan.unresolved = scan.unresolved + 1
             end
@@ -282,7 +298,10 @@ function Flips.FlushAlerts()
     win.shown, win.more, win.best = 0, 0, nil
 end
 
+Flips.alerted = {} -- key -> price alerted this session: the same deal is not alerted again
 function Flips.Alert(deal)
+    if deal.key and Flips.alerted[deal.key] == deal.buy then return end
+    if deal.key then Flips.alerted[deal.key] = deal.buy end
     local now = time and time() or 0
     if now - win.start > Flips.ALERT_WINDOW then
         Flips.FlushAlerts()
@@ -325,6 +344,62 @@ end
 
 -- Flips.lastRead: how the latest browse event was read { event, ok, count, bad, gen, id, ignored, at };
 -- Scan checks it.
+-- Relist checks for big pages, worked off in the background: at most RELIST_BUDGET_MS per frame where the
+-- client has a clock (else RELIST_PER_FRAME items). One job per item: a newer sighting replaces an older one.
+Flips.SYNC_ROWS = 50
+Flips.RELIST_BUDGET_MS = 4
+Flips.RELIST_PER_FRAME = 40
+local rq, rqIndex, rqFrame = {}, {}, nil
+
+local function relistOne(j)
+    local deals = {}
+    local saved = Flips.deferRelist
+    Flips.deferRelist = false
+    -- vendor check again is cheap and keeps one code path; it sees the same price
+    Flips.Evaluate(j.itemID, j.minPrice, j.listed, j.today, deals, j.seenAt, j.itemKey, j.source)
+    Flips.deferRelist = saved
+    for _, d in ipairs(deals) do
+        if d.kind == "relist" and d.profit >= Flips.MinProfit() then Flips.Alert(d) end
+    end
+    return #deals
+end
+
+local function relistStep()
+    local clock = rawget(_G, "debugprofilestop")
+    local start = type(clock) == "function" and clock() or nil
+    local n, found = 0, 0
+    while rq[1] do
+        local j = table.remove(rq, 1)
+        rqIndex[j.itemID] = nil
+        local ok, got = pcall(relistOne, j)
+        if ok then found = found + got else ns.Log("flips: relist check error: %s", tostring(got)) end
+        n = n + 1
+        if start then
+            if clock() - start > Flips.RELIST_BUDGET_MS then break end
+        elseif n >= Flips.RELIST_PER_FRAME then
+            break
+        end
+    end
+    if found > 0 and ns.Changed then ns.Changed("buy") end
+    if not rq[1] then rqFrame:SetScript("OnUpdate", nil) end
+end
+
+function Flips.QueueRelist(itemID, minPrice, listed, today, seenAt, itemKey, source)
+    local j = { itemID = itemID, minPrice = minPrice, listed = listed, today = today, seenAt = seenAt,
+        itemKey = itemKey, source = source }
+    local i = rqIndex[itemID]
+    if i and rq[i] and rq[i].itemID == itemID then
+        rq[i] = j
+    else
+        rq[#rq + 1] = j
+        rqIndex[itemID] = #rq
+    end
+    rqFrame = rqFrame or CreateFrame("Frame")
+    rqFrame:SetScript("OnUpdate", relistStep)
+end
+
+function Flips.RelistQueued() return #rq end
+
 function Flips.OnBrowseResults(event, added)
     Flips.lastRead = { event = event, ok = false, count = 0, at = time and time() or 0 }
     local ok, results
@@ -358,7 +433,9 @@ function Flips.OnBrowseResults(event, added)
     -- A new search restarts the counters, except the one a Buy click just asked Auctionator for.
     local handoff = Flips.handoffUntil and (time and time() or 0) <= Flips.handoffUntil
     if event ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and not handoff then Flips.ResetScan() end
+    Flips.deferRelist = #results > Flips.SYNC_ROWS
     local deals, skipped = Flips.Check(results)
+    Flips.deferRelist = false
     Flips.lastResultsAt = time and time() or nil
     Flips.lastRead.ok, Flips.lastRead.gen = true, Flips.gen
     Flips.lastRead.count = #results
