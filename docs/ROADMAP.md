@@ -25,7 +25,7 @@ Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` no
    collect mail, repost N), driven by existing data. Removes the need to know which tab to use.
 2. [v] **One-click Scan (v0.10.0, check 18).** A Scan button runs the full AH browse (player click, throttle rules in CLAUDE.md),
    feeding the existing coverage and deal logic. Needs a verify check.
-3. [v] **Post queue (v0.11.0, check 19): Sell tab is the queue; post price from live listings, 24h.** Remaining: One list of what to post: bought flips priced at the plan's target, other stock from
+3. [v] **Post queue (v0.11.0, check 19): Sell tab is the queue; per-unit post price from live listings, review below cost or plan target; 24h provisional.** Remaining: One list of what to post: bought flips priced at the plan's target, other stock from
    Sell advice; quantity and duration recommended; clicking hands it to the sell slot as today.
 4. [ ] **Ledger integrity (was 6).** Expired/cancelled auctions, returned stock, deposits, vendor sales:
    real net profit per cycle.

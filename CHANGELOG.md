@@ -4,11 +4,14 @@
 
 ## 0.11.0 - 2026-12-01
 
-- Post price: after a Sell click puts an item in the AH sell slot, its live listings (which the client loads)
-  give the exact price to post: `POST N at X each, 24h`, 1c under the cheapest other seller, net after the
-  cut; `do not post ... sell it to a vendor` when that nets no more than a vendor; below-cost warning when
-  every unit has a recorded purchase. No competition: the Sell estimate. Incomplete listings are said so.
-  Never sets the price or posts. Engine `Deals.PostPrice`; `Handoff.OnPostListings` (check 19).
+- Post price (per unit): after a Sell click puts an item in the AH sell slot, the listings the client
+  loads for it give `POST at X each (1c under the cheapest other seller), 24h (provisional)`, net after the
+  cut and before the deposit. Not confident from bad data: incomplete listings say "cheapest seen so far"
+  or give only a provisional estimate and keep waiting for a complete read; unmarked own listings or an
+  invalid price give no price. `do not post` when a vendor pays at least as much; `REVIEW` (your decision)
+  when the price nets below your estimated FIFO cost or below the buy plan's target. Advice is dropped if
+  the item leaves its slot, becomes protected, the AH closes, another search runs, or after 120 s. Never
+  sets the price or posts. `Deals.PostPrice`, `Handoff.OnPostListings` (check 19).
 
 ## 0.10.0 - 2026-12-01
 

@@ -2632,23 +2632,6 @@ def test_tab_unknown_falls_back_to_manual_searches():
     assert "Scan the auction house" not in overview_texts(lua, ns)
 
 
-def test_deals_post_price():
-    D = deals_lua()
-    r = D.PostPrice(10, 300, True, 400, 50, None)
-    assert (r.action, r.unit, r.net, r.basis, r.partial, r.loss) == ("post", 299, 2990 - 149, "undercut", None, None)
-    r = D.PostPrice(10, 300, False, 400, 50, None)
-    assert r.basis == "undercut" and r.partial                     # cheaper seller seen, more may exist
-    r = D.PostPrice(10, None, True, 400, 50, None)
-    assert (r.unit, r.basis) == (400, "no competition")
-    assert D.PostPrice(10, None, False, 400, 50, None).basis == "estimate"
-    r = D.PostPrice(10, 60, True, 400, 57, None)                   # 59 x 10 = 590 nets 561 <= 570
-    assert (r.action, r.unit) == ("vendor", 59)
-    r = D.PostPrice(17, 12, True, 13, 1, 187)                      # check 11 sale: 11c x 17 nets 178 < 187
-    assert (r.action, r.loss) == ("post", 9)
-    assert D.PostPrice(1, 1, True, 5, None, None).action == "vendor"   # cannot go under 1c
-    assert D.PostPrice(10, None, True, None, 50, None) == (None, "no price")
-    for bad in (0, 1.5, None, float("inf")):
-        assert D.PostPrice(bad, 300, True, 400, 50, None) == (None, "bad quantity")
 
 
 def post_client(rows):
@@ -2664,37 +2647,117 @@ def post_client(rows):
     return lua, ns, g, ah
 
 
+
+
+
+
+def test_deals_post_price():
+    D = deals_lua()
+    r = D.PostPrice(300, True, 400, 50, None, None)
+    assert (r.action, r.unit, r.net, r.basis, r.partial) == ("post", 299, 299 - 14, "undercut", None)
+    r = D.PostPrice(300, False, 400, 50, None, None)
+    assert r.action == "post" and r.partial                        # cheapest observed; more may exist
+    r = D.PostPrice(None, True, 400, 50, None, None)
+    assert (r.action, r.unit, r.basis) == ("post", 400, "no competition")
+    r = D.PostPrice(None, False, 400, 50, None, None)
+    assert (r.action, r.unit) == ("estimate", 400)                 # incomplete, nobody seen: provisional only
+    assert D.PostPrice(60, True, 400, 57, None, None).action == "vendor"      # 59 nets 57
+    r = D.PostPrice(1, True, 400, 5, None, None)
+    assert r.action == "vendor"                                    # 1c listing: vendor pays something
+    assert D.PostPrice(1, True, 400, None, None, None) == (None, "cannot undercut a 1c listing")
+    for bad in (0, -5, float("nan"), "x"):
+        assert D.PostPrice(bad, True, 400, 50, None, None) == (None, "bad listing price"), bad
+    r = D.PostPrice(300, True, 400, 50, 290, None)                 # 299 nets 285 < 290
+    assert (r.action, r.loss) == ("review", 5)
+    r = D.PostPrice(300, True, 400, 50, None, 350)                 # below the plan's target
+    assert (r.action, r.belowTarget) == ("review", 350)
+    assert D.PostPrice(None, True, None, 50, None, None) == (None, "no price")
+
+
+def post_client(rows, full="true"):
+    """rows: Lua list of listings used for whichever item is in the AH row."""
+    lua, ns, g = handoff_client(SELL_SLOT + """
+        C_AuctionHouse = C_AuctionHouse or {}
+        ROWS = """ + rows + """
+        FULL = """ + full + """
+        C_AuctionHouse.GetNumCommoditySearchResults = function(id) if ROWS == 'throw' then error('x') end return #ROWS end
+        C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ROWS[i] end
+        C_AuctionHouse.HasFullCommoditySearchResults = function() return FULL end""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ah, _ = sell_rows(ns)
+    return lua, ns, g, ah
+
+
+def posted(lua, ns, g, ah):
+    ns.Handoff.Sell(ah)
+    before = len(printed(lua))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    out = printed(lua)
+    return out[-1] if len(out) > before else None
+
+
 def test_post_price_follows_live_listings_after_handoff():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
-    ns.Handoff.Sell(ah)
-    assert ns.Handoff.Posting(ah.itemID)
+    msg = posted(lua, ns, g, ah)
+    assert "POST at 9s 99c each (1c under the cheapest other seller), 24h (provisional)" in msg, msg
+    assert "before the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    msg = printed(lua)[-1]
-    assert "POST" in msg and "at 9s 99c each, 24h" in msg and "1c under the cheapest other seller" in msg, msg
-    assert not ns.Handoff.Posting(ah.itemID)                             # said once
-    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    assert printed(lua)[-1] == msg
+    assert printed(lua)[-1] == msg                                 # said once
 
 
-def test_post_price_says_vendor_or_loss_and_ages_out():
-    lua, ns, g, ah = post_client("{ { unitPrice = 3, quantity = 5, numOwnerItems = 0 } }")
-    ns.Handoff.Sell(ah)
+def test_post_price_incomplete_and_unknown_listings_are_not_confident():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }", "false")
+    msg = posted(lua, ns, g, ah)
+    assert "the cheapest seller seen so far" in msg and ns.Handoff.Posting(ah.itemID)   # still waiting
+    lua.execute("FULL = true")
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    assert "do not post" in printed(lua)[-1]                       # 2c nets less than vendor 2s 50c
+    assert "the cheapest other seller)" in printed(lua)[-1] and not ns.Handoff.Posting(ah.itemID)
+    lua, ns, g, ah = post_client("{}", "false")                    # nobody seen, not complete
+    assert "Provisional" in posted(lua, ns, g, ah)
+    lua, ns, g, ah = post_client("'throw'")                        # count read fails: incomplete
+    assert "Provisional" in posted(lua, ns, g, ah)
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5 } }")     # own units unmarked
+    msg = posted(lua, ns, g, ah)
+    assert "no price is given" in msg and "suggested" not in msg
+    lua, ns, g, ah = post_client("{ { unitPrice = 1, quantity = 5, numOwnerItems = 0 } }")
+    assert "do not post" in posted(lua, ns, g, ah)                 # vendor pays 2s 50c
+
+
+def test_post_price_review_for_loss_or_below_target():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
-    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b", t=1, kind="buy", item="Thing", itemID=ah.itemID, qty=ah.count,
-                                             gross=ah.count * 2000)))
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b", t=1, kind="buy", item="Thing", itemID=ah.itemID, qty=1,
+                                             gross=2000)))
+    msg = posted(lua, ns, g, ah)
+    assert msg.startswith("FIREForever: Thing: REVIEW") or "REVIEW" in msg
+    assert "Below your estimated cost by" in msg and "POST at" not in msg
+
+
+def test_post_advice_is_dropped_when_context_changes():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Handoff.Sell(ah)
-    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    assert "Below your cost by" in printed(lua)[-1]
-    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5 } }")   # own units unmarked
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert not ns.Handoff.Posting(ah.itemID)
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     ns.Handoff.Sell(ah)
+    lua.execute("local f = C_Container.GetContainerItemID C_Container.GetContainerItemID = function() return 999 end")
+    before = len(printed(lua))
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    assert "do not mark your own units" in printed(lua)[-1]
+    assert len(printed(lua)) == before and not ns.Handoff.Posting(ah.itemID)   # slot changed: silent
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    g.STUB.Slash("/fireforever", "keep " + str(ah.itemID))
+    before = len(printed(lua))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    assert not any("POST" in l for l in printed(lua)[before:])     # now protected: no advice
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function() end } } }")
+    ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
+    assert not ns.Handoff.Posting(ah.itemID)                       # another search replaced the listings
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Handoff.Sell(ah)
     lua.execute("time = function() return 1000000 + 121 end")
-    assert not ns.Handoff.Posting(ah.itemID)                             # too old: no advice for a later search
+    assert not ns.Handoff.Posting(ah.itemID)
 
 
 def main():
