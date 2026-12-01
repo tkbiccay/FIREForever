@@ -66,7 +66,11 @@ views.Overview = function(content)
     cards.sell:SetScript("OnClick", function() UI.Select("Sell") end)
     cards.data:SetScript("OnClick", function() UI.Select("Market") end)
     local nextStep
-    cards.next:SetScript("OnClick", function() if nextStep and nextStep.view then UI.Select(nextStep.view) end end)
+    cards.next:SetScript("OnClick", function()
+        if not nextStep then return end
+        if nextStep.step == "scan" and ns.Handoff.ahOpen then return ns.Scan.Start() end
+        if nextStep.view then UI.Select(nextStep.view) end
+    end)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("TOPLEFT", 0, -3 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")
@@ -131,7 +135,12 @@ views.Overview = function(content)
         local hasMail = rawget(_G, "HasNewMail")
         local okMail, mail = false, nil
         if type(hasMail) == "function" then okMail, mail = pcall(hasMail) end
-        local step = ns.Cycle.Next({ now = time(), lastScan = ns.Flips.lastResultsAt, ahOpen = ns.Handoff.ahOpen,
+        -- Scanned = a complete one-click scan; a manual search counts only where one-click scan is unavailable.
+        local S = ns.Scan
+        local lastScan = S.completeAt or (not S.Available() and ns.Flips.lastResultsAt) or nil
+        local stopped = S.last and not S.last.complete and S.last.why or nil
+        local step = ns.Cycle.Next({ now = time(), lastScan = lastScan, scanning = S.Active(), scanPages = S.pages,
+            stopped = stopped, ahOpen = ns.Handoff.ahOpen,
             newMail = okMail and mail and true or false, reposts = reposts, deals = #buy, plan = plan,
             post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed })
         if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end

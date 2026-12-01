@@ -336,3 +336,21 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
    `Post N items`, then `All done: log out`. Clicking the card opens the right tab. Report any step that
    looks wrong and what you expected.
 
+## 18. One-click Scan (v0.10.0)
+
+1. Open the AH on its Browse tab. Overview's top card says `Scan the auction house` / `Click here to scan`.
+   Click it (or `/fireforever scan`). Chat: `Scanning the auction house...`, then after some seconds
+   `Scan done: N items checked, M deals.` `/fireforever debug log` shows `scan: started` and
+   `scan: stopped (complete) after P pages`. Compare N with a manual empty search (check 12 coverage).
+2. While it runs, nothing else in the AH should break; then post one item normally to confirm posting works.
+3. Switch to the Sell tab and click Scan: it refuses (`Switch the AH to its Browse tab`).
+4. Close the AH mid-scan: chat says `Scan stopped (AH closed)`.
+5. If step 1 says `Cannot confirm the AH Browse tab` or `refused`, report it with
+   `/dump AuctionHouseFrame.displayMode == AuctionHouseFrameDisplayMode.Buy`.
+6. Event order and ownership: with `/fireforever debug log` after a scan, report the `flips: N results` lines
+   (page 1 from `..._UPDATED`, later pages from `..._ADDED` with only the new rows) and any `scan: ... ignored`
+   lines. During a scan, type a search in the AH box and press Enter: chat must say
+   `Scan stopped (another search replaced the scan)`.
+7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
+   `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
+
