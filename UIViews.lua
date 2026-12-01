@@ -112,7 +112,7 @@ views.Overview = function(content)
             money(ah), money(vendor), hold, unpriced.count))
 
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
-        if rep.sales > 0 or rep.buys > 0 then
+        if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
             foot:SetText(string.format("Realised profit, 7 days: %s%s from %d sales (ROI %s). est. = estimate "
                 .. "from current prices, not a result.", rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales,
                 rep.roi and (rep.roi .. "%") or "n/a"))
@@ -486,19 +486,20 @@ views.Reports = function(content)
         lines[1]:SetText(string.format("Realised profit %s%s   |   ROI %s   |   %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
-        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits lost or on open auctions %s.  "
+        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits not yet refunded %s.  "
             .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.netDeposits),
             r.buys, money(r.spent)))
         lines[3]:SetText((r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
             .. "proceeds (not profit). ", r.unknownUnits, money(r.unknownProceeds)) or "")
             .. "Sales are matched to your AH purchases first in, first out, so farmed or crafted stock of "
-            .. "the same item counts against them. Lost deposits are not included yet.")
+            .. "the same item counts against them. Deposits count until their sale refunds them.")
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
-            row.cells[2]:SetText(e.kind == "buy" and "Buy" or "Sale")
-            color(row.cells[2], e.kind == "buy" and C.dim or C.accent)
+            row.cells[2]:SetText(e.kind == "buy" and "Buy" or e.kind == "deposit" and "Deposit" or "Sale")
+            color(row.cells[2], e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad or C.dim)
             row.cells[3]:SetText(e.qty)
-            row.cells[4]:SetText(money(e.kind == "buy" and e.gross or (e.gross - e.fee)))
+            local amount = e.kind == "sell" and (e.gross - e.fee) or e.gross
+            row.cells[4]:SetText((e.kind == "deposit" and "-" or "") .. money(amount))
             row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
             row.tip = e.kind == "sell" and string.format("Sold for %s, AH cut %s.", money(e.gross), money(e.fee))
                 or nil

@@ -82,14 +82,39 @@ local function consume(lots, qty)
     return matched, cost
 end
 
+-- Pair each sale's refunded deposit with the deposit it repays: same amount, paid before the sale and
+-- within REFUND_WINDOW, oldest unpaired first. Only events up to toT are used.
+-- Returns refunded[depositId] = true and refundOf[saleId] = depositId.
+Ledger.REFUND_WINDOW = 72 * 3600
+function Ledger.MatchRefunds(db, toT)
+    local open, refunded, refundOf = {}, {}, {}
+    for _, e in ipairs(ordered(db.ledger.events)) do
+        if toT and e.t > toT then break end
+        if e.kind == "deposit" then
+            open[#open + 1] = e
+        elseif e.kind == "sell" and e.deposit then
+            for i, d in ipairs(open) do
+                if d.gross == e.deposit and e.t - d.t <= Ledger.REFUND_WINDOW then
+                    refunded[d.id], refundOf[e.id] = true, d.id
+                    table.remove(open, i)
+                    break
+                end
+            end
+        end
+    end
+    return refunded, refundOf
+end
+
 -- Realised results for sales with fromT <= t <= toT (nil = unbounded), using all earlier purchases.
 -- Returns { profit, proceeds, cogs, fees, roi, sales, units, unknownUnits, unknownProceeds,
 --           buys, spent, items = { [item] = { profit, units, itemID } } }
 -- roi is percent of matched cost, nil when no matched cost.
 function Ledger.Report(db, fromT, toT)
     local r = { profit = 0, proceeds = 0, cogs = 0, fees = 0, sales = 0, units = 0, unknownUnits = 0,
-        unknownProceeds = 0, buys = 0, spent = 0, items = {}, depositsPaid = 0, depositsRefunded = 0 }
+        unknownProceeds = 0, buys = 0, spent = 0, items = {}, depositsPaid = 0, depositsRefunded = 0,
+        netDeposits = 0, unmatchedRefunds = 0 }
     local lots = {}
+    local refunded, refundOf = Ledger.MatchRefunds(db, toT)
     for _, e in ipairs(ordered(db.ledger.events)) do
         local inside = (not fromT or e.t >= fromT) and (not toT or e.t <= toT)
         if not toT or e.t <= toT then
@@ -99,12 +124,21 @@ function Ledger.Report(db, fromT, toT)
                 l[#l + 1] = { qty = e.qty, cost = e.gross }
                 if inside then r.buys, r.spent = r.buys + 1, r.spent + e.gross end
             elseif e.kind == "deposit" then
-                if inside then r.depositsPaid = r.depositsPaid + e.gross end
+                if inside then
+                    r.depositsPaid = r.depositsPaid + e.gross
+                    if not refunded[e.id] then r.netDeposits = r.netDeposits + e.gross end
+                end
             else
                 local proceeds = e.gross - e.fee
                 local matched, cost = consume(lots[e.item], e.qty)
+                if inside and e.deposit then
+                    if refundOf[e.id] then
+                        r.depositsRefunded = r.depositsRefunded + e.deposit
+                    else
+                        r.unmatchedRefunds = r.unmatchedRefunds + e.deposit
+                    end
+                end
                 if inside then
-                    r.depositsRefunded = r.depositsRefunded + (e.deposit or 0)
                     local known = (matched == e.qty) and proceeds or math.floor(proceeds * matched / e.qty)
                     r.sales, r.fees = r.sales + 1, r.fees + e.fee
                     r.units, r.unknownUnits = r.units + matched, r.unknownUnits + (e.qty - matched)
@@ -119,10 +153,9 @@ function Ledger.Report(db, fromT, toT)
             end
         end
     end
-    -- Deposits: paid when posting, refunded on the sale invoice, lost on expiry or cancel. Those on
-    -- auctions still listed count as a cost until they sell (never a speculative gain).
-    -- Refunds only offset deposits we recorded (a refund for a deposit paid before tracking is no gain).
-    r.netDeposits = math.max(0, r.depositsPaid - r.depositsRefunded)
+    -- Deposits paid in the period and not refunded by toT (lost on expiry or cancel, or still on an open
+    -- auction) are a cost. A refund only cancels the one deposit it matches; unmatched refunds (deposits
+    -- paid before tracking) are reported, never counted as a gain.
     r.profit = r.profit - r.netDeposits
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
