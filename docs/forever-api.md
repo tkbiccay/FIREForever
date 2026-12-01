@@ -107,3 +107,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | The AH cut is 5% of the sale, rounded down: 187 -> 9, 750 -> 37, 2260 -> 113. `Deals.Net`. | [in-game] | 2026-11-30 | 11 |
 | `daysLeft` from `GetInboxHeaderInfo` is fractional (29.994213104248) on fresh AH mail. | [in-game] | 2026-11-30 | 11 |
 | Blackthornes_TS (All Rights Reserved: ideas only) reads the invoice count as the 11th return (retail layout), noting it is not yet seen on Forever; Mailworthy (MIT) identifies mail by fields that do not change while it waits. | [addon] | 2026-11-30 | 11 |
+| `AUCTIONATOR_PRICE_DATABASE[realm][key]` (Auctionator 357, db v8) holds `m`, `l` (daily lows), `h` (daily highs), `a` (daily available); keys are itemIDs or `gr:<itemID>:<level>`; only the current realm is unpacked at run time. Read by KorwinEconomy. Not a public API. | [addon] | 2026-12-01 | - |
+| TradeSkillMaster v4.15.10 lists interface 16001 in its .toc. | [addon] | 2026-12-01 | - |
