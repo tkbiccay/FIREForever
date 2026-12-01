@@ -197,7 +197,9 @@ function Depth.Plan(rows, gold)
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
             local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinFor(d.kind), Depth.MaxCap(d))
-            if depth.qty > 0 then
+            -- Worth a click: tiny margins (1c vendor flips) enter the plan only if the whole deal reaches the
+            -- silver minimum, so the plan never fills with thousands of units for a few silver.
+            if depth.qty > 0 and depth.profit >= ns.Flips.MinProfit() then
                 -- Exposure already taken: tradeable copies in bags plus your own auctions, at resale value.
                 local held = 0
                 if r.kind == "relist" then
