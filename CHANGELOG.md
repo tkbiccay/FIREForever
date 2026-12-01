@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-01
+
+- Vendor tab (owner request): only AH listings under what a vendor pays, biggest planned total first, same click
+  to search and live-depth plan as Buy (the plan is shared, so gold is never counted twice).
+
 ## 0.15.1 - 2026-12-01
 
 - Independent review of 0.14.2-0.15.0: the relist market reference ends yesterday (today's cheap listing no

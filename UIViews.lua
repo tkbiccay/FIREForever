@@ -161,11 +161,16 @@ end
 
 local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
 
-views.Buy = function(content)
+-- Buy and Vendor flips share one view; kind filters the rows. The plan is always allocated across every deal,
+-- so gold is never counted twice between the two tabs.
+local function buyView(content, kind)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best profit per item first. Click a row (AH open): Auctionator searches it, FIREForever reads the "
-        .. "live listings and plans how many to buy with your gold. You buy.")
+    note(v, kind == "vendor"
+        and ("AH listings under what a vendor pays: buy, then sell to any vendor. Sure exit, any margin. Click a row "
+            .. "(AH open) for the live listings and how many to buy; biggest planned total first.")
+        or ("Best profit per item first. Click a row (AH open): Auctionator searches it, FIREForever reads the "
+            .. "live listings and plans how many to buy with your gold. You buy."))
     local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
@@ -187,6 +192,17 @@ views.Buy = function(content)
         local gold = GetMoney and GetMoney()
         local rows = ns.Flips.BuyRows(gold)
         local alloc, tot = ns.Depth.Plan(rows, gold)
+        if kind then
+            local only = {}
+            for _, r in ipairs(rows) do if r.kind == kind then only[#only + 1] = r end end
+            table.sort(only, function(a, b)
+                local pa, pb = alloc[a.key] and alloc[a.key].profit or 0, alloc[b.key] and alloc[b.key].profit or 0
+                if pa ~= pb then return pa > pb end
+                if a.profit ~= b.profit then return a.profit > b.profit end
+                return a.key < b.key
+            end)
+            rows = only
+        end
         local planned = 0
         for _, a in pairs(alloc) do if a.qty > 0 then planned = planned + 1 end end
         plan:SetText(planned == 0 and "Plan: no live depth yet. Click a Vendor or Relist row with the AH open."
@@ -244,6 +260,9 @@ views.Buy = function(content)
     end
     return v
 end
+
+views.Buy = function(content) return buyView(content) end
+views.Vendor = function(content) return buyView(content, "vendor") end
 
 views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)

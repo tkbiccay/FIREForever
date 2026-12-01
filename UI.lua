@@ -210,7 +210,7 @@ UI.W, UI.SIDEBAR, UI.ItemCell, UI.Color = W, SIDEBAR, itemCell, color
 ---------------------------------------------------------------------------
 -- Views live in UIViews.lua and register in UI.views; order is the sidebar order.
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Sell", "Auctions", "Market", "Portfolio", "Reports",
+local views, order = {}, { "Overview", "Buy", "Vendor", "Sell", "Auctions", "Market", "Portfolio", "Reports",
     "Settings" }
 UI.views, UI.order = views, order
 
@@ -223,6 +223,7 @@ local NEEDS = {
     Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true,
         owned = true },
     Buy = { buy = true, settings = true, item = true, scan = true },
+    Vendor = { buy = true, settings = true, item = true, scan = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Auctions = { owned = true, item = true, ledger = true },
     Market = { market = true, item = true },
