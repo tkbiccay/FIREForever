@@ -201,17 +201,17 @@ function Depth.Plan(rows, gold)
             -- silver minimum, so the plan never fills with thousands of units for a few silver.
             if depth.qty > 0 and depth.profit >= ns.Flips.MinProfit() then
                 -- Exposure already taken: tradeable copies in bags plus your own auctions, at resale value.
-                local held = 0
+                local held, units = 0, 0
                 if r.kind == "relist" then
-                    local units = d.depth.own or 0
+                    units = d.depth.own or 0
                     for _, e in ipairs(ns.Bags and ns.Bags.Get() or {}) do
                         if e.itemID == d.itemID and not e.bound then units = units + e.count end
                     end
                     held = units * math.max(d.buy, net)
                 end
-                local maxQty = r.kind == "relist" and d.perDay or nil -- about one day of the market's supply
+                local maxQty = r.kind == "relist" and d.perDayLow or nil -- about one day of listed supply
                 plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held,
-                    maxQty = maxQty }
+                    maxQty = maxQty, heldUnits = units }
             end
         end
     end

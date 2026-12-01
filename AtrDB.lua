@@ -70,14 +70,37 @@ function AtrDB.Points(itemID)
     return pts
 end
 
--- Liquidity of an item over the LIQ_WINDOW days up to `today`, from Auctionator's daily availability (a):
--- { days = days it was listed, median = median units listed on those days }, or nil when unknown.
+-- Days Auctionator scanned at all (any entry has an h/l price that day), cached per read: a day with no
+-- scan says nothing about an item, so liquidity is measured against scanned days only.
+local scanDays, scanGen
+local function scanned()
+    if scanDays and scanGen == (ns.Flips and ns.Flips.statsGen) then return scanDays end
+    scanDays, scanGen = {}, ns.Flips and ns.Flips.statsGen
+    local t = AtrDB.Table()
+    if not t then return scanDays end
+    for _, e in pairs(t) do
+        if type(e) == "table" and type(e.h) == "table" then
+            for day in pairs(e.h) do
+                local d = ourDay(day)
+                if d then scanDays[d] = true end
+            end
+        end
+    end
+    return scanDays
+end
+
+-- Liquidity over the LIQ_WINDOW days up to `today`, from Auctionator's daily availability (a = the most units
+-- seen listed that day; listings, not sales): { scans = days Auctionator scanned, days = days listed,
+-- median, low = median and lower quartile of units listed on those days }, or nil when unknown.
 AtrDB.LIQ_WINDOW = 14
 function AtrDB.Liquidity(itemID, today)
     local t = AtrDB.Table()
     local e = t and (t[tostring(itemID)] or t[itemID])
     if type(e) ~= "table" or type(e.a) ~= "table" then return nil end
-    local vals = {}
+    local vals, scans = {}, 0
+    for d in pairs(scanned()) do
+        if d <= today and d > today - AtrDB.LIQ_WINDOW then scans = scans + 1 end
+    end
     for day, n in pairs(e.a) do
         local d = ourDay(day)
         if d and d <= today and d > today - AtrDB.LIQ_WINDOW and type(n) == "number" and n > 0 then
@@ -85,9 +108,8 @@ function AtrDB.Liquidity(itemID, today)
         end
     end
     table.sort(vals)
-    local m = #vals == 0 and 0 or (#vals % 2 == 1 and vals[(#vals + 1) / 2]
-        or math.floor((vals[#vals / 2] + vals[#vals / 2 + 1]) / 2))
-    return { days = #vals, median = m }
+    local function at(f) return #vals == 0 and 0 or vals[math.max(1, math.floor(f * (#vals - 1) + 1.5))] end
+    return { scans = math.max(scans, #vals), days = #vals, median = at(0.5), low = at(0.25) }
 end
 
 -- Read every plain-item entry in chunks and evaluate it as a deal: Auctionator's current lowest

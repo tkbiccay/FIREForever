@@ -70,7 +70,7 @@ function Merchant.Scan()
             and not extended and purchasable ~= false and available ~= 0 then
             local unit = math.ceil(price / math.max(tonumber(quantity) or 1, 1))
             local value, source = Merchant.AHValue(itemID)
-            local liquid = value and ns.Deals.Liquid(ns.AtrDB.Liquidity(itemID, ns.Flips.Today()))
+            local liquid = value and ns.Deals.Liquid(ns.AtrDB.Liquidity(itemID, ns.Flips.Today() - 1))
             local profit = value and liquid and ns.Deals.Relist(unit, value, minProfit)
             if profit then
                 local deal = { kind = "merchant", itemID = itemID, buy = unit, sellAt = value, profit = profit,
