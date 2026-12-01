@@ -46,7 +46,7 @@ local function parse(info)
     if not itemID or not qty or qty < 1 or qty ~= math.floor(qty) then return nil, "no item or quantity" end
     if not unit or unit <= 0 or unit ~= math.floor(unit) then return nil, "no buyout" end
     return { itemID = itemID, qty = qty, unit = unit, timeLeft = tonumber(info.timeLeftSeconds),
-        band = tonumber(info.timeLeft) }
+        band = tonumber(info.timeLeft), id = info.auctionID }
 end
 
 -- Read every owned auction the client holds. Tries GetOwnedAuctions(), then the indexed API. A failed
@@ -69,7 +69,7 @@ function Owned.Read()
         return
     end
     if not ok then
-        Owned.list, Owned.readAt, Owned.failed = {}, nil, true
+        Owned.list, Owned.readAt, Owned.failed, Owned.market = {}, nil, true, {}
         ns.Log("owned: reading your auctions failed: list cleared")
         ns.Changed("owned")
         return
@@ -78,6 +78,26 @@ function Owned.Read()
     for _, info in ipairs(raw) do
         local a, why = parse(info)
         if a then list[#list + 1] = a else skipped[why] = (skipped[why] or 0) + 1 end
+    end
+    -- Other sellers' prices were read against your old auctions: drop them for any item whose auctions
+    -- changed (added, removed, reposted), so a stale own-units snapshot is never reused.
+    local function sig(l)
+        local out = {}
+        for _, a in ipairs(l) do
+            local k = string.format("%s:%d:%d", tostring(a.id), a.qty, a.unit)
+            out[a.itemID] = out[a.itemID] and (out[a.itemID] .. "," .. k) or k
+        end
+        for id, v in pairs(out) do
+            local parts = {}
+            for p in string.gmatch(v, "[^,]+") do parts[#parts + 1] = p end
+            table.sort(parts)
+            out[id] = table.concat(parts, ",")
+        end
+        return out
+    end
+    local before, after = sig(Owned.list), sig(list)
+    for id in pairs(Owned.market) do
+        if before[id] ~= after[id] then Owned.market[id] = nil end
     end
     Owned.list, Owned.readAt, Owned.failed = list, now(), nil
     Owned.first = raw[1] -- kept for the selftest probe
@@ -161,7 +181,9 @@ function Owned.Rows()
             cost = k.total and math.ceil(k.total * a.qty / k.listed) or nil, costWhy = k.why }
         if r.left then r.soon = r.left < Owned.SOON else r.soon = a.band ~= nil and a.band <= 1 end
         local m = Owned.market[a.itemID]
-        if not m or t - m.at > fresh then
+        if r.left == 0 then
+            r.why, r.soon = "expired? reopen the Auctions tab", true
+        elseif not m or t - m.at > fresh then
             r.why = "click to check other sellers"
         elseif m.gear then
             r.why = "not a commodity: not compared yet"

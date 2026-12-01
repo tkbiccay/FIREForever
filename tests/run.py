@@ -1822,7 +1822,20 @@ def test_ledger_ambiguous_identity_withholds_cost():
     add(id="c", t=3, kind="buy", item="Herb", itemID=5, qty=1, gross=10)
     add(id="d", t=4, kind="buy", item="Herb (old)", itemID=5, qty=1, gross=10)  # two names, one ID
     lots = L.LotsByID(db)
-    assert lots[9] is False and lots[5] is False and lots[8] is None
+    assert lots[8] is False and lots[9] is False and lots[5] is False   # every ID of a mixed name
+
+
+def test_ledger_alias_collision_taints_every_linked_id():
+    lua, L, db, add = ledger_lua()
+    add(id="a", t=1, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    add(id="b", t=2, kind="buy", item="Ore", itemID=9, qty=1, gross=10)
+    add(id="c", t=3, kind="buy", item="Other name", itemID=8, qty=5, gross=50)
+    add(id="d", t=4, kind="buy", item="Clean", itemID=11, qty=2, gross=20)
+    add(id="e", t=5, kind="sell", item="Old", itemID=12, qty=1, gross=20)       # consumed history still counts
+    add(id="f", t=6, kind="buy", item="Old renamed", itemID=12, qty=1, gross=20)
+    lots = L.LotsByID(db)
+    assert lots[8] is False and lots[9] is False and lots[12] is False
+    assert L.Basis(lots[11], 2) == (20, 2)
 
 
 OWNED = """
@@ -2027,6 +2040,33 @@ def test_owned_and_buy_candidate_share_one_unreadable_snapshot():
     assert d.depth.partial and d.depth.unreadable == 1           # Buy: marked partial
     r = owned_rows(ns)[100]
     assert r.provisional and r.advice.action == "floor"          # Auctions: provisional; 89c x 10 nets less than vendor 250c
+
+
+def test_owned_expired_snapshot_gives_no_advice():
+    lua, ns = owned_client()
+    g = lua.globals()
+    lua.execute("time = function() return 1000000 + 3001 end")    # item 100 had 3000 s left at read
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)      # fresh listings, expired auction
+    r = owned_rows(ns)[100]
+    assert r.advice is None and r.left == 0 and r.why == "expired? reopen the Auctions tab"
+    assert "exp." in view_texts(lua, ns)
+
+
+def test_owned_market_dropped_when_your_auctions_change():
+    lua, ns = owned_client()
+    g = lua.globals()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 101)
+    lua.execute("""local f = C_AuctionHouse.GetOwnedAuctions
+      C_AuctionHouse.GetOwnedAuctions = function() local t = f()
+        t[1] = { itemKey = { itemID = 100 }, quantity = 10, buyoutAmount = 279, timeLeftSeconds = 86400, status = 0 }
+        return t end""")                                           # 100 reposted; 101 unchanged
+    g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    rows = owned_rows(ns)
+    assert rows[100].why == "click to check other sellers" and rows[101].advice.action == "lowest"
+    lua.execute("C_AuctionHouse.GetOwnedAuctions = function() error('x') end")
+    g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    assert next(iter(ns.Owned.market.items()), None) is None       # failed read drops every snapshot
 
 
 def main():

@@ -251,6 +251,7 @@ local ACTION = { undercut = "Repost at %s", loss = "Repost at %s (loss)", floor 
     lowest = "Lowest: keep" }
 local function left(sec, band)
     if not sec then return band and ns.Owned.BAND[band] or "?" end
+    if sec <= 0 then return "exp." end
     if sec >= 3600 then return math.floor(sec / 3600) .. "h" end
     return math.max(1, math.floor(sec / 60)) .. "m"
 end
@@ -280,11 +281,13 @@ views.Auctions = function(content)
                 or d.why or "")
             color(r.cells[5], not a and C.dim or a.action == "undercut" and C.accent
                 or (a.action == "floor" or a.action == "loss") and C.warn or C.good)
-            local paid = d.cost and string.format(" Your estimated cost: %s (FIFO from recorded purchases).",
-                money(d.cost)) or (" Cost unknown: " .. (d.costWhy or "?") .. ".")
+            local paid = d.cost and string.format(" Estimated cost: %s (FIFO over recorded purchases, shared "
+                .. "across your auctions of this item).", money(d.cost))
+                or (" Cost unknown (" .. (d.costWhy or "?") .. "): not evidence of profit.")
             if a and a.price then
                 r.tip = string.format("If you cancel (deposit lost) and relist all %d at %s each, you net %s "
-                    .. "after the cut (%s each).%s%s%s", d.qty, money(a.price), money(a.net), money(a.netEach), paid,
+                    .. "after the cut (%s each), before the new deposit.%s%s%s", d.qty, money(a.price), money(a.net),
+                    money(a.netEach), paid,
                     a.loss and string.format(" That is %s less than you paid.", money(a.loss)) or "",
                     d.provisional and " Listings were incomplete: a cheaper seller may exist; click again." or "")
             end
