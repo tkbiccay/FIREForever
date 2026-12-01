@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
 - Auctions tab (v0.7.0): your active auctions (read when you open the AH Auctions tab), undercut first.
   Click a row (AH open) to load other sellers; advice: `Repost at X`, `Repost at X (loss)`,
   `Let expire, vendor` or `Lowest: keep`. Read-only: you cancel and repost.

@@ -1760,7 +1760,7 @@ def test_owned_indexed_api_fallback_and_check_message():
 def test_selftest_reports_owned_auction_shape():
     lua, ns = owned_client()
     report, _ = ns.SelfTest.Run()
-    assert ("INFO owned: 4 active; first: itemID=100 itemLevel=0 quantity=10 buyoutAmount=300 bidAmount=nil "
+    assert ("INFO owned: 4 active; first: auctionID=nil itemID=100 itemLevel=0 quantity=10 buyoutAmount=300 bidAmount=nil "
             "timeLeftSeconds=3000 timeLeft=nil status=0") in report, report
 
 

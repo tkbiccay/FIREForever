@@ -303,7 +303,8 @@ Needs at least one commodity you have listed (for example a stack of cloth or he
 1. Open the AH, then its Auctions tab. FIREForever window: the Auctions tab lists your auctions with
    quantity, your price per unit and time left. `/fireforever debug log` shows `owned: N active auctions read`.
 2. `/fireforever selftest`: the `owned` line shows the raw fields of your first auction. Check that
-   `buyoutAmount` matches the price per unit you listed at (not the stack total), and whether
+   `buyoutAmount` matches the price per unit you listed at (not the stack total), that `auctionID` is a
+   number (it tells reposted auctions apart), and whether
    `timeLeftSeconds` is a number or only `timeLeft` (a band 0-3) is set; compare the Left column with the
    AH's own time left. Report the line.
 3. Click a row. Auctionator searches it; the Advice column then shows `Repost at ...`, `Let expire, vendor` or
