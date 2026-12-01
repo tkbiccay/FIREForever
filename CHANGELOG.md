@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Overview NEXT STEP card (v0.9.0): the one thing to do now, in cycle order: repost undercut auctions (at the
+  AH), collect mail, scan (none in 30 min), buy the plan, check deals' live listings, post, vendor, or
+  `All done: log out`. Click it to open the right tab. Engine: `Cycle.Next` (pure). Mail arrival redraws it.
+
 ## 0.8.0 - 2026-12-01
 
 - Rollback note: versions before 0.8.0 ignore the keep list and the Review guard. Do not roll back while
