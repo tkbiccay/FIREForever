@@ -820,6 +820,35 @@ def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
     assert [r.kind for r in rows] == ["relist"], [r.kind for r in rows]
 
 
+def test_big_pages_check_relists_in_the_background():
+    lua, ns = flips_client("{}")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    for day in range(1, 10):
+        ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - day, 1000)
+    lua.execute("C_Item.GetItemInfo = function(id) return 'I'..id, nil, nil, nil, nil, nil, nil, 20, '', nil, 1 end")
+    rows = "{" + ",".join("{ itemKey = { itemID = %d }, minPrice = 5000 }" % i for i in range(400, 460)) \
+        + ", { itemKey = { itemID = 300 }, minPrice = 600 } }"
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return " + rows + " end")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # 61 rows: relist checks deferred
+    assert ns.Flips.RelistQueued() == 61 and len(list(ns.Flips.BuyRows(100000).values())) == 0
+    worker = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None and f is not g.FIREForeverFrame][-1]
+    for _ in range(5):
+        if worker.scripts["OnUpdate"] is None:
+            break
+        worker.scripts["OnUpdate"](worker, 0.016)
+    assert ns.Flips.RelistQueued() == 0
+    assert [r.kind for r in ns.Flips.BuyRows(100000).values()] == ["relist"]
+
+
+def test_the_same_deal_is_alerted_once_per_session():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # a new scan, same deal and price
+    assert sum("FLIP " in l for l in printed(lua)) == 1
+
+
 def test_browse_results_are_recorded_as_history():
     lua, ns = flips_client(BROWSE)
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -1375,7 +1404,7 @@ def test_variant_rows_of_one_item_are_evaluated_once_at_the_lowest_price():
         { itemKey = { itemID = 100, itemSuffix = 3 }, minPrice = 100 } }""")
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     s = ns.Flips.scan
-    assert (s.results, s["items"], s.evaluated) == (3, 1, 2)
+    assert (s.results, s["items"], s.evaluated) == (3, 1, 1)          # one item, counted once
     assert list(ns.Flips.BuyRows(1000).values())[0].buy == 100
 
 

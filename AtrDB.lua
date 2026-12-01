@@ -18,6 +18,8 @@ local AtrDB = {}
 ns.AtrDB = AtrDB
 
 AtrDB.CHUNK = 400 -- items looked at per frame when reading the whole table
+-- Per-item caches, cleared on every read (Auctionator's data only changes with a scan).
+local pointsCache, liqCache = {}, {}
 AtrDB.status = "not read"
 AtrDB.readAt = nil
 AtrDB.found = 0
@@ -58,6 +60,14 @@ AtrDB.OurDay = ourDay
 
 -- Daily lows of an item as { day, copper } pairs in our day numbers, or an empty list.
 function AtrDB.Points(itemID)
+    local c = pointsCache[itemID]
+    if c then return c end
+    local pts = AtrDB.PointsUncached(itemID)
+    pointsCache[itemID] = pts
+    return pts
+end
+
+function AtrDB.PointsUncached(itemID)
     local t = AtrDB.Table()
     local e = t and (t[tostring(itemID)] or t[itemID])
     local pts = {}
@@ -72,21 +82,41 @@ end
 
 -- Days Auctionator scanned at all (any entry has an h/l price that day), cached per read: a day with no
 -- scan says nothing about an item, so liquidity is measured against scanned days only.
-local scanDays, scanGen
+-- Built during the time-sliced Read (every entry is visited there anyway); until a read has finished, a
+-- sample of SAMPLE entries stands in (a full Auctionator scan touches every listed item, so popular entries
+-- carry every scan day).
+AtrDB.SAMPLE = 300
+local scanDays, building = nil, {}
+local function addDays(e)
+    if type(e) == "table" and type(e.h) == "table" then
+        for day in pairs(e.h) do
+            local d = ourDay(day)
+            if d then building[d] = true end
+        end
+    end
+end
 local function scanned()
-    if scanDays and scanGen == (ns.Flips and ns.Flips.statsGen) then return scanDays end
-    scanDays, scanGen = {}, ns.Flips and ns.Flips.statsGen
+    if scanDays then return scanDays end
+    local sample, n = {}, 0
     local t = AtrDB.Table()
-    if not t then return scanDays end
-    for _, e in pairs(t) do
-        if type(e) == "table" and type(e.h) == "table" then
-            for day in pairs(e.h) do
-                local d = ourDay(day)
-                if d then scanDays[d] = true end
+    if t then
+        for _, e in pairs(t) do
+            if type(e) == "table" and type(e.h) == "table" then
+                for day in pairs(e.h) do
+                    local d = ourDay(day)
+                    if d then sample[d] = true end
+                end
+                n = n + 1
+                if n >= AtrDB.SAMPLE then break end
             end
         end
     end
+    scanDays = sample
     return scanDays
+end
+
+function AtrDB.ClearCaches()
+    pointsCache, liqCache = {}, {}
 end
 
 -- Liquidity over the LIQ_WINDOW days up to `today`, from Auctionator's daily availability (a = the most units
@@ -94,6 +124,14 @@ end
 -- median, low = median and lower quartile of units listed on those days }, or nil when unknown.
 AtrDB.LIQ_WINDOW = 14
 function AtrDB.Liquidity(itemID, today)
+    local c = liqCache[itemID]
+    if c and c.today == today then return c.v end
+    local v = AtrDB.LiquidityUncached(itemID, today)
+    liqCache[itemID] = { today = today, v = v }
+    return v
+end
+
+function AtrDB.LiquidityUncached(itemID, today)
     local t = AtrDB.Table()
     local e = t and (t[tostring(itemID)] or t[itemID])
     if type(e) ~= "table" or type(e.a) ~= "table" then return nil end
@@ -130,6 +168,8 @@ end
 
 local function finish()
     frame:SetScript("OnUpdate", nil)
+    scanDays, building = building, {} -- the full scan-day index from this read
+    AtrDB.ClearCaches()
     -- Leads from the previous read that did not come back are gone (sold, stale or no longer a deal),
     -- unless they have been confirmed with live depth since.
     local dropped = 0
@@ -157,10 +197,17 @@ local function cached(id)
     return ok and yes and true or false
 end
 
+-- Per frame: at most CHUNK items and, where the client has a clock, at most BUDGET_MS milliseconds.
+AtrDB.BUDGET_MS = 4
 local function chunk()
     local today, now = ns.Flips.Today(), time and time() or 0
+    local clock = rawget(_G, "debugprofilestop")
+    local start = type(clock) == "function" and clock() or nil
+    local tbl = AtrDB.Table()
     for i = pos + 1, math.min(#ids, pos + AtrDB.CHUNK) do
+        pos = i -- an item that errors is not tried again next frame
         local id = ids[i]
+        addDays(tbl and (tbl[tostring(id)] or tbl[id]))
         local price = ns.Prices.Auction(id)
         local age = price and ns.Prices.AuctionAge(id)
         if price and age and age <= ns.Setting("staleDays") and not liveDeal(id, now) then
@@ -174,17 +221,13 @@ local function chunk()
             end
             AtrDB.found = AtrDB.found + #deals
         end
+        if start and clock() - start > AtrDB.BUDGET_MS then break end
     end
 end
 
 local function step(my)
     if my ~= token then return end
-    local from = pos
-    pos = pos + AtrDB.CHUNK -- advance first: an error cannot repeat on the same items every frame
-    local save = pos
-    pos = from
     local ok, err = pcall(chunk)
-    pos = save
     if not ok then
         frame:SetScript("OnUpdate", nil)
         AtrDB.status = "stopped: " .. tostring(err)
@@ -202,6 +245,8 @@ function AtrDB.Read()
         return
     end
     ids, pos, AtrDB.found, uncached, seenKeys = {}, 0, 0, 0, {}
+    AtrDB.ClearCaches()
+    building = {}
     for k in pairs(t) do
         local id = type(k) == "string" and k:match("^%d+$") and tonumber(k) or (type(k) == "number" and k)
         if id then ids[#ids + 1] = id end
