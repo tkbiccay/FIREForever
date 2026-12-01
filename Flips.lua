@@ -69,7 +69,7 @@ function Flips.StatsFor(db, itemID, today, low)
     if not (db and db.prices) then return nil end
     local c = statsCache[itemID]
     if c and c.day == today and c.low == low then return c.stats end
-    local stats = ns.History.Stats(db, itemID, today)
+    local stats = ns.History.Stats(db, itemID, today, ns.AtrDB and ns.AtrDB.Points(itemID))
     statsCache[itemID] = { day = today, low = low, stats = stats }
     return stats
 end
@@ -288,6 +288,7 @@ function Flips.BuyRows(gold)
         if d.profit >= minProfit then
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
+                source = d.source,
                 affordable = type(gold) == "number" and gold >= d.buy }
         end
     end

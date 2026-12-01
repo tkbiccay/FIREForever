@@ -295,3 +295,13 @@ Full restart (new file). Needs at least one Vendor or Relist row in Buy (search 
    `(N stacked listings skipped)`. If it says `own auctions unknown: not planned`, report it.
    Also report any `listing rows unreadable` or `another variant than the deal` lines. If every gear depth
    line says `own auctions unknown`, Forever lacks `containsOwnerItem` and gear never enters the plan.
+
+## 15. v0.7.0: deals and history from Auctionator's table
+
+Full restart (new file). After login (no AH needed):
+
+1. Chat may say `N deals from Auctionator's last scan`. `/fireforever debug log`: an `atrdb: read N items,
+   M deals ...` line (N should be in the thousands) or a reason it could not read.
+2. Buy tab: rows from Auctionator say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the
+   AH: live depth confirms or drops it.
+3. Market tab / a Relist row: Days of data should now be more than you have searched (Auctionator's history).

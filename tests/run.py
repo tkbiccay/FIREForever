@@ -1566,6 +1566,50 @@ C_AuctionHouse.GetItemSearchResultInfo = function() return { buyoutAmount = 100,
     assert tot.qty == 0 and "unreadable" in " ".join(log_lines(ns))
 
 
+ATRDB = """
+Auctionator.State = { CurrentRealm = "Realm" }
+Auctionator.Constants = { SCAN_DAY_0 = 0 }      -- day keys then equal our day numbers
+AUCTIONATOR_PRICE_DATABASE = { __dbversion = 8, Realm = {
+  ["100"] = { m = 100, l = { ["11"] = 120, ["10"] = 110 }, h = { ["11"] = 300, ["10"] = 200, ["9"] = 250 } },
+  ["gr:5:20"] = { m = 1 },
+} }
+"""
+
+
+def test_atrdb_points_and_stats_merge_with_own_history():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + ATRDB)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    pts = sorted((p[1], p[2]) for p in ns.AtrDB.Points(100).values())
+    assert pts == [(9, 250), (10, 110), (11, 120)]      # day 9 has no low: Auctionator uses its high
+    ns.History.RecordPrice(ns.db, 100, 11, 90)           # our own lower observation that day
+    s = ns.History.Stats(ns.db, 100, 11, ns.AtrDB.Points(100))
+    assert (s.days, s.min, s.last) == (3, 90, 90)
+
+
+def test_atrdb_read_finds_deals_without_a_scan():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + ATRDB + "Auctionator.API.v1.GetAuctionAgeByItemID = function() return 1 end")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute("Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) return id == 100 and 100 or nil end")
+    ns.AtrDB.Read()
+    f = [w for w in g.STUB.frames.values() if w.scripts["OnUpdate"] is not None][-1]
+    f.scripts["OnUpdate"](f, 0.1)
+    rows = list(ns.Flips.BuyRows(10000).values())
+    assert [(r.kind, r.itemID, r.buy, r.source) for r in rows] == [("vendor", 100, 100, "Auctionator, 1 day(s) old")]
+    assert ns.AtrDB.status == "read" and "1 deals from Auctionator's last scan" in log_lines(ns)[-1]
+
+
+def test_atrdb_says_why_when_unreadable():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + "AUCTIONATOR_PRICE_DATABASE = { __dbversion = 9, A = {}, B = {} }")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.AtrDB.Read()
+    assert "several realms unpacked" in ns.AtrDB.status
+    assert len(list(ns.AtrDB.Points(100).values())) == 0
+
+
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)

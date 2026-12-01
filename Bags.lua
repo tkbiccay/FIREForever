@@ -86,7 +86,7 @@ function Bags.SellRows()
         -- Hold advice compares AH search observations with each other only (History); Auctionator
         -- prices are not mixed into that series (their unit may differ, see verify check 10).
         local median, recentLow
-        local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today)
+        local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today, ns.AtrDB.Points(e.itemID))
         if stats and stats.days >= ns.Flips.MIN_DAYS then
             median = stats.median
             if today - stats.lastDay <= staleDays then recentLow = stats.last end

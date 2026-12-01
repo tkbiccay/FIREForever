@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
+- Owner decision: read-only access to Auctionator's price table (AtrDB.lua; approach from KorwinEconomy, MIT).
+- Deals at login without an AH scan: every item Auctionator has priced (not older than the stale setting) is
+  evaluated in chunks of 400 per frame and re-read when Auctionator updates its database. Leads are marked with
+  their age and still need live depth (a click) before entering the buy plan.
+- Price stats merge Auctionator's daily lows with FIREForever's own observations (lower per day), so Relist,
+  Hold and Portfolio values start with Auctionator's history instead of waiting days.
+- docs: installed KorwinEconomy and TradeSkillMaster reviewed (korwineconomy-review.md).
+
 ## 0.6.2 - 2026-11-30
 
 - Ledger records sales on Forever: the invoice's 10th return is 0, not a count (check 11). The quantity now comes

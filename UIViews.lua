@@ -184,6 +184,7 @@ views.Buy = function(content)
             r.cells[5]:SetText("+" .. money(d.profit))
             color(r.cells[5], C.good)
             local dp = deal and deal.depth
+            local from = d.source and (" Found in " .. d.source .. ": click to check the live listings.") or ""
             local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
                 dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinProfit()) or 0), money(dp.cost), money(dp.profit),
                 dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
@@ -201,6 +202,7 @@ views.Buy = function(content)
                 r.tip = "Seen " .. ago(d.seenAt) .. ". Listing count covers all prices, not only the cheapest."
                     .. depthTip
             end
+            if d.kind ~= "merchant" then r.tip = r.tip .. from end
         end, "Nothing yet. Search the AH (any search) or open a merchant: deals land here.")
     end
     return v
@@ -299,7 +301,7 @@ local function unitValue(itemID, today)
     local ah = ns.Prices.Auction(itemID)
     local age = ah and ns.Prices.AuctionAge(itemID)
     if ah and age and age <= ns.Setting("staleDays") then return ah, "Auctionator" end
-    local s = ns.db.prices and ns.History.Stats(ns.db, itemID, today)
+    local s = ns.db.prices and ns.History.Stats(ns.db, itemID, today, ns.AtrDB.Points(itemID))
     if s and s.days >= ns.Flips.MIN_DAYS then return s.median, s.days .. "d median" end
     return nil
 end

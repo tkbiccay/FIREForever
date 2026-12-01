@@ -25,6 +25,7 @@ the slice has found a profitable deal in game and the owner says go.
 Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a verify.md check.
 
 1. [x] #19 Scan coverage: pending item data re-evaluated on arrival; coverage shown. (v0.4.0, check 12)
+1b. [x] Candidate universe without scanning: Auctionator's price table read at login (v0.7.0, check 15).
 2. [x] Buy click: exact Auctionator search for the row. (v0.4.0, check 12)
 3. [x] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13 passed), cursor fallback.
    Price/duration prefill only via a verified supported path.
