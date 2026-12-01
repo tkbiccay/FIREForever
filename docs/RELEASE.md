@@ -1,6 +1,6 @@
 # Releasing, deploying and rolling back
 
-Releases are git tags on `main` (`v0.10.0`, ...). Each tag passed CI and, for money, ledger, saved-data or
+Releases are git tags on `main` (`v0.10.0`, ...), created by the `release` workflow. Each tag passed CI and, for money, ledger, saved-data or
 AH-query changes, an independent review. A tag is a **test candidate** until its checks in `docs/verify.md`
 pass in game; the CHANGELOG says which checks belong to which version.
 
@@ -37,5 +37,6 @@ Then `/reload` in game. To return to the latest, deploy from `main` again.
 ## Making a release (lead)
 
 1. All PRs for the release merged; CI green on `main`.
-2. CHANGELOG: move `Unreleased` items under `## x.y.z - date`; set `## Version:` in `FIREForever.toc`.
-3. Tag the merge commit: `git tag -a vx.y.z -m "FIREForever x.y.z" && git push origin vx.y.z`.
+2. In a PR: CHANGELOG `## x.y.z - date` section for it, and `## Version: x.y.z` in `FIREForever.toc`.
+3. On merge, the `release` workflow tags `vx.y.z` and publishes a GitHub pre-release with that CHANGELOG
+   section. Nothing else to do. A release stays a pre-release until its in-game checks pass.
