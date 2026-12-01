@@ -354,7 +354,18 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
    `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
 
-## 19. Post price (v0.11.0)
+## 19. Deals and history from Auctionator's table (v0.11.0)
+
+Full restart (new file). After login (no AH needed):
+
+1. Chat may say `N deals from Auctionator's last scan`. `/fireforever debug log`: an `atrdb: read N items,
+   M deals ...` line (N in the thousands) or the reason it could not read.
+2. Buy tab: rows found this way say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the AH:
+   live depth confirms or drops it.
+3. Market tab / a Relist row: days of data now include Auctionator's history.
+4. `/dump Auctionator.State.CurrentRealm` prints your realm name (FIREForever uses it to pick the table).
+
+## 20. Post price (v0.12.0)
 
 1. AH open, Sell tab of FIREForever: click a trade good with an `AH` row. Chat: `... is in the AH sell slot ...
    The price to post follows when its listings load.` Within a second or two:
