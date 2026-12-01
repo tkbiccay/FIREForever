@@ -1175,7 +1175,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Vendor", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)
@@ -1796,6 +1796,21 @@ def test_atrdb_says_why_when_unreadable():
     assert len(list(ns.AtrDB.Points(100).values())) == 0
 
 
+def test_vendor_tab_lists_only_vendor_flips():
+    lua, ns = ui_client()
+    g = lua.globals()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    for day in range(1, 10):
+        ns.History.RecordPrice(ns.db, 101, ns.Flips.Today() - day, 5000)
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    kinds = sorted(r.kind for r in ns.Flips.BuyRows(100000).values())
+    assert "vendor" in kinds
+    ns.UI.Show("Vendor")
+    shown = [w.item for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w._shown is not False]
+    assert shown and all(i.kind == "vendor" for i in shown), [i.kind for i in shown]
+    assert g.FIREForeverFrame.heading._text == "Vendor"
+
+
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
@@ -1815,7 +1830,7 @@ def test_ui_opens_every_view_without_errors():
     lua.execute("ERRS = {} seterrorhandler(function(e) ERRS[#ERRS+1] = e end)")
     g.STUB.Slash("/fireforever", "")
     assert g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
-    for tab in ("Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"):
+    for tab in ("Overview", "Buy", "Vendor", "Sell", "Market", "Portfolio", "Reports", "Settings"):
         ns.UI.Select(tab)
     assert g.FIREForeverFrame.heading._text == "Settings"
     footer = g.FIREForeverFrame.footer._text
