@@ -327,3 +327,12 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
    `1 on your keep list`. `/fireforever unkeep` + shift-click brings it back. `/fireforever keep reset`
    says `nothing to reset`.
 
+## 17. Overview: next step (v0.9.0)
+
+1. Log in with unread mail (sell something on the AH earlier). Overview's top card says `Collect your mail`.
+   `/fireforever selftest` api line shows `HasNewMail=true`.
+2. After opening the mailbox: the card moves on to `Scan the auction house` (if no scan in 30 min).
+3. Search the AH with an empty search box: the card shows `Buy N items` or `Check N deals`, then after buying
+   `Post N items`, then `All done: log out`. Clicking the card opens the right tab. Report any step that
+   looks wrong and what you expected.
+

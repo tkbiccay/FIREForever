@@ -21,7 +21,7 @@ Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` no
 | Reinvest | [v] allocation from current gold and reserve | Deposit reserve for pending posts |
 | Track and learn | [~] Reports, FIFO cost | Net profit with deposits; time to sell; thresholds from results |
 
-1. [ ] **Cycle guide.** Overview shows the one next action and its payoff (scan, buy N for X, post N,
+1. [v] **Cycle guide (v0.9.0, check 17).** Overview shows the one next action and its payoff (scan, buy N for X, post N,
    collect mail, repost N), driven by existing data. Removes the need to know which tab to use.
 2. [ ] **One-click Scan.** A Scan button runs the full AH browse (player click, throttle rules in CLAUDE.md),
    feeding the existing coverage and deal logic. Needs a verify check.

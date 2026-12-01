@@ -27,8 +27,8 @@ end
 views.Overview = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    local cards, keys, ch = {}, { "gold", "buy", "sell", "data" }, 92
-    for _, key in ipairs(keys) do
+    local cards, keys, ch = {}, { "gold", "buy", "sell", "data" }, 80
+    for _, key in ipairs({ "next", "gold", "buy", "sell", "data" }) do
         local c = CreateFrame("Button", nil, v)
         UI.Fill(c, C.panel)
         local bar = c:CreateTexture(nil, "ARTWORK")
@@ -45,15 +45,19 @@ views.Overview = function(content)
         c.sub:SetPoint("RIGHT", c, "RIGHT", -12, 0)
         cards[key] = c
     end
-    -- Two cards per row, sized from the current width.
+    -- The next-action card across the top, then two cards per row, sized from the current width.
     local function layout()
         local w = v:GetWidth()
-        local cw = math.floor((((type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)) - 12) / 2)
+        w = (type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)
+        local cw = math.floor((w - 12) / 2)
+        cards.next:SetSize(w, ch)
+        cards.next:ClearAllPoints()
+        cards.next:SetPoint("TOPLEFT")
         for i, key in ipairs(keys) do
             local c = cards[key]
             c:SetSize(cw, ch)
             c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -math.floor((i - 1) / 2) * (ch + 12))
+            c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -(math.floor((i - 1) / 2) + 1) * (ch + 12))
         end
     end
     layout()
@@ -61,8 +65,10 @@ views.Overview = function(content)
     cards.buy:SetScript("OnClick", function() UI.Select("Buy") end)
     cards.sell:SetScript("OnClick", function() UI.Select("Sell") end)
     cards.data:SetScript("OnClick", function() UI.Select("Market") end)
+    local nextStep
+    cards.next:SetScript("OnClick", function() if nextStep and nextStep.view then UI.Select(nextStep.view) end end)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
-    foot:SetPoint("TOPLEFT", 0, -2 * (ch + 12) - 4)
+    foot:SetPoint("TOPLEFT", 0, -3 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")
 
 
@@ -112,6 +118,28 @@ views.Overview = function(content)
                 .. "est. = estimate from current prices, not a result.")
             color(foot, C.dim)
         end
+
+        -- Next action: the cycle step that pays most right now (Cycle.Next decides).
+        local reposts, listed = 0, #ns.Owned.list
+        for _, r in ipairs(ns.Owned.Rows()) do
+            if r.advice and (r.advice.action == "undercut" or r.advice.action == "loss") then reposts = reposts + 1 end
+        end
+        local postN, vendorN = 0, 0
+        for _, r in ipairs(sell) do
+            if r.where == "ah" then postN = postN + 1 elseif r.where == "vendor" then vendorN = vendorN + 1 end
+        end
+        local hasMail = rawget(_G, "HasNewMail")
+        local okMail, mail = false, nil
+        if type(hasMail) == "function" then okMail, mail = pcall(hasMail) end
+        local step = ns.Cycle.Next({ now = time(), lastScan = ns.Flips.lastResultsAt, ahOpen = ns.Handoff.ahOpen,
+            newMail = okMail and mail and true or false, reposts = reposts, deals = #buy, plan = plan,
+            post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed })
+        if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end
+        nextStep = step
+        cards.next.title:SetText(step.view and "NEXT STEP  >" or "NEXT STEP")
+        cards.next.value:SetText(step.title)
+        cards.next.sub:SetText(step.detail)
+        color(cards.next.value, step.step == "done" and C.good or C.accent)
 
         local tracked = ns.db and ns.db.prices and ns.db.prices.count or 0
         cards.data.title:SetText("MARKET DATA  >")

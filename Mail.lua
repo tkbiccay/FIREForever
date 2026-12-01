@@ -165,3 +165,5 @@ function Mail.Scan()
 end
 
 ns.RegisterEvent("MAIL_INBOX_UPDATE", Mail.Scan)
+-- New mail arrived (HasNewMail changes): Overview's next step may now be "collect".
+ns.RegisterEvent("UPDATE_PENDING_MAIL", function() ns.Changed("ledger") end)

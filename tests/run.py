@@ -2296,6 +2296,56 @@ def test_keep_command_rejects_non_items():
     assert any("Not an item" in l for l in printed(lua)) and len(list(ns.db.keep.items())) == 0
 
 
+def cycle_lua():
+    """Money + Cycle in a strict state: reading an undefined global is an error."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('setmetatable(_G, { __index = function(_, k) error("undefined global: " .. k, 2) end })')
+    ns = lua.table()
+    for f in ("Money.lua", "Cycle.lua"):
+        lua.eval("loadstring")((ROOT / f).read_text(encoding="ascii"), "@" + f)("FIREForever", ns)
+    return lua, ns.Cycle
+
+
+def test_cycle_next_step_order():
+    lua, C = cycle_lua()
+    N = lambda **k: C.Next(lua.table_from({k2: (lua.table_from(v) if isinstance(v, dict) else v) for k2, v in k.items()}))
+    fresh = dict(now=10000, lastScan=9000)
+    assert N().step == "scan"                                                  # never scanned
+    assert N(now=10000, lastScan=10000 - 1801).step == "scan"                  # stale
+    assert N(**fresh, newMail=True).step == "collect"                         # revenue first
+    assert N(**fresh, newMail=True, reposts=2, ahOpen=True).step == "repost"  # at the AH: fix undercuts first
+    assert N(**fresh, reposts=2, ahOpen=False).step == "done"                 # repost only possible at the AH
+    r = N(**fresh, plan=dict(qty=5, cost=10000, profit=2500), deals=3)
+    assert (r.step, r.view, r.title) == ("buy", "Buy", "Buy 5 items") and "+25s" in r.detail
+    assert N(**fresh, plan=dict(qty=0), deals=3).step == "depth"
+    r = N(**fresh, post=dict(n=4, total=123456))
+    assert (r.step, r.view) == ("post", "Sell") and "12g 34s 56c" in r.detail
+    assert N(**fresh, vendor=dict(n=2, total=500)).step == "vendor"
+    r = N(**fresh, listed=7)
+    assert r.step == "done" and r.view is None and "7 auctions are working" in r.detail
+    assert C.Next(None).step == "scan"
+
+
+def test_overview_shows_the_next_step():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    ns.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Scan the auction house" in texts
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("HasNewMail = function() return true end")
+    ns.UI.Select("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Collect your mail" in texts
+    lua.execute("HasNewMail = function() return false end")
+    ns.UI.Select("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any(t in texts for t in ("Check 1 deals", "Check 2 deals", "Check 3 deals")) or any(
+        t.startswith("Buy ") and t.endswith(" items") for t in texts), texts
+    assert any("cycle: next step" in l for l in log_lines(ns))
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

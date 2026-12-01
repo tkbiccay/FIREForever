@@ -220,7 +220,8 @@ UI.views, UI.order = views, order
 local frame, built, current = nil, {}, "Overview"
 -- Which data kinds each view shows; a view redraws only when one of them changed.
 local NEEDS = {
-    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true },
+    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true,
+        owned = true },
     Buy = { buy = true, settings = true, item = true, scan = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Auctions = { owned = true, item = true, ledger = true },
