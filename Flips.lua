@@ -21,6 +21,16 @@ Flips.MIN_DAYS = 5     -- days of price history before an AH relist is trusted
 Flips.found = {}       -- key ("kind:itemID") -> deal, this session
 Flips.order = {}       -- keys in the order found
 
+-- Minimum profit per item by kind: a vendor flip has a guaranteed exit, so any margin counts (the plan
+-- sizes it by depth); relist and merchant deals carry market risk and keep the minimum setting.
+function Flips.MinFor(kind)
+    if kind == "vendor" then
+        local v = ns.Setting and ns.Setting("minVendorProfit")
+        return type(v) == "number" and v >= 1 and v or 1
+    end
+    return Flips.MinProfit()
+end
+
 function Flips.MinProfit()
     local v = ns.Setting and ns.Setting("minFlipProfit")
     return type(v) == "number" and v >= 1 and v or Flips.MIN_PROFIT
@@ -119,7 +129,7 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     else
         vendor, venWhy = ns.Prices.Vendor(itemID)
     end
-    local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, minProfit)
+    local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, Flips.MinFor("vendor"))
     vWhy = (not vendor and venWhy) or vWhy
     if profit then
         if Flips.Add({ kind = "vendor", itemID = itemID, buy = minPrice, sellAt = vendor,
@@ -243,7 +253,7 @@ function Flips.OnItemInfo(_, itemID, success)
             end
             scan.deals = scan.deals + #deals
         end
-        for _, d in ipairs(deals) do Flips.Alert(d) end
+        for _, d in ipairs(deals) do if d.profit >= Flips.MinProfit() then Flips.Alert(d) end end
         if #deals > 0 and ns.Changed then ns.Changed("buy") end
     end
     if Flips.pendingCount == 0 then
@@ -348,7 +358,7 @@ function Flips.OnBrowseResults(event, added)
     table.sort(parts)
     ns.Log("flips: %d results, %d new deals; skipped %s; pending item data %d", type(results) == "table"
         and #results or 0, #deals, #parts > 0 and table.concat(parts, " ") or "none", Flips.pendingCount)
-    for _, deal in ipairs(deals) do Flips.Alert(deal) end
+    for _, deal in ipairs(deals) do if deal.profit >= Flips.MinProfit() then Flips.Alert(deal) end end
     if ns.Changed then
         ns.Changed("buy")
         ns.Changed("market")
@@ -359,10 +369,10 @@ end
 -- listings at every price, so "N at the lowest price" is not known.
 -- gold: your copper, to flag deals you cannot afford one of. Re-applies the current minimum.
 function Flips.BuyRows(gold)
-    local rows, minProfit = {}, Flips.MinProfit()
+    local rows = {}
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
-        if d.profit >= minProfit then
+        if d.profit >= Flips.MinFor(d.kind) then
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
                 source = d.source,

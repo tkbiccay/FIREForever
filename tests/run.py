@@ -388,6 +388,7 @@ def flips_client(results_lua):
     lua.execute(INFO_OK)
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + results_lua + " end }")
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.settings.minVendorProfit = 100   # tests written for a 1s vendor minimum
     return lua, ns
 
 
@@ -475,6 +476,7 @@ def ui_client():
     lua, ns = new_client()
     lua.execute(ATR_OK + INFO_OK + BAGS)
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.settings.minVendorProfit = 100   # tests written for a 1s vendor minimum
     return lua, ns
 
 
@@ -514,9 +516,9 @@ def test_flips_drop_when_no_longer_a_flip_or_below_new_minimum():
     g = lua.globals()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     assert len(list(ns.Flips.BuyRows(1000).values())) == 1
-    ns.db.settings.minFlipProfit = 200                       # 100 makes 150: now below minimum
+    ns.db.settings.minVendorProfit = 200                     # 100 makes 150: now below minimum
     assert len(list(ns.Flips.BuyRows(1000).values())) == 0
-    ns.db.settings.minFlipProfit = 100
+    ns.db.settings.minVendorProfit = 100
     lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 240 }} end")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")  # price went up: gone
     assert len(list(ns.Flips.BuyRows(1000).values())) == 0
@@ -717,6 +719,33 @@ def test_relist_flips_come_from_recorded_history():
     rows = list(ns.Flips.BuyRows(10000).values())
     assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 11)]
     assert any("relist on AH 10s (median of 11 days)" in l for l in printed(lua)), printed(lua)
+
+
+def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
+    lua, ns = new_client()
+    lua.execute(INFO_OK + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 245 }} end }")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # vendor pays 250: +5c each
+    assert [(r.kind, r.profit) for r in ns.Flips.BuyRows(1000).values()] == [("vendor", 5)]
+    assert not any("FLIP " in l for l in printed(lua))                   # below the 1s alert minimum
+
+
+def test_guard_treats_non_equip_ignore_as_not_equipment():
+    lua, ns = new_client()
+    info = lambda loc: lua.table_from({"cached": True, "classID": 7, "bindType": 0, "quality": 1,
+                                       "equipLoc": loc, "boundKnown": True})
+    assert ns.Deals.Guard(info("INVTYPE_NON_EQUIP_IGNORE")) is None    # Linen Cloth on Forever
+    assert ns.Deals.Guard(info("")) is None
+    assert ns.Deals.Guard(info("INVTYPE_CHEST"))[1] == "equipment: check it is not an upgrade"
+
+
+def test_relist_skips_volatile_markets_and_targets_recent_prices():
+    lua, D = deals_rt()
+    s = lambda **k: lua.table_from(k)
+    assert D.AHFlip(5000, s(days=9, median=222000, min=4000, max=300000, recent=200000), 100, 5) == (None, "price too volatile")
+    profit, target = D.AHFlip(700, s(days=9, median=1000, min=800, max=1200, recent=900), 100, 5)
+    assert target == 900 and profit == 900 - 45 - 700
 
 
 def test_gear_never_gets_relist_and_alerts_are_throttled():
@@ -1172,6 +1201,7 @@ def test_uncached_results_are_evaluated_when_item_data_arrives():
         { itemKey = { itemID = 3 }, minPrice = 100 } } end }""")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.settings.minVendorProfit = 100
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     s = ns.Flips.scan
     assert (s.results, s.evaluated, ns.Flips.pendingCount) == (3, 0, 3)
@@ -1543,7 +1573,7 @@ def test_plan_uses_the_current_minimum_profit_and_keeps_depth_on_rebrowse():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")                  # same price again
     assert ns.Flips.found["vendor:100"].depth is not None
-    ns.db.settings.minFlipProfit = 150                                       # max buy now 100
+    ns.db.settings.minVendorProfit = 150                                     # max buy now 100
     alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
     assert tot.qty == 6                                                      # only the 90c units
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 4242)
@@ -1815,7 +1845,7 @@ def test_settings_view_saves_numbers():
     g = lua.globals()
     ns.UI.Show("Settings")
     boxes = [w for w in g.STUB.frames.values() if w.template == "InputBoxTemplate"]
-    assert len(boxes) == 4
+    assert len(boxes) == 5
     box = boxes[0]
     box.SetText(box, "3")
     box.scripts["OnEnterPressed"](box)

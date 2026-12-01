@@ -192,9 +192,14 @@ function History.Stats(db, itemID, today, extra)
     local vals = {}
     for i, p in ipairs(pts) do vals[i] = p[2] end
     local last, lastDay = pts[#pts][2], pts[#pts][1]
+    local tail = {}
+    for i = math.max(1, #pts - 2), #pts do tail[#tail + 1] = pts[i][2] end
+    table.sort(tail)
+    local recent = median(tail)
     table.sort(vals)
     local med = median(vals)
     return { median = med, min = vals[1], max = vals[#vals], days = #vals, last = last, lastDay = lastDay,
+        recent = recent,
         change = med > 0 and math.floor((last - med) * 100 / med + 0.5) or 0 }
 end
 
