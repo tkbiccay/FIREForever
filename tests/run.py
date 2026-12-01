@@ -1058,6 +1058,38 @@ def test_ledger_deposits_cost_until_refunded_and_never_become_gains():
     assert L2.Report(db2, None, None).netDeposits == 0                            # refund alone is no gain
 
 
+def test_refund_cancels_only_its_own_deposit_across_periods():
+    lua, L, db, add = ledger_lua()
+    day = 86400
+    add(id="d1", t=1 * day, kind="deposit", item="auction deposit", qty=1, gross=100)   # sells next week
+    add(id="d2", t=8 * day, kind="deposit", item="auction deposit", qty=1, gross=100)   # expires
+    add(id="b", t=0, kind="buy", item="Ore", qty=1, gross=10)
+    add(id="s", t=2 * day, kind="sell", item="Ore", qty=1, gross=500, fee=25, deposit=100)
+    add(id="s0", t=9 * day, kind="sell", item="Cloth", qty=1, gross=50, fee=2, deposit=70)  # pre-tracking post
+    week2 = L.Report(db, 7 * day, None)
+    assert (week2.netDeposits, week2.unmatchedRefunds) == (100, 70)    # the expiry is a cost; no offset
+    week1 = L.Report(db, 0, 6 * day)
+    assert week1.netDeposits == 0 and week1.depositsRefunded == 100
+
+
+def test_drop_next_to_a_purchase_is_never_a_deposit():
+    lua, ns = new_client()
+    g = lua.globals()
+    lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("PLAYER_LOGIN")
+    g.STUB.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    g.STUB.money = 123456 - 900
+    g.STUB.FireEvent("PLAYER_MONEY")                       # the purchase's own drop
+    lua.execute("CLOCK = 3")
+    g.STUB.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 1)   # a post after: the purchase drop is not paired
+    lua.execute("CLOCK = 3.5")
+    g.STUB.money = 123456 - 940
+    g.STUB.FireEvent("PLAYER_MONEY")                       # its deposit
+    deps = [e.gross for e in ns.db.ledger.events.values() if e.kind == "deposit"]
+    assert deps == [40], deps
+
+
 def test_deposit_is_recorded_only_when_paired_with_an_auction_created():
     lua, ns = new_client()
     g = lua.globals()

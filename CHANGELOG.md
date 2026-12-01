@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.14.1 - 2026-12-01
+
+- Deposits, independent review: each post pairs in order with its own money drop (drops within 2 s of a purchase
+  event are purchases; unpaired ones are logged as "deposit unknown"); a refund cancels only the deposit it
+  matches (same amount, within 72 h), so a refund from an older post never hides a newer loss; unmatched
+  refunds are reported, not counted. Reports labels deposit rows as costs; Overview shows deposit-only weeks.
+
 ## 0.14.0 - 2026-12-01
 
 - Deposits in realised profit: the deposit paid when posting (a money drop paired with

@@ -169,48 +169,69 @@ ns.RegisterEvent("MAIL_INBOX_UPDATE", Mail.Scan)
 -- New mail arrived (HasNewMail changes): Overview's next step may now be "collect".
 ns.RegisterEvent("UPDATE_PENDING_MAIL", function() ns.Changed("ledger") end)
 
--- Deposits paid when posting. The client takes the deposit when an auction is created: a money drop
--- paired with AUCTION_HOUSE_AUCTION_CREATED within PAIR_SECONDS (either order) is recorded as a deposit
--- event. A drop without that event (a purchase, a repair) is not. Unverified order: check 22.
+-- Deposits paid when posting. Each AUCTION_HOUSE_AUCTION_CREATED is paired, in order, with the money
+-- drop that comes with it (within PAIR_SECONDS, either order). Drops within PAIR_SECONDS of a purchase
+-- event are purchases, never deposits. Anything left unpaired is logged as "deposit unknown", not zero.
+-- Unverified on Forever: event order and one drop per auction (check 22).
 Mail.PAIR_SECONDS = 2
-local lastMoney, drop, created = nil, nil, nil
+local lastMoney, drops, creates, purchaseAt = nil, {}, {}, -100
 
-local function nowT() return time and time() or 0 end
+local function nowT() return type(rawget(_G, "GetTime")) == "function" and GetTime() or (time and time() or 0) end
+
+local function expire(list, label)
+    local t = nowT()
+    while list[1] and t - list[1].at > Mail.PAIR_SECONDS do
+        local x = table.remove(list, 1)
+        local amount = x.amount and (" (" .. ns.Money.Format(x.amount) .. ")") or ""
+        ns.Log("deposit unknown: %s with no pair%s", label, amount)
+    end
+end
 
 local function recordDeposit(amount)
-    local t = nowT()
-    ns.depositSeq = (ns.depositSeq or 0) + 1
-    local ok = ns.Ledger.Add(ns.db, { id = string.format("deposit|%d|%d|%d", t, amount, ns.depositSeq), t = t,
+    local L = ns.db.ledger
+    L.seq = (L.seq or 0) + 1
+    local t = time and time() or 0
+    local ok = ns.Ledger.Add(ns.db, { id = string.format("deposit|%d|%d|n%d", t, amount, L.seq), t = t,
         kind = "deposit", item = "auction deposit", qty = 1, gross = amount })
     ns.Log("deposit: %s paid for a new auction%s", ns.Money.Format(amount), ok and "" or " (not recorded)")
+    if ok and (ns.Ledger.lastDropped or 0) > 0 then
+        ns.Log("ledger: full, dropped %d oldest entries (their cost basis is now unknown)", ns.Ledger.lastDropped)
+    end
     if ok then ns.Changed("ledger") end
+end
+
+local function pair()
+    expire(drops, "money drop")
+    expire(creates, "auction created")
+    while drops[1] and creates[1] do
+        table.remove(creates, 1)
+        recordDeposit(table.remove(drops, 1).amount)
+    end
 end
 
 function Mail.OnMoney()
     local money = GetMoney and GetMoney()
     if type(money) ~= "number" then return end
-    if lastMoney and money < lastMoney then
-        local amount = lastMoney - money
-        if created and nowT() - created <= Mail.PAIR_SECONDS then
-            created = nil
-            recordDeposit(amount)
-        else
-            drop = { amount = amount, at = nowT() }
-        end
+    if lastMoney and money < lastMoney and nowT() - purchaseAt > Mail.PAIR_SECONDS then
+        drops[#drops + 1] = { amount = lastMoney - money, at = nowT() }
+        pair()
     end
     lastMoney = money
 end
 
 function Mail.OnAuctionCreated()
-    if drop and nowT() - drop.at <= Mail.PAIR_SECONDS then
-        local amount = drop.amount
-        drop = nil
-        recordDeposit(amount)
-    else
-        created = nowT()
-    end
+    creates[#creates + 1] = { at = nowT() }
+    pair()
+end
+
+function Mail.OnPurchase()
+    purchaseAt = nowT()
+    drops = {} -- a drop just before a purchase event is the purchase
 end
 
 ns.RegisterEvent("PLAYER_LOGIN", function() lastMoney = GetMoney and GetMoney() end)
 ns.RegisterEvent("PLAYER_MONEY", Mail.OnMoney)
 ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", Mail.OnAuctionCreated)
+ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", Mail.OnPurchase)
+ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", Mail.OnPurchase)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() drops, creates = {}, {} end)
