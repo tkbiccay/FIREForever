@@ -395,3 +395,7 @@ Full restart (new file). After login (no AH needed):
 `deposit: X paid for a new auction` with the deposit the AH showed. Reports: "Deposits lost or on open
 auctions" rises by X. When it sells, the sale invoice refunds it (the line drops by X); if it expires, it stays.
 Report if no `deposit:` line appears (the money/event order on Forever is unverified).
+
+Result 2026-12-01 (v0.14.1): a scan with Auctionator's history gave relist deals with 6-10 days of median data
+(check 19 history merge works) but ~130 chat lines, mostly suffix gear priced as one item. Fixed in 0.14.2.
+

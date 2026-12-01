@@ -712,11 +712,30 @@ def test_relist_flips_come_from_recorded_history():
     for day in range(10):
         ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - 10 + day, 1000)
     lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 600 }} end")
-    lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, nil, nil, nil, 5 end")
+    lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, 20, nil, nil, 5 end")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(10000).values())
     assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 11)]
     assert any("relist on AH 10s (median of 11 days)" in l for l in printed(lua)), printed(lua)
+
+
+def test_gear_never_gets_relist_and_alerts_are_throttled():
+    lua, ns = flips_client("{}")
+    g = lua.globals()
+    for day in range(10):
+        for item in (300, 301):
+            ns.History.RecordPrice(ns.db, item, ns.Flips.Today() - 10 + day, 1000)
+    lua.execute("""C_Item.GetItemInfo = function(id)
+        return 'Item' .. id, nil, nil, nil, nil, nil, nil, (id == 300 and 1 or 20), nil, nil, 5 end""")
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 600 }, { itemKey = { itemID = 301 }, minPrice = 600 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert [r.itemID for r in ns.Flips.BuyRows(10000).values()] == [301]      # 300 is gear (stack 1)
+    for i in range(6):
+        ns.Flips.Alert(lua.eval("{ kind = 'vendor', itemID = 301, buy = 1, sellAt = 2, profit = %d }" % (i + 1)))
+    flips = [l for l in printed(lua) if "FLIP " in l]
+    assert len(flips) == 3, flips                                                  # 1 from the scan + 2
+    ns.Flips.FlushAlerts()
+    assert "and 4 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
 
 
 def test_browse_results_are_recorded_as_history():
