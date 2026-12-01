@@ -110,6 +110,36 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     return profit, stats.median
 end
 
+-- Advice for one of your auctions of qty units. mine: your price per unit; cheapest: lowest price per
+-- unit from other sellers, your units excluded (nil only when complete listings show nobody else);
+-- vendor: what a vendor pays per unit; cost: what these qty units cost you in total (nil: unknown).
+-- The cut is taken on the whole sale (check 11: 17 x 11c = 187c, cut 9c), which is also the lowest
+-- net if it sells in parts (each part's cut rounds down). Deposit is not included.
+-- Returns { action, price, net, netEach, loss } (net and loss are totals) or nil and a reason. action:
+--   "lowest"   nobody else lists at or under your price: keep it
+--   "undercut" someone lists at or under you: repost at price (1c under them)
+--   "loss"     as undercut, but net is below cost: loss = copper lost in total. You decide.
+--   "floor"    undercutting would net no more than a vendor pays: let it expire, then vendor it
+function Deals.Repost(mine, cheapest, qty, vendor, cost)
+    if not positive(mine) then return nil, "no price" end
+    if type(qty) ~= "number" or qty < 1 or qty ~= math.floor(qty) or qty == math.huge then
+        return nil, "bad quantity"
+    end
+    if cheapest == nil or (positive(cheapest) and cheapest > mine) then return { action = "lowest" } end
+    if not positive(cheapest) then return nil, "bad listing price" end
+    local price = math.floor(cheapest) - 1
+    local net = price > 0 and Deals.Net(price * qty) or 0
+    local r = { price = price > 0 and price or nil, net = net, netEach = math.floor(net / qty) }
+    if price < 1 or (positive(vendor) and net <= vendor * qty) then
+        r.action = "floor"
+    elseif positive(cost) and net < cost then
+        r.action, r.loss = "loss", cost - net
+    else
+        r.action = "undercut"
+    end
+    return r
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

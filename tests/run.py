@@ -1051,7 +1051,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)
@@ -1707,6 +1707,366 @@ def test_selftest_slash_command_prints_report():
     assert lua.globals().STUB.Slash("/fireforever", "selftest")
     out = printed(lua)
     assert any("PASS build" in l for l in out) and any("selftest done, 0 failed" in l for l in out)
+
+
+
+
+OWNED = """
+C_AuctionHouse.GetOwnedAuctions = function() return {
+  { itemKey = { itemID = 100, itemLevel = 0 }, quantity = 10, buyoutAmount = 300, timeLeftSeconds = 3000, status = 0 },
+  { itemKey = { itemID = 101, itemLevel = 0 }, quantity = 2, buyoutAmount = 500, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 102, itemLevel = 0 }, quantity = 1, buyoutAmount = 260, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 103, itemLevel = 25 }, quantity = 1, buyoutAmount = 9000, status = 0 },
+  { itemKey = { itemID = 104 }, quantity = 1, buyoutAmount = 700, status = 1 },
+  { itemKey = { itemID = 105 }, quantity = 1, bidAmount = 50 },
+} end
+C_AuctionHouse.GetNumCommoditySearchResults = function(id) return 2 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+  if id == 100 then return ({ { unitPrice = 280, quantity = 7, numOwnerItems = 0 },
+                              { unitPrice = 300, quantity = 10, numOwnerItems = 10 } })[i] end
+  if id == 101 then return ({ { unitPrice = 500, quantity = 2, numOwnerItems = 2 },
+                              { unitPrice = 650, quantity = 9, numOwnerItems = 0 } })[i] end
+  if id == 102 then return ({ { unitPrice = 255, quantity = 3, numOwnerItems = 0 }, nil })[i] end
+end
+C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
+"""
+
+
+def owned_client():
+    lua, ns = flips_client("{}")
+    lua.execute(OWNED)
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    return lua, ns
+
+
+
+
+
+
+
+
+def test_owned_indexed_api_fallback_and_check_message():
+    lua, ns = flips_client("{}")
+    lua.execute("""C_AuctionHouse.GetNumOwnedAuctions = function() return 1 end
+      C_AuctionHouse.GetOwnedAuctionInfo = function(i)
+        return { itemKey = { itemID = 100 }, quantity = 3, buyoutAmount = 120 } end""")
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    assert ns.Owned.list[1].qty == 3
+    assert ns.Owned.Check(ns.Owned.Rows()[1]).startswith("Open the auction house first")
+
+
+
+
+def test_selftest_reports_owned_auction_shape():
+    lua, ns = owned_client()
+    report, _ = ns.SelfTest.Run()
+    assert ("INFO owned: 4 active; first: itemID=100 itemLevel=0 quantity=10 buyoutAmount=300 bidAmount=nil "
+            "timeLeftSeconds=3000 timeLeft=nil status=0") in report, report
+
+
+
+
+
+
+
+
+
+
+def test_deals_repost_advice():
+    D = deals_lua()
+    assert D.Repost(1000, None, 1, 50).action == "lowest"         # complete listings, nobody else
+    assert D.Repost(1000, 1200, 1, 50).action == "lowest"         # others dearer
+    r = D.Repost(1000, 900, 1, 50)
+    assert (r.action, r.price, r.net, r.netEach) == ("undercut", 899, 899 - 44, 855)
+    assert D.Repost(1000, 1000, 1, 50).price == 999              # tie counts as undercut
+    assert D.Repost(1000, 61, 1, 57).action == "floor"            # 60 nets 57 = vendor
+    assert D.Repost(1000, 62, 1, 57).action == "undercut"         # 61 nets 58
+    assert D.Repost(5, 1, 1, None).action == "floor"              # cannot go under 1c
+    assert D.Repost(None, 10, 1, 1) == (None, "no price")
+    for bad in (float("nan"), 0, -5, "x"):
+        assert D.Repost(1000, bad, 1, 1) == (None, "bad listing price"), bad
+    for bad in (0, 1.5, None, float("inf")):
+        assert D.Repost(1000, 900, bad, 1) == (None, "bad quantity"), bad
+
+
+def test_deals_repost_takes_the_cut_on_the_whole_sale():
+    D = deals_lua()
+    # Check 11: 17 x 11c = 187c, cut 9c. Repost at 11c (cheapest 12c), vendor 1c, paid 187c in total.
+    r = D.Repost(13, 12, 17, 1, 187)
+    assert (r.action, r.price, r.net, r.netEach, r.loss) == ("loss", 11, 178, 10, 9)
+    assert D.Repost(13, 12, 1, 1, 11).action == "undercut"        # one unit: cut on 11c is 0
+    assert D.Repost(13, 12, 17, 1, 178).action == "undercut"      # exactly break-even is not a loss
+    assert D.Repost(1000, 60, 20, 57).action == "floor"           # 1180 nets 1121 < 20 x 57 = 1140
+    assert D.Repost(1000, 1200, 20, 50, 999999).action == "lowest"  # keeping is not judged here
+
+
+def test_ledger_basis_is_fifo_read_only_and_reports_coverage():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=1, kind="buy", item="Cloth", itemID=7, qty=10, gross=1000)    # 100 each
+    add(id="b2", t=2, kind="buy", item="Cloth", itemID=7, qty=10, gross=2000)    # 200 each
+    add(id="s1", t=3, kind="sell", item="Cloth", itemID=7, qty=4, gross=900)     # leaves 6 @ 600 + 10 @ 2000
+    add(id="b3", t=4, kind="buy", item="NoID", qty=1, gross=5)
+    lots = L.LotsByID(db)
+    assert len([k for k in lots]) == 1                                      # name without itemID left out
+    assert L.Basis(lots[7], 6) == (600, 6)
+    assert L.Basis(lots[7], 8) == (1000, 8)
+    assert L.Basis(lots[7], 99) == (2600, 16)                               # only 16 recorded
+    assert L.Basis(lots[7], 6) == (600, 6)                                  # lots unchanged by the calls
+    assert L.Basis(None, 1) is None and L.Basis(lots[7], 0) is None
+
+
+def test_ledger_ambiguous_identity_withholds_cost():
+    lua, L, db, add = ledger_lua()
+    add(id="a", t=1, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    add(id="b", t=2, kind="buy", item="Ore", itemID=9, qty=1, gross=10)     # one name, two IDs
+    add(id="c", t=3, kind="buy", item="Herb", itemID=5, qty=1, gross=10)
+    add(id="d", t=4, kind="buy", item="Herb (old)", itemID=5, qty=1, gross=10)  # two names, one ID
+    lots = L.LotsByID(db)
+    assert lots[8] is False and lots[9] is False and lots[5] is False   # every ID of a mixed name
+
+
+def test_ledger_alias_collision_taints_every_linked_id():
+    lua, L, db, add = ledger_lua()
+    add(id="a", t=1, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    add(id="b", t=2, kind="buy", item="Ore", itemID=9, qty=1, gross=10)
+    add(id="c", t=3, kind="buy", item="Other name", itemID=8, qty=5, gross=50)
+    add(id="d", t=4, kind="buy", item="Clean", itemID=11, qty=2, gross=20)
+    add(id="e", t=5, kind="sell", item="Old", itemID=12, qty=1, gross=20)       # consumed history still counts
+    add(id="f", t=6, kind="buy", item="Old renamed", itemID=12, qty=1, gross=20)
+    lots = L.LotsByID(db)
+    assert lots[8] is False and lots[9] is False and lots[12] is False
+    assert L.Basis(lots[11], 2) == (20, 2)
+
+
+OWNED = """
+C_AuctionHouse.GetOwnedAuctions = function() return {
+  { itemKey = { itemID = 100, itemLevel = 0 }, quantity = 10, buyoutAmount = 300, timeLeftSeconds = 3000, status = 0 },
+  { itemKey = { itemID = 101, itemLevel = 0 }, quantity = 2, buyoutAmount = 500, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 102, itemLevel = 0 }, quantity = 1, buyoutAmount = 260, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 103, itemLevel = 25 }, quantity = 1, buyoutAmount = 9000, status = 0 },
+  { itemKey = { itemID = 104 }, quantity = 1, buyoutAmount = 700, status = 1 },
+  { itemKey = { itemID = 105 }, quantity = 1, bidAmount = 50 },
+} end
+LISTINGS = {
+  [100] = { { unitPrice = 280, quantity = 7, numOwnerItems = 0 }, { unitPrice = 300, quantity = 10, numOwnerItems = 10 } },
+  [101] = { { unitPrice = 500, quantity = 2, numOwnerItems = 2 }, { unitPrice = 650, quantity = 9, numOwnerItems = 0 } },
+  [102] = { { unitPrice = 255, quantity = 3, numOwnerItems = 0 }, false },     -- second row unreadable
+}
+C_AuctionHouse.GetNumCommoditySearchResults = function(id) return #(LISTINGS[id] or {}) end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+  local r = (LISTINGS[id] or {})[i]
+  if r == "throw" then error("row") end
+  return r or nil
+end
+C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
+"""
+
+
+def owned_client():
+    lua, ns = flips_client("{}")
+    lua.execute(OWNED)
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    return lua, ns
+
+
+def owned_rows(ns):
+    return {r.itemID: r for r in ns.Owned.Rows().values()}
+
+
+def view_texts(lua, ns):
+    ns.UI.Show("Auctions")
+    return [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+
+
+def test_owned_reads_active_auctions_and_waits_for_listings():
+    lua, ns = owned_client()
+    assert sorted(a.itemID for a in ns.Owned.list.values()) == [100, 101, 102, 103]   # sold and bid-only skipped
+    assert any("owned: 4 active auctions read, skipped 1 no buyout, 1 sold" in l for l in log_lines(ns))
+    rows = list(ns.Owned.Rows().values())
+    assert {r.why for r in rows} == {"click to check other sellers"}   # no commodity evidence yet, not even 103
+    assert rows[0].itemID == 100 and rows[0].soon
+
+
+def test_owned_advice_needs_complete_listings():
+    lua, ns = owned_client()
+    g = lua.globals()
+    for i in (100, 101, 102):
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", i)
+    rows = owned_rows(ns)
+    a = rows[100].advice                                  # complete; other seller 280 < your 300
+    assert (a.action, a.price, a.net) == ("undercut", 279, 2790 - 139) and not rows[100].provisional
+    assert rows[101].advice.action == "lowest"            # complete, only your own units cheaper
+    a = rows[102].advice                                  # row 2 unreadable, but 255 < 260 is proven
+    assert (a.action, a.price) == ("floor", 254) and rows[102].provisional
+    assert [r.itemID for r in ns.Owned.Rows().values()][:2] == [100, 102]
+
+
+def test_owned_incomplete_or_failed_listings_never_say_lowest():
+    lua, ns = owned_client()
+    g = lua.globals()
+    cases = {
+        "own only, list not full": ("""LISTINGS[101] = { { unitPrice = 500, quantity = 2, numOwnerItems = 2 } }
+            C_AuctionHouse.HasFullCommoditySearchResults = function() return false end""", 101),
+        "count throws": ("C_AuctionHouse.GetNumCommoditySearchResults = function() error('x') end", 101),
+        "nil row before a valid one": ("LISTINGS[101] = { false, { unitPrice = 650, quantity = 9, numOwnerItems = 0 } }", 101),
+        "row throws": ("LISTINGS[101] = { 'throw', { unitPrice = 650, quantity = 9, numOwnerItems = 0 } }", 101),
+        "bad price": ("LISTINGS[101] = { { unitPrice = -5, quantity = 2, numOwnerItems = 0 } }", 101),
+        "fractional price": ("LISTINGS[101] = { { unitPrice = 1.5, quantity = 2, numOwnerItems = 0 } }", 101),
+        "own above quantity": ("LISTINGS[101] = { { unitPrice = 900, quantity = 2, numOwnerItems = 3 } }", 101),
+    }
+    for name, (setup, item) in cases.items():
+        lua, ns = owned_client()
+        lua.execute(setup)
+        lua.globals().STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", item)
+        r = owned_rows(ns)[item]
+        assert r.advice is None and r.why == "listings incomplete: click again", (name, r.why)
+
+
+def test_owned_unknown_own_units_gives_no_advice():
+    lua, ns = owned_client()
+    lua.execute("LISTINGS[100] = { { unitPrice = 280, quantity = 7 } }")
+    lua.globals().STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    r = owned_rows(ns)[100]
+    assert r.advice is None and r.why == "cannot tell your units apart"
+
+
+def test_owned_non_commodity_is_not_compared():
+    lua, ns = owned_client()
+    lua.execute("C_AuctionHouse.GetNumItemSearchResults = function() return 0 end")
+    lua.globals().STUB.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 103, itemLevel = 25 }"))
+    assert owned_rows(ns)[103].why == "not a commodity: not compared yet"
+
+
+def test_owned_cost_only_when_every_listed_unit_is_recorded():
+    lua, ns = owned_client()
+    add = lambda **e: ns.Ledger.Add(ns.db, lua.table_from(e))
+    add(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=1, gross=100)
+    lua.globals().STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    r = owned_rows(ns)[100]
+    assert r.cost is None and r.costWhy == "purchases recorded for 1 of 10 listed"
+    assert r.advice.action == "undercut"                          # no loss claimed on partial cost
+    add(id="b2", t=2, kind="buy", item="Thing", itemID=100, qty=9, gross=2800)   # 2900 for 10
+    r = owned_rows(ns)[100]
+    assert r.cost == 2900 and (r.advice.action, r.advice.loss) == ("loss", 2900 - 2651)
+    assert "Repost at 2s 79c (loss)" in view_texts(lua, ns)
+
+
+def test_owned_cost_shared_pro_rata_across_auctions_of_one_item():
+    lua, ns = owned_client()
+    lua.execute("""local f = C_AuctionHouse.GetOwnedAuctions
+      C_AuctionHouse.GetOwnedAuctions = function() local t = f()
+        t[#t + 1] = { itemKey = { itemID = 100 }, quantity = 5, buyoutAmount = 310, status = 0 }
+        return t end""")
+    add = lambda **e: ns.Ledger.Add(ns.db, lua.table_from(e))
+    add(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=10, gross=2900)
+    add(id="b2", t=2, kind="buy", item="Thing", itemID=100, qty=5, gross=2000)
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    costs = sorted((r.qty, r.cost) for r in ns.Owned.Rows().values() if r.itemID == 100)
+    assert costs == [(5, 1634), (10, 3267)], costs               # 4900 x 5/15 and x 10/15, rounded up
+
+
+def test_owned_ambiguous_ledger_identity_withholds_cost():
+    lua, ns = owned_client()
+    add = lambda **e: ns.Ledger.Add(ns.db, lua.table_from(e))
+    add(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=10, gross=2900)
+    add(id="b2", t=2, kind="buy", item="Thing renamed", itemID=100, qty=10, gross=2900)
+    r = owned_rows(ns)[100]
+    assert r.cost is None and r.costWhy == "item name is ambiguous in the ledger"
+
+
+def test_owned_advice_and_time_left_age_out():
+    lua, ns = owned_client()
+    g = lua.globals()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    lua.execute("time = function() return 1000000 + 120 end")
+    r = owned_rows(ns)[100]
+    assert r.advice and r.left == 3000 - 120
+    lua.execute("time = function() return 1000000 + 301 end")
+    assert owned_rows(ns)[100].why == "click to check other sellers"
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert owned_rows(ns)[100].why == "click to check other sellers"
+
+
+def test_owned_failed_read_is_not_an_empty_list():
+    lua, ns = owned_client()
+    lua.execute("C_AuctionHouse.GetOwnedAuctions = function() error('x') end")
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    assert ns.Owned.failed and ns.Owned.readAt is None and len(ns.Owned.list) == 0
+    assert "Reading your auctions failed: reopen the AH Auctions tab." in view_texts(lua, ns)
+
+
+def test_owned_time_band_when_no_seconds():
+    lua, ns = flips_client("{}")
+    lua.execute("""C_AuctionHouse.GetOwnedAuctions = function() return {
+      { itemKey = { itemID = 100 }, quantity = 1, buyoutAmount = 10, timeLeft = 1 },
+      { itemKey = { itemID = 101 }, quantity = 1, buyoutAmount = 10, timeLeft = 3 },
+      { itemKey = { itemID = 102 }, quantity = 1, buyoutAmount = 10 } } end""")
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    rows = owned_rows(ns)
+    assert rows[100].soon and not rows[101].soon and not rows[102].soon
+    texts = view_texts(lua, ns)
+    assert "<2h" in texts and ">12h" in texts and "?" in texts
+
+
+def test_auctions_view_redraws_on_ledger_change_and_ageing():
+    lua, ns = owned_client()
+    g = lua.globals()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    view_texts(lua, ns)
+    f = g.FIREForeverFrame
+    tick = f.scripts["OnUpdate"]
+    ns.Ledger.Add(ns.db, lua.table_from(dict(id="b1", t=1, kind="buy", item="Thing", itemID=100, qty=10, gross=2900)))
+    ns.UI.MarkDirty("ledger")                                     # what Mail does after a new ledger event
+    tick(f, 1)
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Repost at 2s 79c (loss)" in texts                     # redrawn with the new cost
+    lua.execute("time = function() return 1000000 + 301 end")
+    tick(f, 31)                                                   # 30 s ageing pass, no other change
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "click to check other sellers" in texts and "Repost at 2s 79c (loss)" not in texts
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
+def test_owned_and_buy_candidate_share_one_unreadable_snapshot():
+    lua, ns = flips_client(BROWSE)                     # vendor flip on 100 (vendor 250)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(OWNED)
+    lua.execute("""LISTINGS[100] = { { unitPrice = 90, quantity = 10, numOwnerItems = 0 }, false }""")
+    g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    d = ns.Flips.found["vendor:100"]
+    assert d.depth.partial and d.depth.unreadable == 1           # Buy: marked partial
+    r = owned_rows(ns)[100]
+    assert r.provisional and r.advice.action == "floor"          # Auctions: provisional; 89c x 10 nets less than vendor 250c
+
+
+def test_owned_expired_snapshot_gives_no_advice():
+    lua, ns = owned_client()
+    g = lua.globals()
+    lua.execute("time = function() return 1000000 + 3001 end")    # item 100 had 3000 s left at read
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)      # fresh listings, expired auction
+    r = owned_rows(ns)[100]
+    assert r.advice is None and r.left == 0 and r.why == "expired? reopen the Auctions tab"
+    assert "exp." in view_texts(lua, ns)
+
+
+def test_owned_market_dropped_when_your_auctions_change():
+    lua, ns = owned_client()
+    g = lua.globals()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 101)
+    lua.execute("""local f = C_AuctionHouse.GetOwnedAuctions
+      C_AuctionHouse.GetOwnedAuctions = function() local t = f()
+        t[1] = { itemKey = { itemID = 100 }, quantity = 10, buyoutAmount = 279, timeLeftSeconds = 86400, status = 0 }
+        return t end""")                                           # 100 reposted; 101 unchanged
+    g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    rows = owned_rows(ns)
+    assert rows[100].why == "click to check other sellers" and rows[101].advice.action == "lowest"
+    lua.execute("C_AuctionHouse.GetOwnedAuctions = function() error('x') end")
+    g.STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    assert next(iter(ns.Owned.market.items()), None) is None       # failed read drops every snapshot
 
 
 def main():

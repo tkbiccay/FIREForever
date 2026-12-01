@@ -119,8 +119,8 @@ function Ledger.Report(db, fromT, toT)
     return r
 end
 
--- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.
-function Ledger.OpenLots(db)
+-- Unsold purchase lots per item name, oldest first, after FIFO sales; and the itemID seen per name.
+local function openByName(db)
     local lots, ids = {}, {}
     for _, e in ipairs(ordered(db.ledger.events)) do
         lots[e.item] = lots[e.item] or {}
@@ -132,6 +132,59 @@ function Ledger.OpenLots(db)
             consume(lots[e.item], e.qty)
         end
     end
+    return lots, ids
+end
+
+-- Unsold lots keyed by itemID: { [itemID] = { { qty, cost }, ... } }, oldest first. false when the
+-- identity is ambiguous: the itemID was recorded under two names, or under a name also recorded with
+-- another itemID (every itemID of such a name is ambiguous). Cost is then withheld. Names never
+-- recorded with an itemID are left out.
+function Ledger.LotsByID(db)
+    local lots = openByName(db)
+    local idsOf, namesOf = {}, {}
+    for _, e in ipairs(db.ledger.events) do
+        if e.itemID then
+            idsOf[e.item] = idsOf[e.item] or {}
+            idsOf[e.item][e.itemID] = true
+            namesOf[e.itemID] = namesOf[e.itemID] or {}
+            namesOf[e.itemID][e.item] = true
+        end
+    end
+    local ambiguous = {}
+    for _, set in pairs(idsOf) do
+        local n = 0
+        for _ in pairs(set) do n = n + 1 end
+        if n > 1 then
+            for id in pairs(set) do ambiguous[id] = true end
+        end
+    end
+    local out = {}
+    for id, names in pairs(namesOf) do
+        local n, only = 0, nil
+        for name in pairs(names) do n, only = n + 1, name end
+        if n > 1 or ambiguous[id] then
+            out[id] = false
+        elseif lots[only] and lots[only][1] then
+            out[id] = lots[only]
+        end
+    end
+    return out
+end
+
+-- Exact cost of the next qty units sold from these lots under FIFO, and how many units that covers
+-- (fewer than qty when fewer are recorded). nil if none. Does not change `lots`.
+function Ledger.Basis(lots, qty)
+    if type(lots) ~= "table" or not lots[1] or type(qty) ~= "number" or qty < 1 then return nil end
+    local copy = {}
+    for i, l in ipairs(lots) do copy[i] = { qty = l.qty, cost = l.cost } end
+    local matched, cost = consume(copy, qty)
+    if matched == 0 then return nil end
+    return cost, matched
+end
+
+-- What you still hold from recorded purchases: { item, itemID, qty, cost } per item, biggest cost first.
+function Ledger.OpenLots(db)
+    local lots, ids = openByName(db)
     local out = {}
     for item, l in pairs(lots) do
         local qty, cost = 0, 0

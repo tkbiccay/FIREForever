@@ -295,3 +295,20 @@ Full restart (new file). Needs at least one Vendor or Relist row in Buy (search 
    `(N stacked listings skipped)`. If it says `own auctions unknown: not planned`, report it.
    Also report any `listing rows unreadable` or `another variant than the deal` lines. If every gear depth
    line says `own auctions unknown`, Forever lacks `containsOwnerItem` and gear never enters the plan.
+
+## 15. Auctions view: repost advice (v0.7.0)
+
+Needs at least one commodity you have listed (for example a stack of cloth or herbs).
+
+1. Open the AH, then its Auctions tab. FIREForever window: the Auctions tab lists your auctions with
+   quantity, your price per unit and time left. `/fireforever debug log` shows `owned: N active auctions read`.
+2. `/fireforever selftest`: the `owned` line shows the raw fields of your first auction. Check that
+   `buyoutAmount` matches the price per unit you listed at (not the stack total), and whether
+   `timeLeftSeconds` is a number or only `timeLeft` (a band 0-3) is set; compare the Left column with the
+   AH's own time left. Report the line.
+3. Click a row. Auctionator searches it; the Advice column then shows `Repost at ...`, `Let expire, vendor` or
+   `Lowest: keep`, or `Repost at ... (loss)` if you bought the item through the AH for more than the repost
+   nets (hover: `You paid ... each`). Compare with the cheapest other seller in Auctionator's results
+   (your own excluded).
+4. If Advice says `cannot tell your units apart`, report it: listings lack `numOwnerItems` for that item.
+
