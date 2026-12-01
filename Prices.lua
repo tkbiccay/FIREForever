@@ -119,14 +119,13 @@ function Prices.Class(itemID)
         bindType = tonumber(bindType) }
 end
 
--- How many stack in one bag slot (GetItemInfo 8th value), or nil until cached. Stackable goods have
--- one price per itemID; gear (stack 1) has variants (suffix, level) priced apart under one itemID.
-function Prices.StackSize(itemID)
-    local getInfo = C_Item and C_Item.GetItemInfo
-    if not validItemID(itemID) or type(getInfo) ~= "function" then return nil end
-    local ok, name, _, _, _, _, _, _, stack = pcall(getInfo, itemID)
-    if not ok or name == nil then return nil end
-    return tonumber(stack)
+-- Whether one itemID covers several priced variants: equippable gear (suffix "of the Bear", item level) is
+-- priced per variant; recipes, bags, pets and trade goods have one price. nil until the item is cached.
+function Prices.HasVariants(itemID)
+    local c = Prices.Class(itemID)
+    if not c.cached then return nil end
+    local loc = c.equipLoc
+    return type(loc) == "string" and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" and loc ~= "INVTYPE_BAG"
 end
 
 -- Display info for an item: name, link, icon texture. Any may be nil until cached.

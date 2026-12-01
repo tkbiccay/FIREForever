@@ -717,8 +717,8 @@ def test_relist_flips_come_from_recorded_history():
     lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, 20, nil, nil, 5 end")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(10000).values())
-    assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 11)]
-    assert any("relist on AH 10s (median of 11 days)" in l for l in printed(lua)), printed(lua)
+    assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 10)]   # today's own listing is not market history
+    assert any("relist on AH 10s (median of 10 days)" in l for l in printed(lua)), printed(lua)
 
 
 def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
@@ -755,7 +755,7 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
         for item in (300, 301):
             ns.History.RecordPrice(ns.db, item, ns.Flips.Today() - 10 + day, 1000)
     lua.execute("""C_Item.GetItemInfo = function(id)
-        return 'Item' .. id, nil, nil, nil, nil, nil, nil, (id == 300 and 1 or 20), nil, nil, 5 end""")
+        return 'Item' .. id, nil, nil, nil, nil, nil, nil, 1, (id == 300 and "INVTYPE_CHEST" or "INVTYPE_NON_EQUIP_IGNORE"), nil, 5 end""")
     lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 600 }, { itemKey = { itemID = 301 }, minPrice = 600 }} end")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     assert [r.itemID for r in ns.Flips.BuyRows(10000).values()] == [301]      # 300 is gear (stack 1)
@@ -765,6 +765,17 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
     assert len(flips) == 3, flips                                                  # 1 from the scan + 2
     ns.Flips.FlushAlerts()
     assert "and 4 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
+
+
+def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
+    lua, ns = flips_client("{}")
+    for day in range(1, 10):
+        ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - day, 1000 + day)      # stable around 10s
+    lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, 20, '', nil, 5 end")
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 250 }} end")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    rows = list(ns.Flips.BuyRows(100000).values())
+    assert [r.kind for r in rows] == ["relist"], [r.kind for r in rows]
 
 
 def test_browse_results_are_recorded_as_history():

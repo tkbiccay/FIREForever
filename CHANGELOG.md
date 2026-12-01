@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.15.1 - 2026-12-01
+
+- Independent review of 0.14.2-0.15.0: the relist market reference ends yesterday (today's cheap listing no
+  longer reads as volatility or drags the target down); vendor and relist rows are both kept for one item; a deal
+  enters the buy plan only if its live total reaches the silver minimum (no plans of thousands of 1c units);
+  vendor tooltips show the right price limit; held-back alerts are summed up on a timer; "has variants" means
+  equippable gear, so recipes, bags and pets keep relist and Hold.
+
 ## 0.15.0 - 2026-12-01
 
 - Fix (in game): Sell clicks on trade goods said "equipment: check it is not an upgrade". Modern clients report

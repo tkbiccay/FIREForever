@@ -223,7 +223,7 @@ views.Buy = function(content)
             local dp = deal and deal.depth
             local from = d.source and (" Found in " .. d.source .. ": click to check the live listings.") or ""
             local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
-                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinProfit()) or 0), money(dp.cost), money(dp.profit),
+                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinFor(d.kind)) or 0), money(dp.cost), money(dp.profit),
                 dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
                 or "", ago(dp.at)) or ""
             if d.kind == "relist" then

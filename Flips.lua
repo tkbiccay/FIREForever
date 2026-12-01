@@ -80,7 +80,9 @@ function Flips.StatsFor(db, itemID, today, low)
     if not (db and db.prices) then return nil end
     local c = statsCache[itemID]
     if c and c.day == today and c.low == low and c.gen == Flips.statsGen then return c.stats end
-    local stats = ns.History.Stats(db, itemID, today, ns.AtrDB and ns.AtrDB.Points(itemID))
+    -- The market reference ends yesterday: today's low is the listing being judged, and counting it would make
+    -- a cheap listing look like volatility and pull the target down.
+    local stats = ns.History.Stats(db, itemID, today - 1, ns.AtrDB and ns.AtrDB.Points(itemID))
     statsCache[itemID] = { day = today, low = low, stats = stats, gen = Flips.statsGen }
     return stats
 end
@@ -141,17 +143,17 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     end
     -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
     -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
-    local stack = ns.Prices.StackSize(itemID)
+    local variants = ns.Prices.HasVariants(itemID)
     local rProfit, rInfo, stats
-    if stack == nil then
+    if variants == nil then
         rInfo = "not enough history" -- unknown until the item is cached; re-checked when it is
-    elseif stack <= 1 then
+    elseif variants then
         rInfo = "gear: price varies by variant"
     else
         stats = Flips.StatsFor(db, itemID, today, minPrice)
         rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
     end
-    if rProfit and not profit then
+    if rProfit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
             profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
@@ -285,6 +287,12 @@ function Flips.Alert(deal)
         win.start = now
     end
     if win.shown >= Flips.ALERT_MAX then
+        if win.more == 0 then
+            local t = rawget(_G, "C_Timer")
+            if type(t) == "table" and type(t.After) == "function" then
+                pcall(t.After, Flips.ALERT_WINDOW, function() Flips.FlushAlerts() end)
+            end
+        end
         win.more = win.more + 1
         if not win.best or deal.profit > win.best.profit then win.best = deal end
         return

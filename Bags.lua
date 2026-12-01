@@ -91,7 +91,7 @@ function Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
     local median, recentLow
     local stats = ns.db and ns.db.prices and ns.History.Stats(ns.db, e.itemID, today, ns.AtrDB.Points(e.itemID))
     -- Hold only for stackable goods (gear variants share an itemID but not a price).
-    if stats and stats.days >= ns.Flips.MIN_DAYS and (ns.Prices.StackSize(e.itemID) or 1) > 1 then
+    if stats and stats.days >= ns.Flips.MIN_DAYS and ns.Prices.HasVariants(e.itemID) == false then
         median = stats.median
         if today - stats.lastDay <= staleDays then recentLow = stats.last end
     end
