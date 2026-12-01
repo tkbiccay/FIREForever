@@ -296,12 +296,70 @@ Full restart (new file). Needs at least one Vendor or Relist row in Buy (search 
    Also report any `listing rows unreadable` or `another variant than the deal` lines. If every gear depth
    line says `own auctions unknown`, Forever lacks `containsOwnerItem` and gear never enters the plan.
 
-## 15. v0.7.0: deals and history from Auctionator's table
+## 15. Auctions view: repost advice (v0.7.0)
+
+Needs at least one commodity you have listed (for example a stack of cloth or herbs).
+
+1. Open the AH, then its Auctions tab. FIREForever window: the Auctions tab lists your auctions with
+   quantity, your price per unit and time left. `/fireforever debug log` shows `owned: N active auctions read`.
+2. `/fireforever selftest`: the `owned` line shows the raw fields of your first auction. Check that
+   `buyoutAmount` matches the price per unit you listed at (not the stack total), that `auctionID` is a
+   number (it tells reposted auctions apart), and whether
+   `timeLeftSeconds` is a number or only `timeLeft` (a band 0-3) is set; compare the Left column with the
+   AH's own time left. Report the line.
+3. Click a row. Auctionator searches it; the Advice column then shows `Repost at ...`, `Let expire, vendor` or
+   `Lowest: keep`, or `Repost at ... (loss)` if you bought the item through the AH for more than the repost
+   nets (hover: `You paid ... each`). Compare with the cheapest other seller in Auctionator's results
+   (your own excluded).
+4. If Advice says `cannot tell your units apart`, report it: listings lack `numOwnerItems` for that item.
+
+## 16. Protected stock (v0.8.0)
+
+Carry a quest item, a piece of equipment (green or better), a grey item and a plain trade good.
+
+1. `/fireforever selftest`: each `price` line now ends with `quality=.. equip=.. class=.. bind=.. guard=..`.
+   Expected: quest item `class=12` or `bind=4` and `guard=keep (quest item)`; equipment `equip=INVTYPE_...`
+   and `guard=review (...)`; grey gear and trade goods `bound=false guard=sell`. Any `nil` field or
+   `bound=unknown` means the layout differs: report the lines before relying on the guard.
+2. Sell tab: the quest item is not listed; the footer says `Kept: 1 quest item.` The equipment shows `Review`
+   with `-` as total; clicking it says `not offered for sale`. The Overview sell estimate leaves it out.
+3. `/fireforever keep` then shift-click a trade good: it leaves the Sell list; footer shows
+   `1 on your keep list`. `/fireforever unkeep` + shift-click brings it back. `/fireforever keep reset`
+   says `nothing to reset`.
+
+## 17. Overview: next step (v0.9.0)
+
+1. Log in with unread mail (sell something on the AH earlier). Overview's top card says `Collect your mail`.
+   `/fireforever selftest` api line shows `HasNewMail=true`.
+2. After opening the mailbox: the card moves on to `Scan the auction house` (if no scan in 30 min).
+3. Search the AH with an empty search box: the card shows `Buy N items` or `Check N deals`, then after buying
+   `Post N items`, then `All done: log out`. Clicking the card opens the right tab. Report any step that
+   looks wrong and what you expected.
+
+## 18. One-click Scan (v0.10.0)
+
+1. Open the AH on its Browse tab. Overview's top card says `Scan the auction house` / `Click here to scan`.
+   Click it (or `/fireforever scan`). Chat: `Scanning the auction house...`, then after some seconds
+   `Scan done: N items checked, M deals.` `/fireforever debug log` shows `scan: started` and
+   `scan: stopped (complete) after P pages`. Compare N with a manual empty search (check 12 coverage).
+2. While it runs, nothing else in the AH should break; then post one item normally to confirm posting works.
+3. Switch to the Sell tab and click Scan: it refuses (`Switch the AH to its Browse tab`).
+4. Close the AH mid-scan: chat says `Scan stopped (AH closed)`.
+5. If step 1 says `Cannot confirm the AH Browse tab` or `refused`, report it with
+   `/dump AuctionHouseFrame.displayMode == AuctionHouseFrameDisplayMode.Buy`.
+6. Event order and ownership: with `/fireforever debug log` after a scan, report the `flips: N results` lines
+   (page 1 from `..._UPDATED`, later pages from `..._ADDED` with only the new rows) and any `scan: ... ignored`
+   lines. During a scan, type a search in the AH box and press Enter: chat must say
+   `Scan stopped (another search replaced the scan)`.
+7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
+   `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
+
+## 19. Deals and history from Auctionator's table (v0.11.0)
 
 Full restart (new file). After login (no AH needed):
 
 1. Chat may say `N deals from Auctionator's last scan`. `/fireforever debug log`: an `atrdb: read N items,
-   M deals ...` line (N should be in the thousands) or a reason it could not read.
-2. Buy tab: rows from Auctionator say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the
-   AH: live depth confirms or drops it.
-3. Market tab / a Relist row: Days of data should now be more than you have searched (Auctionator's history).
+   M deals ...` line (N in the thousands) or the reason it could not read.
+2. Buy tab: rows found this way say `Found in Auctionator, N day(s) old` in their tooltip. Click one at the AH:
+   live depth confirms or drops it.
+3. Market tab / a Relist row: days of data now include Auctionator's history.

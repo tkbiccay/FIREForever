@@ -63,33 +63,56 @@ local function hasDeal(itemID)
     return false
 end
 
-function Depth.OnCommodityResults(_, itemID)
+local function count(n) -- a whole number >= 0, else nil
+    n = tonumber(n)
+    return n and n >= 0 and n < math.huge and n == math.floor(n) and n or nil
+end
+
+-- Read an item's loaded commodity listings, other sellers only.
+-- Returns listings { { unitPrice, quantity } }, own units, ownUnknown, full, unreadable rows; nil if no API.
+-- A failed count read or any row with a missing or invalid price, quantity or own count is unreadable,
+-- and full is then false: callers must not treat what was read as complete.
+function Depth.ReadCommodity(itemID)
     local ah = C_AuctionHouse
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumCommoditySearchResults) ~= "function" then
-        return
+        return nil
     end
-    if not hasDeal(itemID) then return end
     local okN, n = pcall(ah.GetNumCommoditySearchResults, itemID)
-    n = okN and tonumber(n) or 0
-    local listings, own, ownUnknown, bad = {}, 0, false, 0
-    for i = 1, math.min(n, Depth.MAX_LISTINGS) do
+    n = okN and count(n)
+    local listings, own, ownUnknown, bad = {}, 0, false, n and 0 or 1
+    for i = 1, math.min(n or 0, Depth.MAX_LISTINGS) do
         local ok, info = pcall(ah.GetCommoditySearchResultInfo, itemID, i)
-        local q = ok and type(info) == "table" and tonumber(info.quantity)
-        local price = ok and type(info) == "table" and tonumber(info.unitPrice)
-        if q and price then
-            local mine = tonumber(info.numOwnerItems) -- your own units are not for sale to you
+        local q = ok and type(info) == "table" and count(info.quantity)
+        local price = ok and type(info) == "table" and count(info.unitPrice)
+        local mine = ok and type(info) == "table" and info.numOwnerItems -- your units are not for sale to you
+        local mineOK = mine == nil or (count(mine) and q and count(mine) <= q)
+        if q and q > 0 and price and price > 0 and mineOK then
+            mine = mine and count(mine)
             if mine then own = own + mine else ownUnknown = true end
             listings[#listings + 1] = { unitPrice = price, quantity = q - (mine or 0) }
         else
             bad = bad + 1
         end
     end
-    local full = okN and n <= Depth.MAX_LISTINGS and type(ah.HasFullCommoditySearchResults) == "function"
+    local full = n and bad == 0 and n <= Depth.MAX_LISTINGS and type(ah.HasFullCommoditySearchResults) == "function"
     if full then
         local okF, f = pcall(ah.HasFullCommoditySearchResults, itemID)
         full = okF and f and true or false
     end
-    apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
+    return listings, own, ownUnknown, full, bad
+end
+
+-- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
+function Depth.OnCommodityResults(_, itemID)
+    if type(itemID) ~= "number" then return end
+    local owned = ns.Owned and ns.Owned.Has(itemID)
+    if not owned and not hasDeal(itemID) then return end
+    local listings, own, ownUnknown, full, bad = Depth.ReadCommodity(itemID)
+    if not listings then return end
+    if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full, bad) end
+    if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then
+        apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
+    end
 end
 
 -- Gear and other non-commodity items: only single-item listings are used (price per item is then the
@@ -100,6 +123,7 @@ function Depth.OnItemResults(_, itemKey)
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumItemSearchResults) ~= "function" then
         return
     end
+    if ns.Owned and ns.Owned.Has(itemID) then ns.Owned.OnNotCommodity(itemID) end
     if not hasDeal(itemID) then return end
     -- Gear variants (item level, suffix) are different items: only the deal's own variant counts.
     for _, kind in ipairs({ "vendor", "relist" }) do
@@ -141,6 +165,7 @@ end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
 function Depth.OnPurchase()
+    if ns.Owned then ns.Owned.ClearMarket("purchase made") end
     local n = 0
     for _, d in pairs(ns.Flips.found) do
         if d.depth then

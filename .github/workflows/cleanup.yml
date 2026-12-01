@@ -1,0 +1,27 @@
+name: cleanup
+
+# Delete a PR's branch once it is merged (the repo setting for this is not enabled).
+# Skips forks, main, and branches another open PR still uses as its base.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete-branch:
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BRANCH" = "main" ]; then exit 0; fi
+          if gh pr list -R "$REPO" --state open --base "$BRANCH" --json number --jq 'length' | grep -qv '^0$'; then
+            echo "$BRANCH is the base of an open PR: kept"; exit 0
+          fi
+          gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" && echo "deleted $BRANCH" || echo "already gone"

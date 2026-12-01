@@ -110,6 +110,60 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     return profit, stats.median
 end
 
+-- Advice for one of your auctions of qty units. mine: your price per unit; cheapest: lowest price per
+-- unit from other sellers, your units excluded (nil only when complete listings show nobody else);
+-- vendor: what a vendor pays per unit; cost: what these qty units cost you in total (nil: unknown).
+-- The cut is taken on the whole sale (check 11: 17 x 11c = 187c, cut 9c), which is also the lowest
+-- net if it sells in parts (each part's cut rounds down). Deposit is not included.
+-- Returns { action, price, net, netEach, loss } (net and loss are totals) or nil and a reason. action:
+--   "lowest"   nobody else lists at or under your price: keep it
+--   "undercut" someone lists at or under you: repost at price (1c under them)
+--   "loss"     as undercut, but net is below cost: loss = copper lost in total. You decide.
+--   "floor"    undercutting would net no more than a vendor pays: let it expire, then vendor it
+function Deals.Repost(mine, cheapest, qty, vendor, cost)
+    if not positive(mine) then return nil, "no price" end
+    if type(qty) ~= "number" or qty < 1 or qty ~= math.floor(qty) or qty == math.huge then
+        return nil, "bad quantity"
+    end
+    if cheapest == nil or (positive(cheapest) and cheapest > mine) then return { action = "lowest" } end
+    if not positive(cheapest) then return nil, "bad listing price" end
+    local price = math.floor(cheapest) - 1
+    local net = price > 0 and Deals.Net(price * qty) or 0
+    local r = { price = price > 0 and price or nil, net = net, netEach = math.floor(net / qty) }
+    if price < 1 or (positive(vendor) and net <= vendor * qty) then
+        r.action = "floor"
+    elseif positive(cost) and net < cost then
+        r.action, r.loss = "loss", cost - net
+    else
+        r.action = "undercut"
+    end
+    return r
+end
+
+-- Whether a bag item may be offered for sale. Fails closed: anything not known to be safe is "review".
+-- info: { kept, keepUnreadable, cached, classID, bindType, equipLoc, quality, boundKnown }.
+-- classID, bindType and quality
+-- must be whole numbers, equipLoc a string ("" for none) and boundKnown true (bag binding read).
+-- Returns nil (fine to sell), or "keep" (never offered) / "review" (shown, not counted, not handed off)
+-- and the reason. Equipment of quality 1 (white) or better is review-only; grey gear may be sold.
+Deals.QUEST_CLASS, Deals.QUEST_BIND = 12, 4
+local function whole(n) return type(n) == "number" and n >= 0 and n == math.floor(n) and n < math.huge end
+function Deals.Guard(info)
+    if type(info) ~= "table" then return "review", "item info not loaded" end
+    if info.kept then return "keep", "on your keep list" end
+    -- Known quest evidence wins even when other fields are missing.
+    if info.classID == Deals.QUEST_CLASS or info.bindType == Deals.QUEST_BIND then return "keep", "quest item" end
+    if info.keepUnreadable then return "review", "keep list unreadable: /fireforever keep reset" end
+    if not info.cached then return "review", "item info not loaded" end
+    if not (whole(info.classID) and whole(info.bindType) and whole(info.quality) and type(info.equipLoc) == "string")
+    then
+        return "review", "item info incomplete"
+    end
+    if info.boundKnown ~= true then return "review", "binding unknown" end
+    if info.equipLoc ~= "" and info.quality >= 1 then return "review", "equipment: check it is not an upgrade" end
+    return nil
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

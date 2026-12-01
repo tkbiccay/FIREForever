@@ -27,8 +27,8 @@ end
 views.Overview = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    local cards, keys, ch = {}, { "gold", "buy", "sell", "data" }, 92
-    for _, key in ipairs(keys) do
+    local cards, keys, ch = {}, { "gold", "buy", "sell", "data" }, 80
+    for _, key in ipairs({ "next", "gold", "buy", "sell", "data" }) do
         local c = CreateFrame("Button", nil, v)
         UI.Fill(c, C.panel)
         local bar = c:CreateTexture(nil, "ARTWORK")
@@ -45,15 +45,19 @@ views.Overview = function(content)
         c.sub:SetPoint("RIGHT", c, "RIGHT", -12, 0)
         cards[key] = c
     end
-    -- Two cards per row, sized from the current width.
+    -- The next-action card across the top, then two cards per row, sized from the current width.
     local function layout()
         local w = v:GetWidth()
-        local cw = math.floor((((type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)) - 12) / 2)
+        w = (type(w) == "number" and w > 0) and w or (W - SIDEBAR - 32)
+        local cw = math.floor((w - 12) / 2)
+        cards.next:SetSize(w, ch)
+        cards.next:ClearAllPoints()
+        cards.next:SetPoint("TOPLEFT")
         for i, key in ipairs(keys) do
             local c = cards[key]
             c:SetSize(cw, ch)
             c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -math.floor((i - 1) / 2) * (ch + 12))
+            c:SetPoint("TOPLEFT", ((i - 1) % 2) * (cw + 12), -(math.floor((i - 1) / 2) + 1) * (ch + 12))
         end
     end
     layout()
@@ -61,8 +65,14 @@ views.Overview = function(content)
     cards.buy:SetScript("OnClick", function() UI.Select("Buy") end)
     cards.sell:SetScript("OnClick", function() UI.Select("Sell") end)
     cards.data:SetScript("OnClick", function() UI.Select("Market") end)
+    local nextStep
+    cards.next:SetScript("OnClick", function()
+        if not nextStep then return end
+        if nextStep.step == "scan" and ns.Handoff.ahOpen then return ns.Scan.Start() end
+        if nextStep.view then UI.Select(nextStep.view) end
+    end)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
-    foot:SetPoint("TOPLEFT", 0, -2 * (ch + 12) - 4)
+    foot:SetPoint("TOPLEFT", 0, -3 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")
 
 
@@ -94,7 +104,7 @@ views.Overview = function(content)
         for _, r in ipairs(sell) do
             if r.where == "ah" then ah = ah + r.total
             elseif r.where == "hold" then hold = hold + 1
-            else vendor = vendor + r.total end
+            elseif r.where == "vendor" then vendor = vendor + r.total end
         end
         cards.sell.title:SetText("SELL FROM BAGS  >")
         cards.sell.value:SetText(money(ah + vendor) .. " est.")
@@ -112,6 +122,33 @@ views.Overview = function(content)
                 .. "est. = estimate from current prices, not a result.")
             color(foot, C.dim)
         end
+
+        -- Next action: the cycle step that pays most right now (Cycle.Next decides).
+        local reposts, listed = 0, #ns.Owned.list
+        for _, r in ipairs(ns.Owned.Rows()) do
+            if r.advice and (r.advice.action == "undercut" or r.advice.action == "loss") then reposts = reposts + 1 end
+        end
+        local postN, vendorN = 0, 0
+        for _, r in ipairs(sell) do
+            if r.where == "ah" then postN = postN + 1 elseif r.where == "vendor" then vendorN = vendorN + 1 end
+        end
+        local hasMail = rawget(_G, "HasNewMail")
+        local okMail, mail = false, nil
+        if type(hasMail) == "function" then okMail, mail = pcall(hasMail) end
+        -- Scanned = a complete one-click scan; a manual search counts only where one-click scan is unavailable.
+        local S = ns.Scan
+        local lastScan = S.completeAt or (not S.Available() and ns.Flips.lastResultsAt) or nil
+        local stopped = S.last and not S.last.complete and S.last.why or nil
+        local step = ns.Cycle.Next({ now = time(), lastScan = lastScan, scanning = S.Active(), scanPages = S.pages,
+            stopped = stopped, ahOpen = ns.Handoff.ahOpen,
+            newMail = okMail and mail and true or false, reposts = reposts, deals = #buy, plan = plan,
+            post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed })
+        if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end
+        nextStep = step
+        cards.next.title:SetText(step.view and "NEXT STEP  >" or "NEXT STEP")
+        cards.next.value:SetText(step.title)
+        cards.next.sub:SetText(step.detail)
+        color(cards.next.value, step.step == "done" and C.good or C.accent)
 
         local tracked = ns.db and ns.db.prices and ns.db.prices.count or 0
         cards.data.title:SetText("MARKET DATA  >")
@@ -221,17 +258,23 @@ views.Sell = function(content)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
-    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold" }
+    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold", review = "Review" }
     function v.Refresh()
-        local rows, unpriced = ns.Bags.SellRows()
+        local rows, unpriced, kept = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(d.count)
             r.cells[3]:SetText(WHERE[d.where])
-            color(r.cells[3], d.where == "ah" and C.accent or d.where == "hold" and C.warn or C.dim)
-            r.cells[4]:SetText(money(d.unit))
+            color(r.cells[3], d.where == "ah" and C.accent or (d.where == "hold" or d.where == "review") and C.warn
+                or C.dim)
+            r.cells[4]:SetText(d.unit and money(d.unit) or "")
             if d.stale then color(r.cells[4], C.warn) end
-            r.cells[5]:SetText(money(d.total))
+            r.cells[5]:SetText(d.where == "review" and "-" or money(d.total))
+            if d.where == "review" then
+                color(r.cells[5], C.dim)
+                r.tip = "Not offered for sale: " .. d.why .. ". Not counted in estimates. Sell it yourself if you "
+                    .. "are sure, or /fireforever keep it to hide it."
+            end
             if d.where == "hold" then
                 color(r.cells[5], C.dim)
                 r.tip = string.format("Latest lowest ask %s, 30-day median %s. Listing now gives away %d%%; "
@@ -242,8 +285,66 @@ views.Sell = function(content)
         local parts = {}
         for why, n in pairs(unpriced.reasons) do parts[#parts + 1] = n .. " " .. why end
         table.sort(parts)
-        foot:SetText(unpriced.count == 0 and "Every item has a price."
-            or ("Not shown: " .. table.concat(parts, ", ") .. "."))
+        local keptParts = {}
+        for why, n in pairs(kept and kept.reasons or {}) do keptParts[#keptParts + 1] = n .. " " .. why end
+        table.sort(keptParts)
+        foot:SetText((unpriced.count == 0 and "Every item has a price." or ("Not shown: " .. table.concat(parts, ", ")
+            .. ".")) .. (#keptParts > 0 and ("  Kept: " .. table.concat(keptParts, ", ") .. ".") or ""))
+    end
+    return v
+end
+
+-- Auctions: your active auctions, undercut ones first, with the price to repost at.
+local ACTION = { undercut = "Repost at %s", loss = "Repost at %s (loss)", floor = "Let expire, vendor",
+    lowest = "Lowest: keep" }
+local function left(sec, band)
+    if not sec then return band and ns.Owned.BAND[band] or "?" end
+    if sec <= 0 then return "exp." end
+    if sec >= 3600 then return math.floor(sec / 3600) .. "h" end
+    return math.max(1, math.floor(sec / 60)) .. "m"
+end
+views.Auctions = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    note(v, "Open the AH Auctions tab to read your auctions. Click a row (AH open) to compare with other sellers. "
+        .. "Reposting means cancelling (deposit lost) and listing again: you do both.")
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Qty", 36, "RIGHT" }, { "Yours", 66, "RIGHT" },
+        { "Left", 40, "RIGHT" }, { "Advice", 150 } })
+    tbl:SetPoint("TOPLEFT", 0, -32)
+    tbl:SetPoint("BOTTOMRIGHT", 0, 18)
+    tbl.onClick = function(d) ns.Owned.Check(d) end
+    local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
+    foot:SetPoint("BOTTOMLEFT")
+    foot:SetPoint("RIGHT", v, "RIGHT")
+    function v.Refresh()
+        local rows = ns.Owned.Rows()
+        tbl:SetData(rows, function(r, d)
+            itemCell(r, d.itemID)
+            r.cells[2]:SetText(d.qty)
+            r.cells[3]:SetText(money(d.unit))
+            r.cells[4]:SetText(left(d.left, d.band))
+            color(r.cells[4], d.soon and C.warn or C.dim)
+            local a = d.advice
+            r.cells[5]:SetText(a and (string.format(ACTION[a.action], money(a.price)) .. (d.provisional and " ?" or ""))
+                or d.why or "")
+            color(r.cells[5], not a and C.dim or a.action == "undercut" and C.accent
+                or (a.action == "floor" or a.action == "loss") and C.warn or C.good)
+            local paid = d.cost and string.format(" Estimated cost: %s (FIFO over recorded purchases, shared "
+                .. "across your auctions of this item).", money(d.cost))
+                or (" Cost unknown (" .. (d.costWhy or "?") .. "): not evidence of profit.")
+            if a and a.price then
+                r.tip = string.format("If you cancel (deposit lost) and relist all %d at %s each, you net %s "
+                    .. "after the cut (%s each), before the new deposit.%s%s%s", d.qty, money(a.price), money(a.net),
+                    money(a.netEach), paid,
+                    a.loss and string.format(" That is %s less than you paid.", money(a.loss)) or "",
+                    d.provisional and " Listings were incomplete: a cheaper seller may exist; click again." or "")
+            end
+        end, "No auctions read yet. Open the AH and its Auctions tab.")
+        local at = ns.Owned.readAt
+        foot:SetText(ns.Owned.failed and "Reading your auctions failed: reopen the AH Auctions tab."
+            or at and string.format("%d auctions, read %s. Reopen the Auctions tab to refresh. Advice expires "
+                .. "5 min after a check.", #rows, ago(at))
+            or "Your auctions appear after you open the AH Auctions tab.")
     end
     return v
 end

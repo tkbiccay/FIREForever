@@ -1,49 +1,42 @@
 # FIREForever roadmap
 
-Goal: the addon finds the money, you do the clicking. Everything up to the buy and repost
-click is automated: collecting prices, spotting deals, ranking them, and telling you what to
-repost and at what price. The addon never buys or posts for you (see CLAUDE.md).
+Mission: see CLAUDE.md. The player runs one cycle; FIREForever does the thinking:
 
-Owner-approved direction (2026-11-30): FIREForever is a local-first market intelligence
-and wealth management system, not a competing public market-data website. Borrow the data;
-own the intelligence, strategy and results. A separate desktop companion may collect and
-analyse permitted market data while WoW is closed, preparing advice for the next session.
-The addon remains usable without the companion or any external service.
+**Login -> Scan -> Buy recommendations -> Post -> Logout -> Login -> Collect revenue -> Reinvest -> Repeat**
 
-Key: `[x]` done, `[ ]` todo, `[v]` needs an in-game check before code can rely on it,
-`[parked]` not started until the owner says go (see Current focus).
+Priority rule (owner direction 2026-12-01): complete the whole gold-compounding cycle, reliably and with the
+fewest player actions, before any new strategy. Each item is one small PR with tests and a verify.md check.
 
-## Current focus (everything else is parked)
+Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` not before the cycle works.
 
-Build one vertical slice, Phases 0 to 2 only: verified load, then an Auctionator price,
-then copper maths, then a vendor or flip alert, then you buy and repost. Phases 3 to 5 and
-every external provider, companion and lab item are parked options. Nobody starts them until
-the slice has found a profitable deal in game and the owner says go.
+## The cycle: status and next work (priority order)
 
-## Trading lifecycle backlog (from #19, #20, #21; priority order)
+| Step | Status | Gap |
+|---|---|---|
+| Scan | [v] browse results tracked, coverage shown (check 12) | Player must browse by hand: one-click Scan |
+| Buy recommendations | [v] plan: qty, max price, gold allocated once (check 14) | - |
+| Post | [v] item into sell slot (check 13); repost advice (check 15) | Listing price for bought flips = plan target; duration; one queue of what to post |
+| Protect | [v] quest/keep/equipment guard (check 16) | - |
+| Collect revenue | [v] sales/purchases from mail (check 11b) | Expired/cancelled, returned stock, deposits |
+| Reinvest | [v] allocation from current gold and reserve | Deposit reserve for pending posts |
+| Track and learn | [~] Reports, FIFO cost | Net profit with deposits; time to sell; thresholds from results |
 
-Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a verify.md check.
+1. [v] **Cycle guide (v0.9.0, check 17).** Overview shows the one next action and its payoff (scan, buy N for X, post N,
+   collect mail, repost N), driven by existing data. Removes the need to know which tab to use.
+2. [v] **One-click Scan (v0.10.0, check 18).** A Scan button runs the full AH browse (player click, throttle rules in CLAUDE.md),
+   feeding the existing coverage and deal logic. Needs a verify check.
+2b. [v] **Auctionator's price table (v0.11.0, check 19).** Deals at login without a scan; Auctionator's
+   daily lows merged into history. Read-only, owner-approved.
+3. [ ] **Post queue.** One list of what to post: bought flips priced at the plan's target, other stock from
+   Sell advice; quantity and duration recommended; clicking hands it to the sell slot as today.
+4. [ ] **Ledger integrity (was 6).** Expired/cancelled auctions, returned stock, deposits, vendor sales:
+   real net profit per cycle.
+5. [ ] **Learn (was 9).** Outlier-resistant fair value; time to sell and sell-through from the ledger
+   tune buy thresholds and the relist cap.
+6. [parked] Crafting, disenchant, account logistics, offline companion, external data, replay lab.
 
-1. [x] #19 Scan coverage: pending item data re-evaluated on arrival; coverage shown. (v0.4.0, check 12)
-1b. [x] Candidate universe without scanning: Auctionator's price table read at login (v0.7.0, check 15).
-2. [x] Buy click: exact Auctionator search for the row. (v0.4.0, check 12)
-3. [x] #20 Sell click: item into the AH sell slot via SetPostItem (v0.5.0, check 13 passed), cursor fallback.
-   Price/duration prefill only via a verified supported path.
-3b. [x] History capacity: compact series, 2000 items, under 1 MB worst case (v0.5.0, cut from 4000).
-4. [x] Live depth on Buy (v0.6.0, check 14): commodity listings at or under the max buy price, own excluded,
-   exact cost and profit. Gear listings later, after they are verified.
-5. [x] Capital allocation (v0.6.0-0.6.1): gold spent once across deals with fresh depth, best return per
-   copper first (greedy baseline, not a global optimum), reserve, relist cap including held stock; unknown depth
-   or unknown own auctions stay out of the plan. Deposit reserve for sales: later.
-6. [ ] Ledger integrity: check 11, then expired/cancelled auctions and lost deposits, returned stock,
-   vendor and merchant transactions, pending proceeds.
-7. [ ] Owned auctions: undercut / expiry / repost-or-cancel advice from C_AuctionHouse owned auctions.
-8. [ ] Protected stock: never suggest selling equipment upgrades, quest items or reserved reagents;
-   unknown binding stays review-only.
-9. [ ] Fair value v2: outlier-resistant median, regime change, confidence codes; turnover from ledger
-   (time to sell, sell-through) feeding Relist thresholds.
-10. [parked] P2 strategies (crafting, disenchant), account logistics, offline companion, replay lab:
-    only after 4-6 show realised profit in game.
+Done so far (details in CHANGELOG): scan coverage, buy click search, sell slot handoff, history (2000 items,
+< 1 MB), live depth, capital allocation, owned-auction repost advice (v0.7.0), protected stock (v0.8.0).
 
 ## Principles
 
@@ -142,8 +135,8 @@ No external service required for normal in-game use.
 
 ## Phase 1: data foundation (P0)
 
-- [ ] Money.lua: copper to "1g 23s 45c" text. Pure, tested.
-- [ ] Prices.lua: safe Auctionator reader. Always pcall. Returns price and age, or "no price"
+- [x] Money.lua: copper to "1g 23s 45c" text. Pure, tested.
+- [x] Prices.lua: safe Auctionator reader. Always pcall. Returns price and age, or "no price"
       with the reason.
 - [x] History.lua (v0.2.0): price snapshots per item in FIREForeverDB. Capped and compacted (keep a
       daily low and median). Keyed by verified market identity and account scope, never Name-Realm.
@@ -174,7 +167,7 @@ No external service required for normal in-game use.
       liquidity confidence, exposure and capital at risk. Reject stale or insufficient evidence.
       Revalidate exact price, quantity and market in game before the player clicks.
 - [x] Vendor arbitrage (v0.1.0) and merchant-to-AH (v0.2.0). Flips.lua alerts from browse results (needs check 7).
-- [ ] Repost advisor: your own auctions against the market, with a suggested relist price net of
+- [x] Repost advisor (v0.7.0): your own auctions against the market, with a suggested relist price net of
       the cut.
 - [~] Deals panel on our own frame beside the AH, plus chat alerts (v0.1.0: Buy/Sell views; sound later).
       Never opens or changes a Blizzard window.
@@ -239,9 +232,9 @@ No external service required for normal in-game use.
 ## Repo automation (free, no Claude credits)
 
 - [x] CI runs the offline tests on every PR (job `validate`). `main` is protected by a ruleset.
-- [ ] luacheck with a WoW globals list, to catch typos and undefined globals.
+- [x] luacheck with a WoW globals list, to catch typos and undefined globals.
 - [ ] Secret scan on PRs.
-- [ ] Dependabot for GitHub Actions versions.
+- [x] Dependabot for GitHub Actions versions. Line-budget summary and merged-branch cleanup in CI.
 - [ ] Release zip of the addon files on a tag.
 - [ ] Optional: @claude on issues through the GitHub Action. It uses subscription or API
       credits, so turn it on only when the backlog is worth it.

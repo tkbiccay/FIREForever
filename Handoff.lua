@@ -31,6 +31,27 @@ local function inCombat()
     return type(f) == "function" and f()
 end
 
+-- Ask Auctionator to search one item exactly, so the client loads its listings. Never queries the AH
+-- itself. Returns "ok", or why not: "closed" (AH not open), "combat", "manual" (no Auctionator search
+-- or item name not cached), "failed".
+function Handoff.Search(itemID, name)
+    if not Handoff.ahOpen then return "closed" end
+    if inCombat() then return "combat" end
+    local a = rawget(_G, "Auctionator")
+    local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
+    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(itemID) then
+        return "manual"
+    end
+    if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
+    ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
+    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
+    if not ok then
+        ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
+        return "failed"
+    end
+    return "ok"
+end
+
 -- Buy row clicked. Returns the message shown (for tests).
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
@@ -38,21 +59,13 @@ function Handoff.Buy(row)
         return say("%s: buy it from %s for %s each, then list it on the AH.", name, row.where or "the merchant",
             money(row.buy))
     end
-    if not Handoff.ahOpen then
-        return say("Open the auction house first, then click %s again.", name)
-    end
-    if inCombat() then return say("Not in combat.") end
-    local a = rawget(_G, "Auctionator")
-    local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
-    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(row.itemID) then
+    local res = Handoff.Search(row.itemID, name)
+    if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
+    if res == "combat" then return say("Not in combat.") end
+    if res == "manual" then
         return say("Search \"%s\" in the AH. Buy only listings at or under %s each.", name, money(row.buy))
     end
-    ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
-    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
-    if not ok then
-        ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
-        return say("Auctionator search failed; search \"%s\" in the AH by hand.", name)
-    end
+    if res == "failed" then return say("Auctionator search failed; search \"%s\" in the AH by hand.", name) end
     return say("Searching %s in Auctionator. Buy only listings at or under %s each (worth %s to %s).", name,
         money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or "relist")
 end
@@ -66,7 +79,7 @@ local function sellableSlot(row)
         local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
         local okI, info = pcall(c.GetContainerItemInfo, s[1], s[2])
         if ok and id == row.itemID and okI and type(info) == "table" and info.isBound == false
-            and not info.isLocked then
+            and info.isLocked == false then
             return s
         end
     end
@@ -103,12 +116,40 @@ end
 local lastClick = { id = nil, at = 0 }
 
 -- Sell row clicked. Returns the message shown (for tests).
+-- A slot of the row that still holds the item and reports its binding (bound or not), or nil.
+local function liveSlot(row)
+    local c = C_Container
+    if type(c) ~= "table" or type(c.GetContainerItemInfo) ~= "function" then return nil end
+    for _, s in ipairs(row.slots or {}) do
+        local ok, id = pcall(c.GetContainerItemID, s[1], s[2])
+        local okI, info = pcall(c.GetContainerItemInfo, s[1], s[2])
+        if ok and id == row.itemID and okI and type(info) == "table" and type(info.isBound) == "boolean" then
+            return s
+        end
+    end
+    return nil
+end
+
 function Handoff.Sell(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
+    -- Re-check now: the row may predate a keep change, new item data or a bag change. Any advice needs
+    -- the item still in a listed slot with readable binding; the AH path then needs it unbound and unlocked.
+    if not liveSlot(row) then
+        ns.Bags.dirty = true
+        ns.Changed("sell")
+        return say("Cannot confirm %s is still in your bags with known binding; the list will refresh.", name)
+    end
+    local guard, guardWhy = ns.Bags.GuardFor(row.itemID, true)
+    if row.where == "review" or guard then
+        ns.Bags.sellDirty = true
+        ns.Changed("sell")
+        return say("%s: not offered for sale (%s).", name, guard and guardWhy or row.why or "?")
+    end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "hold" then
         return say("%s: hold. Recent low %s is far under its median %s.", name, money(row.now), money(row.unit))
     end
+    if row.where ~= "ah" then return say("%s: no AH advice for it.", name) end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end
     if inCombat() then return say("Not in combat.") end
     if type(rawget(_G, "GetTime")) == "function" then

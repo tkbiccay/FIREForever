@@ -2,15 +2,62 @@
 
 ## Unreleased
 
+- Auctionator's price table, read-only (v0.11.0, owner decision 2026-12-01; AtrDB.lua, approach from
+  KorwinEconomy, MIT): deals at login without an AH scan (every item Auctionator priced within the stale
+  setting, 400 per frame, re-read when Auctionator updates), marked with their age and planned only after live
+  depth; price stats merge Auctionator's daily lows with our own (lower per day), so Relist, Hold and Portfolio
+  start with Auctionator's history. KorwinEconomy and TradeSkillMaster installed copies reviewed.
+- One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
+  AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
+  - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;
+  - one request out at a time; a page counts only if it answers that request, was read cleanly (a real
+    table, no malformed rows) in this scan's generation and is new: every page's full identity is kept for
+    the scan, so repeats (A/B/A included) are skipped before the deal finder counts them; empty later pages,
+    non-table or malformed results stop it. An empty market (first page empty, list full) completes;
+  - the 60 s deadline is checked on every incoming page and ready event, and completion re-checks the tab;
+  - another search replacing the list, or a Buy click searching, stops it;
+  - a watchdog stops it after 60 s without a page or a ready AH, with no click needed; late events after a
+    stop are ignored. Also stops at 200 pages and on AH close.
+  - The cycle counts only a complete scan as "scanned". Where one-click scan cannot be used (no API, Browse
+    tab or query not confirmed) manual searches count instead. The NEXT STEP card shows `Scanning... N pages` and `Scan incomplete: <why>`.
+
+- Overview NEXT STEP card (v0.9.0): the one thing to do now, in cycle order: repost undercut auctions (at the
+  AH), collect mail, scan (none in 30 min), buy the plan, check deals' live listings, post, vendor, or
+  `All done: log out`. Click it to open the right tab. Engine: `Cycle.Next` (pure). Mail arrival redraws it.
+
+## 0.8.0 - 2026-12-01
+
+- Rollback note: versions before 0.8.0 ignore the keep list and the Review guard. Do not roll back while
+  relying on inventory protection.
+
+- Protected stock (v0.8.0): the Sell list never offers quest items or items on your keep list
+  (`/fireforever keep <item>`, `unkeep`, `keep` to list). Equipment (white or better), items whose binding
+  or item data cannot be read (or is incomplete) show as `Review`: not counted in estimates, never handed
+  off. Grey gear and trade goods are unchanged. Engine `Deals.Guard` (fails closed); `Prices.Class`.
+- Sell clicks re-check at click time: the item must still be in a listed slot with readable binding (else no
+  advice, Vendor included), the keep list and item data are re-checked, only AH rows are handed off, and the
+  AH path needs the slot unbound and `isLocked == false`.
+- Saved data: `keep = { [itemID] = true }` (additive; missing on upgrade = empty). Fails closed on load: a
+  valid ID with any value stays protected; unreadable IDs go to `keepRejected` (reported); a damaged list
+  sets `keepUnreadable` (saved), making every sellable item Review until `/fireforever keep reset`.
+- Selftest price lines show quality, equip slot, class, bind type and the guard result (check 16).
+
 ## 0.7.0 - 2026-12-01
 
-- Owner decision: read-only access to Auctionator's price table (AtrDB.lua; approach from KorwinEconomy, MIT).
-- Deals at login without an AH scan: every item Auctionator has priced (not older than the stale setting) is
-  evaluated in chunks of 400 per frame and re-read when Auctionator updates its database. Leads are marked with
-  their age and still need live depth (a click) before entering the buy plan.
-- Price stats merge Auctionator's daily lows with FIREForever's own observations (lower per day), so Relist,
-  Hold and Portfolio values start with Auctionator's history instead of waiting days.
-- docs: installed KorwinEconomy and TradeSkillMaster reviewed (korwineconomy-review.md).
+- Auctions tab (v0.7.0): your active auctions (read when you open the AH Auctions tab), undercut first.
+  Click a row (AH open) to load other sellers; advice: `Repost at X`, `Repost at X (loss)`,
+  `Let expire, vendor` or `Lowest: keep`. Read-only: you cancel and repost.
+  - The cut is taken on the whole sale (check 11), deposit not included. Loss only when every listed unit
+    has a recorded purchase (FIFO, shared pro rata across auctions of the item, rounded up) and the item
+    name maps to one itemID; otherwise the cost is shown as unknown with the reason.
+  - "Lowest" only from complete listings (every row read, full, own units marked). Incomplete listings that
+    still show a cheaper seller give provisional advice (`?`); a failed read gives none.
+  - Advice expires 5 min after a check, on purchase and on AH close; time left counts down from the read.
+    A failed owned-auction read is shown as failed, not as an empty list.
+- `Depth.ReadCommodity` validates every row (whole positive price and quantity, 0 <= own <= quantity) and
+  counts a failed count read as unreadable; shared by Buy depth and Auctions. `Handoff.Search` shared too.
+- Ledger: `LotsByID` (withholds ambiguous name/ID), `Basis` (exact FIFO cost and coverage).
+- Selftest `owned` line: raw fields of your first auction (check 15).
 
 ## 0.6.2 - 2026-11-30
 

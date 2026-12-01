@@ -210,7 +210,8 @@ UI.W, UI.SIDEBAR, UI.ItemCell, UI.Color = W, SIDEBAR, itemCell, color
 ---------------------------------------------------------------------------
 -- Views live in UIViews.lua and register in UI.views; order is the sidebar order.
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings" }
+local views, order = {}, { "Overview", "Buy", "Sell", "Auctions", "Market", "Portfolio", "Reports",
+    "Settings" }
 UI.views, UI.order = views, order
 
 ---------------------------------------------------------------------------
@@ -219,9 +220,11 @@ UI.views, UI.order = views, order
 local frame, built, current = nil, {}, "Overview"
 -- Which data kinds each view shows; a view redraws only when one of them changed.
 local NEEDS = {
-    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true },
+    Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true,
+        owned = true },
     Buy = { buy = true, settings = true, item = true, scan = true },
     Sell = { sell = true, settings = true, item = true, market = true },
+    Auctions = { owned = true, item = true, ledger = true },
     Market = { market = true, item = true },
     Portfolio = { ledger = true, item = true, market = true, settings = true },
     Reports = { ledger = true, item = true },
@@ -365,7 +368,10 @@ local function build()
     local wait = 0
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
-        if (current == "Buy" or current == "Overview") and wait >= 30 then pending.buy = true end -- ages out depth
+        if wait >= 30 then -- ages out depth, other sellers' prices and time left
+            if current == "Buy" or current == "Overview" then pending.buy = true end -- also scan progress
+            if current == "Auctions" then pending.owned = true end
+        end
         if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0
             refresh()

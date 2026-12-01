@@ -93,6 +93,7 @@ checks[#checks + 1] = { "api", function()
     probe("C_Item.GetItemInfo", C_Item, "GetItemInfo")
     probe("C_Container.GetContainerItemID", C_Container, "GetContainerItemID")
     probe("C_AuctionHouse.SendBrowseQuery", C_AuctionHouse, "SendBrowseQuery")
+    parts[#parts + 1] = "HasNewMail=" .. tostring(type(rawget(_G, "HasNewMail")) == "function")
     probe("C_AuctionHouse.GetOwnedAuctions", C_AuctionHouse, "GetOwnedAuctions")
     probe("C_AuctionHouse.IsThrottledMessageSystemReady", C_AuctionHouse, "IsThrottledMessageSystemReady")
     parts[#parts + 1] = "C_Secrets=" .. tostring(type(rawget(_G, "C_Secrets")) == "table")
@@ -120,6 +121,20 @@ checks[#checks + 1] = { "api", function()
     f:UnregisterAllEvents()
     parts[#parts + 1] = "events: " .. table.concat(known, " ")
     return "INFO", table.concat(parts, " ")
+end }
+
+-- Raw fields of the first owned auction (needs the AH Auctions tab opened once this session).
+checks[#checks + 1] = { "owned", function()
+    local O = ns.Owned
+    if not O or not O.readAt then return "INFO", "not read yet: open the AH Auctions tab, then run selftest" end
+    local a = O.first
+    if type(a) ~= "table" then return "INFO", string.format("%d active auctions, none to show", #O.list) end
+    local k = type(a.itemKey) == "table" and a.itemKey or {}
+    return "INFO", string.format("%d active; first: auctionID=%s itemID=%s itemLevel=%s quantity=%s "
+        .. "buyoutAmount=%s bidAmount=%s timeLeftSeconds=%s timeLeft=%s status=%s", #O.list, tostring(a.auctionID),
+        tostring(k.itemID),
+        tostring(k.itemLevel), tostring(a.quantity), tostring(a.buyoutAmount), tostring(a.bidAmount),
+        tostring(a.timeLeftSeconds), tostring(a.timeLeft), tostring(a.status))
 end }
 
 -- Up to MAX_ITEMS distinct items from the backpack and bags, priced every way we can.
@@ -152,9 +167,21 @@ local function priceLines(lines)
         local ah, ahWhy = ns.Prices.Auction(id)
         local age, ageWhy = ns.Prices.AuctionAge(id)
         local vendor, vendorWhy = ns.Prices.Vendor(id)
-        lines[#lines + 1] = string.format("INFO price %d: auction=%s age=%s vendor=%s",
-            id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
-            vendor and money(vendor) or vendorWhy)
+        local c = ns.Prices.Class(id)
+        local groups, known = {}, true
+        for _, e in ipairs(ns.Bags and ns.Bags.Get() or {}) do
+            if e.itemID == id then
+                groups[#groups + 1] = e.boundKnown and tostring(e.bound) or "unknown"
+                known = known and e.boundKnown
+            end
+        end
+        local bound = #groups == 0 and "unknown" or table.concat(groups, "+")
+        local guard, why = ns.Bags.GuardFor(id, #groups > 0 and known)
+        lines[#lines + 1] = string.format("INFO price %d: auction=%s age=%s vendor=%s quality=%s equip=%s "
+            .. "class=%s bind=%s bound=%s guard=%s", id, ah and money(ah) or ahWhy, age and (age .. "d") or ageWhy,
+            vendor and money(vendor) or vendorWhy, tostring(c.quality), tostring(c.equipLoc), tostring(c.classID),
+            tostring(c.bindType), bound,
+            guard and (guard .. " (" .. why .. ")") or "sell")
     end
 end
 
