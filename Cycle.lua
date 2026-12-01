@@ -31,7 +31,8 @@ function Cycle.Next(s)
     end
     if not s.lastScan or (s.now or 0) - s.lastScan > Cycle.SCAN_STALE then
         return { step = "scan", view = "Buy", title = "Scan the auction house",
-            detail = "Open the AH and search with an empty search box (all pages). Deals appear in Buy." }
+            detail = s.ahOpen and "Click here to scan (AH Browse tab open). Deals appear in Buy."
+                or "Open the AH, then click here to scan. Deals appear in Buy." }
     end
     if (plan.qty or 0) > 0 then
         return { step = "buy", view = "Buy", title = string.format("Buy %d items", plan.qty),

@@ -23,7 +23,7 @@ Key: `[x]` done, `[ ]` todo, `[v]` built, needs its in-game check, `[parked]` no
 
 1. [v] **Cycle guide (v0.9.0, check 17).** Overview shows the one next action and its payoff (scan, buy N for X, post N,
    collect mail, repost N), driven by existing data. Removes the need to know which tab to use.
-2. [ ] **One-click Scan.** A Scan button runs the full AH browse (player click, throttle rules in CLAUDE.md),
+2. [v] **One-click Scan (v0.10.0, check 18).** A Scan button runs the full AH browse (player click, throttle rules in CLAUDE.md),
    feeding the existing coverage and deal logic. Needs a verify check.
 3. [ ] **Post queue.** One list of what to post: bought flips priced at the plan's target, other stock from
    Sell advice; quantity and duration recommended; clicking hands it to the sell slot as today.

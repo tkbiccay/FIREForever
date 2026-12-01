@@ -2346,6 +2346,93 @@ def test_overview_shows_the_next_step():
     assert not any("LUA ERROR" in l for l in log_lines(ns))
 
 
+SCAN = """
+AuctionHouseFrameDisplayMode = { Buy = {}, ItemSell = {} }
+AuctionHouseFrame = { displayMode = AuctionHouseFrameDisplayMode.Buy }
+READY, FULL_AFTER, PAGE, QUERIES, MORE = true, 3, 0, 0, 0
+C_AuctionHouse.IsThrottledMessageSystemReady = function() return READY end
+C_AuctionHouse.SendBrowseQuery = function(q) QUERIES = QUERIES + 1 LASTQ = q PAGE = 1 end
+C_AuctionHouse.RequestMoreBrowseResults = function() MORE = MORE + 1 PAGE = PAGE + 1 end
+C_AuctionHouse.HasFullBrowseResults = function() return PAGE >= FULL_AFTER end
+"""
+
+
+def scan_client():
+    lua, ns = flips_client(BROWSE)
+    lua.execute(SCAN)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    return lua, ns, g
+
+
+def test_scan_pages_through_the_whole_ah():
+    lua, ns, g = scan_client()
+    assert ns.Scan.Start() == "Scanning the auction house..." and g.QUERIES == 1
+    assert g.LASTQ.searchString == ""
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # page 1 read by Flips, then more
+    assert g.MORE == 1 and ns.Flips.scan.results > 0
+    g.READY = False
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")         # throttled: wait
+    assert g.MORE == 1 and ns.Scan.waiting
+    g.READY = True
+    g.STUB.FireEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    assert g.MORE == 2 and not ns.Scan.waiting
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")         # full now
+    assert not ns.Scan.active and ns.Scan.last.why == "complete" and g.MORE == 2
+    assert any(l.startswith("FIREForever: Scan done:") or "Scan done:" in l for l in printed(lua))
+
+
+def test_scan_refuses_unsafe_starts():
+    lua, ns, g = scan_client()
+    lua.execute("AuctionHouseFrame.displayMode = AuctionHouseFrameDisplayMode.ItemSell")
+    assert "Browse tab" in ns.Scan.Start() and g.QUERIES == 0
+    lua.execute("AuctionHouseFrame.displayMode = nil")
+    assert "Cannot confirm the AH Browse tab" in ns.Scan.Start() and g.QUERIES == 0
+    lua.execute("AuctionHouseFrame.displayMode = AuctionHouseFrameDisplayMode.Buy READY = false")
+    assert "busy" in ns.Scan.Start() and g.QUERIES == 0
+    lua.execute("READY = true InCombatLockdown = function() return true end")
+    assert ns.Scan.Start() == "Not in combat." and g.QUERIES == 0
+    lua.execute("InCombatLockdown = nil")
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert "Open the auction house first" in ns.Scan.Start() and g.QUERIES == 0
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    lua.execute("C_AuctionHouse.RequestMoreBrowseResults = nil")
+    assert "no browse API" in ns.Scan.Start() and g.QUERIES == 0
+
+
+def test_scan_stops_on_close_page_limit_and_silence():
+    lua, ns, g = scan_client()
+    ns.Scan.Start()
+    assert ns.Scan.Start() == "A scan is already running." and g.QUERIES == 1
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert not ns.Scan.active and ns.Scan.last.why == "AH closed"
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    lua.execute("FULL_AFTER = 1000")
+    ns.Scan.MAX_PAGES = 3
+    ns.Scan.Start()
+    for _ in range(5):
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    assert not ns.Scan.active and ns.Scan.last.why == "page limit" and g.MORE == 2
+    ns.Scan.Start()                                                 # third scan, then silence
+    assert ns.Scan.active and g.QUERIES == 3
+    lua.execute("time = function() return 1000000 + 61 end")       # no page for over a minute
+    assert ns.Scan.Start() == "Scanning the auction house..." and g.QUERIES == 4
+    assert ns.Scan.last.why == "no reply"
+
+
+def test_next_step_card_starts_the_scan():
+    lua, ns, g = scan_client()
+    ns.Flips.lastResultsAt = None
+    ns.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Click here to scan (AH Browse tab open). Deals appear in Buy." in texts
+    card = [w for w in g.STUB.frames.values() if getattr(w, "_text", None) is None and
+            w.scripts and w.scripts["OnClick"] and lua.eval("function(w) return w.value ~= nil and w.value._text == 'Scan the auction house' end")(w)]
+    assert len(card) == 1
+    card[0].scripts["OnClick"](card[0])
+    assert g.QUERIES == 1 and ns.Scan.active
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

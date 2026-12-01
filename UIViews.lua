@@ -66,7 +66,11 @@ views.Overview = function(content)
     cards.sell:SetScript("OnClick", function() UI.Select("Sell") end)
     cards.data:SetScript("OnClick", function() UI.Select("Market") end)
     local nextStep
-    cards.next:SetScript("OnClick", function() if nextStep and nextStep.view then UI.Select(nextStep.view) end end)
+    cards.next:SetScript("OnClick", function()
+        if not nextStep then return end
+        if nextStep.step == "scan" and ns.Handoff.ahOpen then return ns.Scan.Start() end
+        if nextStep.view then UI.Select(nextStep.view) end
+    end)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("TOPLEFT", 0, -3 * (ch + 12) - 4)
     foot:SetPoint("RIGHT", v, "RIGHT")

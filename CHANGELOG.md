@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`) runs the full AH browse:
+  one request at a time, only when the client says the AH is ready, only on the Browse tab (refuses on
+  Sell/Auctions or when the tab cannot be told), stops when complete, at 200 pages, on AH close or after
+  a minute without a page. Pages go through the existing deal finder. `Scan.lua` (adapter).
+
 - Overview NEXT STEP card (v0.9.0): the one thing to do now, in cycle order: repost undercut auctions (at the
   AH), collect mail, scan (none in 30 min), buy the plan, check deals' live listings, post, vendor, or
   `All done: log out`. Click it to open the right tab. Engine: `Cycle.Next` (pure). Mail arrival redraws it.
