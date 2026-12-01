@@ -14,7 +14,8 @@ ns.name = addonName or "FIREForever"
 ns.DB_VERSION = 4
 ns.LOG_MAX = 200
 ns.DEFAULTS = {
-    minFlipProfit = 100, -- copper per item before a relist or merchant deal is shown, and for chat alerts
+    minFlipProfit = 5000, -- copper per item for relist/merchant deals and chat alerts (replay: 50s floor = 2.4x
+                          -- the profit per purchase of a 1s floor for about the same total)
     minVendorProfit = 1, -- copper per item for vendor flips (guaranteed exit: snipe anything under vendor price)
     staleDays = 2,       -- Auctionator prices older than this are marked stale
     openWithAH = true,   -- open the FIREForever window beside the auction house

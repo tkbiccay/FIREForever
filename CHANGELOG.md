@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-01
+
+- Relist engine rebuilt from a replay on real market history (tools/replay.py over Auctionator's 7,568 items,
+  9 full scans): the old rule (target = min(median, recent) plus volatility and spread gates) lost money in the
+  replay. New rule: target = 25th percentile of the daily lows (a price the market reaches often), buy at or under
+  80% of it, liquidity gate kept, volatility/spread gates removed (they cut 64% of profit for 2 points of hit
+  rate). Replay: 1,228 signals, 57% reach the target within 3 scans, +68s each (fair exit model).
+- Default minimum relist profit 1s -> 50s per item: in the replay, 2.4x the profit per purchase for about the
+  same total, i.e. far more gold per active minute (fewer clicks).
+- Vendor flips from Auctionator's table no longer skip uncached items (in game 5,400-7,000 of 7,568 were
+  skipped): their item data is loaded in the background at 30 items a second and each is checked as it arrives.
+- tools/decode_auctionator.py and tools/replay.py: decode Auctionator's saved history and replay rules on it.
+
 ## 0.18.1 - 2026-12-01
 
 - Performance (in game: Auctionator signals a database update after every search, so FIREForever re-read all

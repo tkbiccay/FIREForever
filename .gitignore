@@ -25,3 +25,7 @@ Desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Decoded market data for tools/replay.py: local only
+atr.json
+*.atr.json
