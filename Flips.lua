@@ -369,7 +369,7 @@ end
 -- listings at every price, so "N at the lowest price" is not known.
 -- gold: your copper, to flag deals you cannot afford one of. Re-applies the current minimum.
 function Flips.BuyRows(gold)
-    local rows, minProfit = {}, Flips.MinProfit()
+    local rows = {}
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
         if d.profit >= Flips.MinFor(d.kind) then
