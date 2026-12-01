@@ -399,3 +399,7 @@ Report if no `deposit:` line appears (the money/event order on Forever is unveri
 Result 2026-12-01 (v0.14.1): a scan with Auctionator's history gave relist deals with 6-10 days of median data
 (check 19 history merge works) but ~130 chat lines, mostly suffix gear priced as one item. Fixed in 0.14.2.
 
+Results 2026-12-01 (v0.18.0, owner session): check 11b PASS (`mail: 8 new ledger entries`; buyer invoices
+`bid=buyout=price r10=0 r11=0 subject=Auction won: <item>`; read before Blackthornes collected the mail);
+check 14 PASS (`depth: vendor 2866 (item): 117 units at or under 6s ...`); check 21 PASS (`vendor: sold 1 x
+Broad Claymore for 31s 25c: recorded` and 7 more; an item never bought on the AH: `no recorded purchase`).

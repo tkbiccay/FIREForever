@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-01
+
+- Performance (in game: Auctionator signals a database update after every search, so FIREForever re-read all
+  7,568 items about every 12 s while Buy rows were clicked): re-read at most every 10 minutes, a later update
+  read once at the end of that window. An identical depth read within 2 s (it often arrives twice) is skipped.
+- In game 2026-12-01, full vendor-flip cycle: 8 AH purchases recorded from their invoices (read before
+  Blackthornes collected the mail), 8 vendor sales recorded against those purchases, live depth on each click.
+  Checks 11b, 14 and 21 pass.
+
 ## 0.18.0 - 2026-12-01
 
 - Responsiveness (owner request): a 500-row AH page took about 68 ms inside the event (a visible hitch on every
