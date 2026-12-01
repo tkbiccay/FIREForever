@@ -38,6 +38,7 @@ def new_client(saved=None):
         if isinstance(chunk, tuple):  # loadstring returned nil, err
             raise AssertionError(f"{name} failed to compile: {chunk[1]}")
         chunk("FIREForever", ns)
+    ns.DEFAULTS.minFlipProfit = 100   # tests were written for a 1s relist minimum (the shipped default is 50s)
     return lua, ns
 
 
@@ -742,12 +743,14 @@ def test_guard_treats_non_equip_ignore_as_not_equipment():
     assert ns.Deals.Guard(info("INVTYPE_CHEST"))[1] == "equipment: check it is not an upgrade"
 
 
-def test_relist_skips_volatile_markets_and_targets_recent_prices():
+def test_relist_targets_the_25th_percentile_of_daily_lows():
     lua, D = deals_rt()
     s = lambda **k: lua.table_from(k)
-    assert D.AHFlip(5000, s(days=9, median=222000, min=4000, max=300000, recent=200000), 100, 5) == (None, "price too volatile")
-    profit, target = D.AHFlip(700, s(days=9, median=1000, min=800, max=1200, recent=900), 100, 5, s(scans=14, days=14, median=10, low=10))
+    liq = s(scans=14, days=14, median=10, low=10)
+    stats = s(days=9, median=1000, min=700, max=3000, recent=1100, p25=900, p75=1200)   # one spike: no veto
+    profit, target = D.AHFlip(700, stats, 100, 5, liq)
     assert target == 900 and profit == 900 - 45 - 700
+    assert D.AHFlip(730, stats, 100, 5, liq) == (None, "not below market")             # above 80% of 900
 
 
 def test_relist_needs_a_liquid_steady_market():
@@ -758,10 +761,8 @@ def test_relist_needs_a_liquid_steady_market():
     assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=4, median=20)) == (None, "thin market")   # 4 of 14 scans
     assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=12, median=1)) == (None, "thin market")   # 1 unit a day
     assert D.AHFlip(700, steady, 100, 5, s(scans=3, days=3, median=20)) == (None, "not enough scans")
-    assert D.AHFlip(700, steady, 100, 5, s(scans=6, days=5, median=8, low=4))[0] == 250     # 5 of 6 scans: liquid
-    wide = s(days=9, median=1000, min=700, max=1300, recent=1000, p25=750, p75=1280)
-    assert D.AHFlip(600, wide, 100, 5, s(scans=14, days=14, median=10, low=10)) == (None, "price unstable")
-    assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=14, median=10, low=10))[0] == 250
+    assert D.AHFlip(700, steady, 100, 5, s(scans=6, days=5, median=8, low=4))[0] == 950 - 47 - 700   # 5 of 6 scans
+    assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=14, median=10, low=10))[0] == 950 - 47 - 700
 
 
 def test_plan_buys_at_most_one_day_of_supply_for_a_relist():
@@ -1878,6 +1879,25 @@ def test_identical_depth_read_is_processed_once():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
     assert sum("depth: vendor 100" in l for l in log_lines(ns)) == 1
+
+
+def test_uncached_auctionator_items_are_loaded_and_checked_for_vendor_flips():
+    lua, ns = atr_client("""
+CACHED = {}
+C_Item.IsItemDataCachedByID = function(id) return CACHED[id] == true end
+REQ = {}
+C_Item.RequestLoadItemDataByID = function(id) REQ[#REQ + 1] = id end""")
+    g = lua.globals()
+    atrdb_read(lua, ns)
+    assert ns.Flips.found["vendor:100"] is None                     # not cached: vendor check skipped
+    warm = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None and f is not g.FIREForeverFrame][-1]
+    warm.scripts["OnUpdate"](warm, 1.0)
+    assert list(g.REQ.values()) == [100]
+    lua.execute("CACHED[100] = true")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 100, True)
+    d = ns.Flips.found["vendor:100"]
+    assert d is not None and d.source == "Auctionator, 1 day(s) old"
+    assert "item data loaded for 1 items, 1 more deals found" in log_lines(ns)[-1]
 
 
 def test_atrdb_says_why_when_unreadable():

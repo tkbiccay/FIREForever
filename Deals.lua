@@ -115,16 +115,15 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays, liq)
     if type(stats) ~= "table" or (stats.days or 0) < (minDays or 5) then
         return nil, "not enough history"
     end
-    -- Thin or spiky markets (in game: +225g "deals" on a coin seen at wildly different prices) are no basis
-    -- for a resale price: skip when the high is more than VOLATILE x the low in the window.
-    if positive(stats.min) and stats.max > stats.min * Deals.VOLATILE then return nil, "price too volatile" end
-    if stats.p25 and stats.p75 and (stats.p75 - stats.p25) * 100 > stats.median * Deals.SPREAD then
-        return nil, "price unstable"
-    end
     local liquid, lwhy = Deals.Liquid(liq)
     if not liquid then return nil, lwhy end
-    -- Target the lower of the 30-day median and the last days' median: a falling market sells lower.
-    local target = math.min(stats.median, stats.recent or stats.median)
+    -- Target the 25th percentile of the daily lows: a price the market reaches often, so a listing there sells.
+    -- Replayed on Auctionator's real history (tools/replay.py, 7,568 items, 2026-12-01): target p25 + buy at or
+    -- under 80% of it + liquidity gave 1,228 signals, 57% reaching the target within 3 scans, +68s each; the old
+    -- min(median, recent) target with volatility/spread gates gave fewer signals and lost money in the replay.
+    -- The volatility (3x) and spread gates cost 64% of the profit for 2 points of hit rate: removed (p25 is
+    -- already robust to spikes).
+    local target = stats.p25 or math.min(stats.median, stats.recent or stats.median)
     if buyPrice * 100 > target * (100 - Deals.DISCOUNT) then
         return nil, "not below market"
     end

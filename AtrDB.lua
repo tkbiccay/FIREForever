@@ -197,6 +197,67 @@ local function cached(id)
     return ok and yes and true or false
 end
 
+-- Item data warmer. Most of Auctionator's items are not in the client's item cache at login, so their vendor
+-- price is unknown and vendor flips among them go unseen (in game: 5,400-7,000 of 7,568 skipped). Ask the client
+-- for them at WARM_PER_SECOND and check each for a vendor flip when its data arrives.
+AtrDB.WARM_PER_SECOND = 30
+local warmQueue, warmWanted, warmFrame, warmFound, warmDone = {}, {}, nil, 0, 0
+local function request(id)
+    local c = C_Item
+    if type(c) == "table" and type(c.RequestLoadItemDataByID) == "function" then
+        pcall(c.RequestLoadItemDataByID, id)
+    elseif type(c) == "table" and type(c.GetItemInfo) == "function" then
+        pcall(c.GetItemInfo, id) -- asking for uncached info makes the client load it
+    end
+end
+local warmClock = 0
+local function warmStep(_, elapsed)
+    warmClock = warmClock + (elapsed or 0)
+    local n = math.floor(warmClock * AtrDB.WARM_PER_SECOND)
+    if n < 1 then return end
+    warmClock = 0
+    for _ = 1, n do
+        local id = table.remove(warmQueue, 1)
+        if not id then break end
+        request(id)
+    end
+    if not warmQueue[1] then warmFrame:SetScript("OnUpdate", nil) end
+end
+function AtrDB.Warm(id)
+    if warmWanted[id] then return end
+    warmWanted[id] = true
+    warmQueue[#warmQueue + 1] = id
+    warmFrame = warmFrame or CreateFrame("Frame")
+    warmFrame:SetScript("OnUpdate", warmStep)
+end
+function AtrDB.OnItemInfo(_, itemID, success)
+    if not (itemID and warmWanted[itemID]) then return end
+    warmWanted[itemID] = nil
+    warmDone = warmDone + 1
+    if success ~= false then
+        local price = ns.Prices.Auction(itemID)
+        local age = price and ns.Prices.AuctionAge(itemID)
+        local now = time and time() or 0
+        if price and age and age <= ns.Setting("staleDays") and not liveDeal(itemID, now) then
+            local deals = {}
+            ns.Flips.Evaluate(itemID, price, nil, ns.Flips.Today(), deals, now - age * 86400, nil,
+                string.format("Auctionator, %d day(s) old", age))
+            for _, kind in ipairs({ "vendor", "relist" }) do
+                if ns.Flips.found[kind .. ":" .. itemID] then prevKeys[kind .. ":" .. itemID] = true end
+            end
+            warmFound = warmFound + #deals
+            if #deals > 0 then ns.Changed("buy") end
+        end
+    end
+    if not warmQueue[1] and not next(warmWanted) then
+        ns.Log("atrdb: item data loaded for %d items, %d more deals found", warmDone, warmFound)
+        warmFound, warmDone = 0, 0
+    end
+end
+ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(event, itemID, success)
+    AtrDB.OnItemInfo(event, itemID, success)
+end)
+
 -- Per frame: at most CHUNK items and, where the client has a clock, at most BUDGET_MS milliseconds.
 AtrDB.BUDGET_MS = 4
 local function chunk()
@@ -212,7 +273,10 @@ local function chunk()
         local age = price and ns.Prices.AuctionAge(id)
         if price and age and age <= ns.Setting("staleDays") and not liveDeal(id, now) then
             local isCached = cached(id)
-            if not isCached then uncached = uncached + 1 end
+            if not isCached then
+                uncached = uncached + 1
+                AtrDB.Warm(id)
+            end
             local deals = {}
             ns.Flips.Evaluate(id, price, nil, today, deals, now - age * 86400, nil,
                 string.format("Auctionator, %d day(s) old", age), not isCached)
