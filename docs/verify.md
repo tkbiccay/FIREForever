@@ -389,3 +389,9 @@ Full restart (new file). After login (no AH needed):
 4. Selling something you did not buy on the AH logs `no recorded purchase: not in the ledger`. Repairing at
    the merchant first must not stop step 2 from being recorded. Report any `change not recorded (...)` line.
 
+## 22. Deposits (v0.14.0)
+
+`/reload`. Post one cheap auction (Sell click, set price, Post). `/fireforever debug log` shows
+`deposit: X paid for a new auction` with the deposit the AH showed. Reports: "Deposits lost or on open
+auctions" rises by X. When it sells, the sale invoice refunds it (the line drops by X); if it expires, it stays.
+Report if no `deposit:` line appears (the money/event order on Forever is unverified).

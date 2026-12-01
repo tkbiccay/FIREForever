@@ -1042,6 +1042,39 @@ def test_net_after_cut_matches_the_invoices():
     assert [N(187), N(750), N(2260), N(19)] == [178, 713, 2147, 19]                  # cuts 9, 37, 113, 0
 
 
+def test_ledger_deposits_cost_until_refunded_and_never_become_gains():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=1, kind="buy", item="Ore", qty=10, gross=1000)
+    add(id="d1", t=2, kind="deposit", item="auction deposit", qty=1, gross=60)
+    add(id="d2", t=3, kind="deposit", item="auction deposit", qty=1, gross=40)    # this one expires
+    r = L.Report(db, None, None)
+    assert (r.depositsPaid, r.netDeposits, r.profit) == (100, 100, -100)          # both still a cost
+    add(id="s", t=4, kind="sell", item="Ore", qty=10, gross=2000, fee=100, deposit=60)
+    r = L.Report(db, None, None)
+    assert (r.depositsRefunded, r.netDeposits, r.profit) == (60, 40, 1900 - 1000 - 40)
+    assert [(l.item, l.qty) for l in L.OpenLots(db).values()] == []               # deposits hold no stock
+    lua2, L2, db2, add2 = ledger_lua()
+    add2(id="s", t=4, kind="sell", item="Ore", qty=1, gross=200, fee=10, deposit=30)
+    assert L2.Report(db2, None, None).netDeposits == 0                            # refund alone is no gain
+
+
+def test_deposit_is_recorded_only_when_paired_with_an_auction_created():
+    lua, ns = new_client()
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    g.STUB.FireEvent("PLAYER_LOGIN")
+    g.STUB.money = 123456 - 50
+    g.STUB.FireEvent("PLAYER_MONEY")                       # drop first ...
+    g.STUB.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 1)   # ... then the event
+    g.STUB.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 2)   # event first ...
+    g.STUB.money = 123456 - 80
+    g.STUB.FireEvent("PLAYER_MONEY")                       # ... then the drop
+    g.STUB.money = 123456 - 1080
+    g.STUB.FireEvent("PLAYER_MONEY")                       # a purchase: no auction created
+    deps = sorted(e.gross for e in ns.db.ledger.events.values() if e.kind == "deposit")
+    assert deps == [30, 50], deps
+
+
 def test_mail_without_inbox_api_is_logged():
     lua, ns = mail_client("")
     lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
