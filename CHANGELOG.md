@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-01
+
+- Only buy what can resell (owner request). Relist and merchant deals now need a liquid, steady market:
+  listed on at least 7 of the last 14 days with a median of 3+ units a day (Auctionator's daily availability;
+  unknown liquidity means no deal), daily lows whose middle half spans at most 50% of the median, and no more
+  than 3x between high and low. The plan buys at most about one day of the market's typical supply per relist
+  item. Relist rows show days of data and units per day. Vendor flips are unchanged: a vendor always buys.
+
 ## 0.16.0 - 2026-12-01
 
 - Vendor tab (owner request): only AH listings under what a vendor pays, biggest planned total first, same click

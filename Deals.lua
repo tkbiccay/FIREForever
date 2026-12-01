@@ -98,7 +98,17 @@ end
 -- Returns profit per item after the cut (relisting at the median) and the median, or nil and a reason.
 Deals.DISCOUNT = 20
 Deals.VOLATILE = 3
-function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
+Deals.SPREAD = 50     -- % of the median the middle half of daily lows may span
+Deals.LIQ_DAYS = 7    -- listed on at least this many of the last 14 days
+Deals.LIQ_UNITS = 3   -- and at least this many units listed on a typical day
+-- Is the market deep and steady enough to resell into? liq: AtrDB.Liquidity (nil = unknown).
+function Deals.Liquid(liq)
+    if type(liq) ~= "table" then return false, "liquidity unknown" end
+    if liq.days < Deals.LIQ_DAYS or liq.median < Deals.LIQ_UNITS then return false, "thin market" end
+    return true
+end
+
+function Deals.AHFlip(buyPrice, stats, minProfit, minDays, liq)
     if not positive(buyPrice) then return nil, "no buy price" end
     if type(stats) ~= "table" or (stats.days or 0) < (minDays or 5) then
         return nil, "not enough history"
@@ -106,6 +116,11 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     -- Thin or spiky markets (in game: +225g "deals" on a coin seen at wildly different prices) are no basis
     -- for a resale price: skip when the high is more than VOLATILE x the low in the window.
     if positive(stats.min) and stats.max > stats.min * Deals.VOLATILE then return nil, "price too volatile" end
+    if stats.p25 and stats.p75 and (stats.p75 - stats.p25) * 100 > stats.median * Deals.SPREAD then
+        return nil, "price unstable"
+    end
+    local liquid, lwhy = Deals.Liquid(liq)
+    if not liquid then return nil, lwhy end
     -- Target the lower of the 30-day median and the last days' median: a falling market sells lower.
     local target = math.min(stats.median, stats.recent or stats.median)
     if buyPrice * 100 > target * (100 - Deals.DISCOUNT) then
@@ -275,6 +290,7 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct)
         local budget = left
         if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost - (l.p.held or 0)) end
         local q = math.min(l.qty, math.floor(budget / l.unit))
+        if l.p.maxQty then q = math.min(q, l.p.maxQty - a.qty) end -- no more than the market absorbs
         if q > 0 then
             a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin
             out[l.p.key] = a

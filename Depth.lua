@@ -209,7 +209,9 @@ function Depth.Plan(rows, gold)
                     end
                     held = units * math.max(d.buy, net)
                 end
-                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held }
+                local maxQty = r.kind == "relist" and d.perDay or nil -- about one day of the market's supply
+                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held,
+                    maxQty = maxQty }
             end
         end
     end

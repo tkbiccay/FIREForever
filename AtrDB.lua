@@ -70,6 +70,26 @@ function AtrDB.Points(itemID)
     return pts
 end
 
+-- Liquidity of an item over the LIQ_WINDOW days up to `today`, from Auctionator's daily availability (a):
+-- { days = days it was listed, median = median units listed on those days }, or nil when unknown.
+AtrDB.LIQ_WINDOW = 14
+function AtrDB.Liquidity(itemID, today)
+    local t = AtrDB.Table()
+    local e = t and (t[tostring(itemID)] or t[itemID])
+    if type(e) ~= "table" or type(e.a) ~= "table" then return nil end
+    local vals = {}
+    for day, n in pairs(e.a) do
+        local d = ourDay(day)
+        if d and d <= today and d > today - AtrDB.LIQ_WINDOW and type(n) == "number" and n > 0 then
+            vals[#vals + 1] = n
+        end
+    end
+    table.sort(vals)
+    local m = #vals == 0 and 0 or (#vals % 2 == 1 and vals[(#vals + 1) / 2]
+        or math.floor((vals[#vals / 2] + vals[#vals / 2 + 1]) / 2))
+    return { days = #vals, median = m }
+end
+
 -- Read every plain-item entry in chunks and evaluate it as a deal: Auctionator's current lowest
 -- price is the buy price, tagged with its age. These are leads from Auctionator's last scan; live
 -- depth (a click) confirms them before anything enters the buy plan. A deal found live (by an AH

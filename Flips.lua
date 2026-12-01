@@ -144,18 +144,20 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
     -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
     local variants = ns.Prices.HasVariants(itemID)
-    local rProfit, rInfo, stats
+    local rProfit, rInfo, stats, liq
     if variants == nil then
         rInfo = "not enough history" -- unknown until the item is cached; re-checked when it is
     elseif variants then
         rInfo = "gear: price varies by variant"
     else
         stats = Flips.StatsFor(db, itemID, today, minPrice)
-        rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS)
+        liq = ns.AtrDB and ns.AtrDB.Liquidity(itemID, today - 1)
+        rProfit, rInfo = ns.Deals.AHFlip(minPrice, stats, minProfit, Flips.MIN_DAYS, liq)
     end
     if rProfit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
-            profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source }, seenAt) then
+            profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source,
+            perDay = liq and liq.median }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
         end
     else
@@ -383,7 +385,7 @@ function Flips.BuyRows(gold)
         if d.profit >= Flips.MinFor(d.kind) then
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
-                source = d.source,
+                source = d.source, perDay = d.perDay,
                 affordable = type(gold) == "number" and gold >= d.buy }
         end
     end
