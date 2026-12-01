@@ -486,8 +486,9 @@ views.Reports = function(content)
         lines[1]:SetText(string.format("Realised profit %s%s   |   ROI %s   |   %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
-        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut paid %s.  Bought %d times for %s.",
-            money(r.proceeds), money(r.cogs), money(r.fees), r.buys, money(r.spent)))
+        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits lost or on open auctions %s.  "
+            .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.netDeposits),
+            r.buys, money(r.spent)))
         lines[3]:SetText((r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
             .. "proceeds (not profit). ", r.unknownUnits, money(r.unknownProceeds)) or "")
             .. "Sales are matched to your AH purchases first in, first out, so farmed or crafted stock of "

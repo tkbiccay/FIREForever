@@ -27,12 +27,13 @@ function Ledger.Add(db, ev)
     local L = db.ledger
     if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
     if L.ids[ev.id] then return false end
-    if ev.kind ~= "buy" and ev.kind ~= "sell" then return nil, "bad kind" end
+    if ev.kind ~= "buy" and ev.kind ~= "sell" and ev.kind ~= "deposit" then return nil, "bad kind" end
     if type(ev.item) ~= "string" or not int(ev.t) then return nil, "no item or time" end
     if not int(ev.qty) or ev.qty < 1 or not int(ev.gross) or ev.gross < 0 then return nil, "bad qty or amount" end
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
     L.events[#L.events + 1] = { id = ev.id, t = ev.t, kind = ev.kind, item = ev.item, itemID = ev.itemID,
-        qty = ev.qty, gross = ev.gross, fee = ev.fee or 0, qtyFrom = ev.qtyFrom }
+        qty = ev.qty, gross = ev.gross, fee = ev.fee or 0, qtyFrom = ev.qtyFrom,
+        deposit = int(ev.deposit) and ev.deposit > 0 and ev.deposit or nil }
     L.ids[ev.id] = true
     local dropped = 0
     if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then
@@ -87,7 +88,7 @@ end
 -- roi is percent of matched cost, nil when no matched cost.
 function Ledger.Report(db, fromT, toT)
     local r = { profit = 0, proceeds = 0, cogs = 0, fees = 0, sales = 0, units = 0, unknownUnits = 0,
-        unknownProceeds = 0, buys = 0, spent = 0, items = {} }
+        unknownProceeds = 0, buys = 0, spent = 0, items = {}, depositsPaid = 0, depositsRefunded = 0 }
     local lots = {}
     for _, e in ipairs(ordered(db.ledger.events)) do
         local inside = (not fromT or e.t >= fromT) and (not toT or e.t <= toT)
@@ -97,10 +98,13 @@ function Ledger.Report(db, fromT, toT)
                 local l = lots[e.item]
                 l[#l + 1] = { qty = e.qty, cost = e.gross }
                 if inside then r.buys, r.spent = r.buys + 1, r.spent + e.gross end
+            elseif e.kind == "deposit" then
+                if inside then r.depositsPaid = r.depositsPaid + e.gross end
             else
                 local proceeds = e.gross - e.fee
                 local matched, cost = consume(lots[e.item], e.qty)
                 if inside then
+                    r.depositsRefunded = r.depositsRefunded + (e.deposit or 0)
                     local known = (matched == e.qty) and proceeds or math.floor(proceeds * matched / e.qty)
                     r.sales, r.fees = r.sales + 1, r.fees + e.fee
                     r.units, r.unknownUnits = r.units + matched, r.unknownUnits + (e.qty - matched)
@@ -115,6 +119,11 @@ function Ledger.Report(db, fromT, toT)
             end
         end
     end
+    -- Deposits: paid when posting, refunded on the sale invoice, lost on expiry or cancel. Those on
+    -- auctions still listed count as a cost until they sell (never a speculative gain).
+    -- Refunds only offset deposits we recorded (a refund for a deposit paid before tracking is no gain).
+    r.netDeposits = math.max(0, r.depositsPaid - r.depositsRefunded)
+    r.profit = r.profit - r.netDeposits
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end
@@ -165,7 +174,7 @@ local function openByName(db)
         if e.kind == "buy" then
             local l = lots[e.item]
             l[#l + 1] = { qty = e.qty, cost = e.gross }
-        else
+        elseif e.kind == "sell" then
             consume(lots[e.item], e.qty)
         end
     end

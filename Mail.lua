@@ -81,6 +81,7 @@ function Mail.EventFrom(inv, hour, attach)
         base = table.concat({ kind, inv.item, tostring(inv.player), gross, qty }, "|"),
         t = hour * 3600 - (kind == "sell" and Mail.SALE_DELAY or 0), kind = kind, item = inv.item,
         itemID = attach and attach.itemID, qty = qty, gross = gross, fee = fee, qtyFrom = qtyFrom,
+        deposit = kind == "sell" and math.floor(tonumber(inv.deposit) or 0) or nil, -- refunded with the sale
     }
 end
 
@@ -167,3 +168,49 @@ end
 ns.RegisterEvent("MAIL_INBOX_UPDATE", Mail.Scan)
 -- New mail arrived (HasNewMail changes): Overview's next step may now be "collect".
 ns.RegisterEvent("UPDATE_PENDING_MAIL", function() ns.Changed("ledger") end)
+
+-- Deposits paid when posting. The client takes the deposit when an auction is created: a money drop
+-- paired with AUCTION_HOUSE_AUCTION_CREATED within PAIR_SECONDS (either order) is recorded as a deposit
+-- event. A drop without that event (a purchase, a repair) is not. Unverified order: check 22.
+Mail.PAIR_SECONDS = 2
+local lastMoney, drop, created = nil, nil, nil
+
+local function nowT() return time and time() or 0 end
+
+local function recordDeposit(amount)
+    local t = nowT()
+    ns.depositSeq = (ns.depositSeq or 0) + 1
+    local ok = ns.Ledger.Add(ns.db, { id = string.format("deposit|%d|%d|%d", t, amount, ns.depositSeq), t = t,
+        kind = "deposit", item = "auction deposit", qty = 1, gross = amount })
+    ns.Log("deposit: %s paid for a new auction%s", ns.Money.Format(amount), ok and "" or " (not recorded)")
+    if ok then ns.Changed("ledger") end
+end
+
+function Mail.OnMoney()
+    local money = GetMoney and GetMoney()
+    if type(money) ~= "number" then return end
+    if lastMoney and money < lastMoney then
+        local amount = lastMoney - money
+        if created and nowT() - created <= Mail.PAIR_SECONDS then
+            created = nil
+            recordDeposit(amount)
+        else
+            drop = { amount = amount, at = nowT() }
+        end
+    end
+    lastMoney = money
+end
+
+function Mail.OnAuctionCreated()
+    if drop and nowT() - drop.at <= Mail.PAIR_SECONDS then
+        local amount = drop.amount
+        drop = nil
+        recordDeposit(amount)
+    else
+        created = nowT()
+    end
+end
+
+ns.RegisterEvent("PLAYER_LOGIN", function() lastMoney = GetMoney and GetMoney() end)
+ns.RegisterEvent("PLAYER_MONEY", Mail.OnMoney)
+ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", Mail.OnAuctionCreated)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-01
+
+- Deposits in realised profit: the deposit paid when posting (a money drop paired with
+  AUCTION_HOUSE_AUCTION_CREATED within 2 s, either order; purchases and repairs are not deposits) is a cost;
+  the refund on the sale invoice offsets it; expired and cancelled auctions simply never refund it. Deposits on
+  auctions still listed count as a cost until they sell; a refund for a deposit paid before tracking is no gain.
+  Reports shows deposits lost or on open auctions (check 22).
+
 ## 0.13.0 - 2026-12-01
 
 - Vendor sales in the ledger: selling AH-bought stock to a merchant is recorded as a sale (fee 0) when one
