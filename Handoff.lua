@@ -52,6 +52,50 @@ function Handoff.Search(itemID, name)
     return "ok"
 end
 
+-- The item last placed in the sell slot, if within POST_SECONDS: its listings give the price to post.
+Handoff.POST_SECONDS = 120
+function Handoff.Posting(itemID)
+    local p = Handoff.posting
+    return p and p.itemID == itemID and (time and time() or 0) - p.at <= Handoff.POST_SECONDS or false
+end
+
+-- Listings for the item in the sell slot loaded (Blizzard searches it when it is placed): say the price
+-- to post at, once. Never sets the price or posts: the player types it and presses Post.
+function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
+    local p = Handoff.posting
+    Handoff.posting = nil
+    local cheapest
+    if not ownUnknown then
+        for _, l in ipairs(listings) do
+            if l.quantity >= 1 and (not cheapest or l.unitPrice < cheapest) then cheapest = l.unitPrice end
+        end
+    end
+    local complete = full and (bad or 0) == 0 and not ownUnknown
+    local cost
+    if ns.db and ns.db.ledger then
+        local total, matched = ns.Ledger.Basis(ns.Ledger.LotsByID(ns.db)[itemID] or nil, p.count)
+        if total and matched == p.count then cost = total end
+    end
+    local name = ns.Prices.Item(itemID) or ("item " .. itemID)
+    local r, why = ns.Deals.PostPrice(p.count, cheapest, complete, p.unit, (ns.Prices.Vendor(itemID)), cost)
+    ns.Log("post: item %d, %d units, cheapest other %s, complete %s: %s %s", itemID, p.count,
+        cheapest and money(cheapest) or "none", tostring(complete), r and r.action or "no advice",
+        r and money(r.unit) or tostring(why))
+    if ownUnknown then
+        return say("%s: listings do not mark your own units. Post at the suggested price or check the list.", name)
+    end
+    if not r then return say("%s: no price to post at (%s).", name, why) end
+    if r.action == "vendor" then
+        return say("%s: do not post. At %s each it nets %s, no more than a vendor pays: sell it to a vendor.",
+            name, money(r.unit), money(r.net))
+    end
+    return say("%s: POST %d at %s each, %dh. Nets %s after the cut%s.%s%s", name, p.count, money(r.unit),
+        ns.Deals.POST_HOURS, money(r.net), r.basis == "undercut" and " (1c under the cheapest other seller)"
+            or r.basis == "no competition" and " (nobody else lists it)" or " (estimate: listings incomplete)",
+        r.partial and " Listings incomplete: a cheaper seller may exist." or "",
+        r.loss and string.format(" Below your cost by %s.", money(r.loss)) or "")
+end
+
 -- Buy row clicked. Returns the message shown (for tests).
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
@@ -170,7 +214,9 @@ function Handoff.Sell(row)
     end
     local placed, reason = toSellSlot(s)
     if placed then
-        return say("%s is in the AH sell slot. %s. Check the price, then press Post.", name, price)
+        Handoff.posting = { itemID = row.itemID, count = row.count, unit = row.unit, at = time and time() or 0 }
+        return say("%s is in the AH sell slot. %s. The price to post follows when its listings load.", name,
+            price)
     end
     if reason == "not sellable" then return say("The AH says %s cannot be sold there.", name) end
     -- Fallback: the cursor, only if it is known to be empty and the pickup is confirmed.

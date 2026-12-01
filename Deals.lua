@@ -164,6 +164,39 @@ function Deals.Guard(info)
     return nil
 end
 
+-- Listing price for count units you are about to post. cheapest: lowest price per unit from other sellers,
+-- your units excluded (nil: none seen); complete: listings fully read with your units marked; fallback:
+-- the Sell estimate per unit (used only when live listings show no cheaper seller); vendor: per unit;
+-- cost: what these count units cost you in total (nil: unknown).
+-- Returns { action = "post"|"vendor", unit, net, basis, partial, loss } or nil and a reason. net is after
+-- the cut on the whole sale, before the deposit. basis: "undercut" (1c under the cheapest other seller),
+-- "no competition" (complete listings, nobody else: the estimate) or "estimate" (listings incomplete).
+-- partial: a cheaper seller was seen but the listings were incomplete (an even cheaper one may exist).
+-- loss: copper below cost in total; the player decides.
+Deals.POST_HOURS = 24 -- longest duration: fewest reposts per sale (deposit per duration unverified)
+function Deals.PostPrice(count, cheapest, complete, fallback, vendor, cost)
+    if type(count) ~= "number" or count < 1 or count ~= math.floor(count) or count == math.huge then
+        return nil, "bad quantity"
+    end
+    local unit, basis
+    if positive(cheapest) then
+        unit, basis = math.floor(cheapest) - 1, "undercut"
+    elseif positive(fallback) then
+        unit, basis = math.floor(fallback), complete and "no competition" or "estimate"
+    else
+        return nil, "no price"
+    end
+    local net = unit > 0 and Deals.Net(unit * count) or 0
+    local r = { unit = unit, net = net, basis = basis, partial = basis == "undercut" and not complete or nil }
+    if unit < 1 or (positive(vendor) and net <= vendor * count) then
+        r.action = "vendor"
+    else
+        r.action = "post"
+        if positive(cost) and net < cost then r.loss = cost - net end
+    end
+    return r
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

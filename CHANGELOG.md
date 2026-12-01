@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-01
+
+- Post price: after a Sell click puts an item in the AH sell slot, its live listings (which the client loads)
+  give the exact price to post: `POST N at X each, 24h`, 1c under the cheapest other seller, net after the
+  cut; `do not post ... sell it to a vendor` when that nets no more than a vendor; below-cost warning when
+  every unit has a recorded purchase. No competition: the Sell estimate. Incomplete listings are said so.
+  Never sets the price or posts. Engine `Deals.PostPrice`; `Handoff.OnPostListings` (check 19).
+
+## 0.10.0 - 2026-12-01
+
 - One-click Scan (v0.10.0): the Overview NEXT STEP card (or `/fireforever scan`, `scan stop`) runs the full
   AH browse through the existing deal finder. A bounded state machine (idle / awaiting / throttled):
   - before every request: AH open, Browse tab confirmed, not in combat, AH ready; otherwise it stops;

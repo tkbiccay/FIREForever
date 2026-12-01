@@ -354,3 +354,14 @@ Carry a quest item, a piece of equipment (green or better), a grey item and a pl
 7. Leave a scan running and walk away from the AH window without closing it: within about a minute chat says
    `Scan stopped (no reply)` only if no page arrived; a normal scan never shows it.
 
+## 19. Post price (v0.11.0)
+
+1. AH open, Sell tab of FIREForever: click a trade good with an `AH` row. Chat: `... is in the AH sell slot ...
+   The price to post follows when its listings load.` Within a second or two:
+   `<item>: POST N at X each, 24h. Nets Y after the cut (1c under the cheapest other seller).`
+2. Compare X with the cheapest other seller in the AH list (your own excluded): X must be 1c under it.
+   Type X as the unit price, 24h duration, press Post.
+3. If nothing follows within a few seconds, report it with `/fireforever debug log` (no `post:` line means the
+   client did not load listings when the item was placed).
+4. An item whose cheapest listing nets no more than a vendor pays: chat says `do not post ... sell it to a vendor`.
+

@@ -106,10 +106,12 @@ end
 function Depth.OnCommodityResults(_, itemID)
     if type(itemID) ~= "number" then return end
     local owned = ns.Owned and ns.Owned.Has(itemID)
-    if not owned and not hasDeal(itemID) then return end
+    local posting = ns.Handoff.Posting(itemID)
+    if not owned and not posting and not hasDeal(itemID) then return end
     local listings, own, ownUnknown, full, bad = Depth.ReadCommodity(itemID)
     if not listings then return end
     if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full, bad) end
+    if posting then ns.Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad) end
     if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then
         apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
     end
