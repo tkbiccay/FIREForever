@@ -1051,7 +1051,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)
@@ -1707,6 +1707,114 @@ def test_selftest_slash_command_prints_report():
     assert lua.globals().STUB.Slash("/fireforever", "selftest")
     out = printed(lua)
     assert any("PASS build" in l for l in out) and any("selftest done, 0 failed" in l for l in out)
+
+
+def test_deals_repost_advice():
+    D = deals_lua()
+    assert D.Repost(1000, None, 50).action == "lowest"          # nobody else
+    assert D.Repost(1000, 1200, 50).action == "lowest"          # others dearer
+    r = D.Repost(1000, 900, 50)
+    assert (r.action, r.price, r.net) == ("undercut", 899, 899 - 44)
+    r = D.Repost(1000, 1000, 50)                                # tie counts as undercut
+    assert (r.action, r.price) == ("undercut", 999)
+    r = D.Repost(1000, 60, 57)                                  # 59 nets 57: no better than vendor
+    assert (r.action, r.price, r.net) == ("floor", 59, 57)
+    assert D.Repost(1000, 61, 57).action == "floor"             # 60 nets 57 (cut rounds down to 3)
+    assert D.Repost(1000, 62, 57).action == "undercut"          # 61 nets 58
+    assert D.Repost(5, 1, None).action == "floor"               # cannot go under 1c
+    assert D.Repost(None, 10, 1) == (None, "no price")
+    assert D.Repost(1000, float("nan"), 1).action == "lowest"
+
+
+OWNED = """
+C_AuctionHouse.GetOwnedAuctions = function() return {
+  { itemKey = { itemID = 100, itemLevel = 0 }, quantity = 10, buyoutAmount = 300, timeLeftSeconds = 3000, status = 0 },
+  { itemKey = { itemID = 101, itemLevel = 0 }, quantity = 2, buyoutAmount = 500, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 102, itemLevel = 0 }, quantity = 1, buyoutAmount = 260, timeLeftSeconds = 90000, status = 0 },
+  { itemKey = { itemID = 103, itemLevel = 25 }, quantity = 1, buyoutAmount = 9000, status = 0 },
+  { itemKey = { itemID = 104 }, quantity = 1, buyoutAmount = 700, status = 1 },
+  { itemKey = { itemID = 105 }, quantity = 1, bidAmount = 50 },
+} end
+C_AuctionHouse.GetNumCommoditySearchResults = function(id) return 2 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+  if id == 100 then return ({ { unitPrice = 280, quantity = 7, numOwnerItems = 0 },
+                              { unitPrice = 300, quantity = 10, numOwnerItems = 10 } })[i] end
+  if id == 101 then return ({ { unitPrice = 500, quantity = 2, numOwnerItems = 2 },
+                              { unitPrice = 650, quantity = 9, numOwnerItems = 0 } })[i] end
+  if id == 102 then return ({ { unitPrice = 255, quantity = 3, numOwnerItems = 0 }, nil })[i] end
+end
+C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
+"""
+
+
+def owned_client():
+    lua, ns = flips_client("{}")
+    lua.execute(OWNED)
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    return lua, ns
+
+
+def test_owned_reads_active_auctions_and_waits_for_listings():
+    lua, ns = owned_client()
+    assert sorted(a.itemID for a in ns.Owned.list.values()) == [100, 101, 102, 103]   # sold and bid-only skipped
+    assert any("owned: 4 active auctions read, skipped 1 no buyout, 1 sold" in l for l in log_lines(ns))
+    rows = list(ns.Owned.Rows().values())
+    assert {r.why for r in rows} == {"click to check other sellers", "gear: not compared yet"}
+    assert rows[0].itemID == 100 and rows[0].soon       # soonest expiry first among equals
+
+
+def test_owned_repost_advice_from_live_listings():
+    lua, ns = owned_client()
+    g = lua.globals()
+    for i in (100, 101, 102):
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", i)
+    rows = {r.itemID: r for r in ns.Owned.Rows().values()}
+    a = rows[100].advice                                  # other seller at 280 < your 300
+    assert (a.action, a.price, a.net) == ("undercut", 279, 279 - 13)
+    assert rows[101].advice.action == "lowest"            # only your own units at 500
+    a = rows[102].advice                                  # 254 nets 242, vendor pays 250
+    assert (a.action, a.price) == ("floor", 254)
+    order = [r.itemID for r in ns.Owned.Rows().values()]
+    assert order[:2] == [100, 102] and order[-1] == 101   # undercut, floor, ..., keep
+    lua.execute("time = function() return 1000000 + 301 end")
+    assert ns.Owned.Rows()[1].why == "click to check other sellers"   # stale listings
+
+
+def test_owned_unknown_own_units_gives_no_advice():
+    lua, ns = owned_client()
+    lua.execute("""C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+      return ({ { unitPrice = 280, quantity = 7 } })[i] end""")
+    lua.globals().STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    r = [r for r in ns.Owned.Rows().values() if r.itemID == 100][0]
+    assert r.advice is None and r.why == "cannot tell your units apart"
+
+
+def test_owned_indexed_api_fallback_and_check_message():
+    lua, ns = flips_client("{}")
+    lua.execute("""C_AuctionHouse.GetNumOwnedAuctions = function() return 1 end
+      C_AuctionHouse.GetOwnedAuctionInfo = function(i)
+        return { itemKey = { itemID = 100 }, quantity = 3, buyoutAmount = 120 } end""")
+    lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
+    assert ns.Owned.list[1].qty == 3
+    assert ns.Owned.Check(ns.Owned.Rows()[1]).startswith("Open the auction house first")
+
+
+def test_auctions_view_shows_advice():
+    lua, ns = owned_client()
+    g = lua.globals()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    ns.UI.Show("Auctions")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Repost at 2s 79c" in texts, [t for t in texts if "Repost" in t or "Lowest" in t]
+    assert any(t.startswith("4 auctions, read") for t in texts)
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
+def test_selftest_reports_owned_auction_shape():
+    lua, ns = owned_client()
+    report, _ = ns.SelfTest.Run()
+    assert ("INFO owned: 4 active; first: itemID=100 itemLevel=0 quantity=10 buyoutAmount=300 bidAmount=nil "
+            "timeLeftSeconds=3000 timeLeft=nil status=0") in report, report
 
 
 def main():

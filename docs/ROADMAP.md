@@ -36,7 +36,7 @@ Status 2026-11-30, v0.4.0. Each item ships as its own small PR with tests and a 
    or unknown own auctions stay out of the plan. Deposit reserve for sales: later.
 6. [ ] Ledger integrity: check 11, then expired/cancelled auctions and lost deposits, returned stock,
    vendor and merchant transactions, pending proceeds.
-7. [ ] Owned auctions: undercut / expiry / repost-or-cancel advice from C_AuctionHouse owned auctions.
+7. [v] Owned auctions: undercut / expiry / repost advice, commodities (v0.7.0, check 15). Gear later.
 8. [ ] Protected stock: never suggest selling equipment upgrades, quest items or reserved reagents;
    unknown binding stays review-only.
 9. [ ] Fair value v2: outlier-resistant median, regime change, confidence codes; turnover from ledger

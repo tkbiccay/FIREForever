@@ -63,12 +63,13 @@ local function hasDeal(itemID)
     return false
 end
 
-function Depth.OnCommodityResults(_, itemID)
+-- Read an item's loaded commodity listings, other sellers only.
+-- Returns listings { { unitPrice, quantity } }, own units, ownUnknown, full, unreadable rows; nil if no API.
+function Depth.ReadCommodity(itemID)
     local ah = C_AuctionHouse
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumCommoditySearchResults) ~= "function" then
-        return
+        return nil
     end
-    if not hasDeal(itemID) then return end
     local okN, n = pcall(ah.GetNumCommoditySearchResults, itemID)
     n = okN and tonumber(n) or 0
     local listings, own, ownUnknown, bad = {}, 0, false, 0
@@ -89,7 +90,20 @@ function Depth.OnCommodityResults(_, itemID)
         local okF, f = pcall(ah.HasFullCommoditySearchResults, itemID)
         full = okF and f and true or false
     end
-    apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
+    return listings, own, ownUnknown, full, bad
+end
+
+-- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
+function Depth.OnCommodityResults(_, itemID)
+    if type(itemID) ~= "number" then return end
+    local owned = ns.Owned and ns.Owned.Has(itemID)
+    if not owned and not hasDeal(itemID) then return end
+    local listings, own, ownUnknown, full, bad = Depth.ReadCommodity(itemID)
+    if not listings then return end
+    if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full) end
+    if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then
+        apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
+    end
 end
 
 -- Gear and other non-commodity items: only single-item listings are used (price per item is then the

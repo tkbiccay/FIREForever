@@ -122,6 +122,19 @@ checks[#checks + 1] = { "api", function()
     return "INFO", table.concat(parts, " ")
 end }
 
+-- Raw fields of the first owned auction (needs the AH Auctions tab opened once this session).
+checks[#checks + 1] = { "owned", function()
+    local O = ns.Owned
+    if not O or not O.readAt then return "INFO", "not read yet: open the AH Auctions tab, then run selftest" end
+    local a = O.first
+    if type(a) ~= "table" then return "INFO", string.format("%d active auctions, none to show", #O.list) end
+    local k = type(a.itemKey) == "table" and a.itemKey or {}
+    return "INFO", string.format("%d active; first: itemID=%s itemLevel=%s quantity=%s buyoutAmount=%s "
+        .. "bidAmount=%s timeLeftSeconds=%s timeLeft=%s status=%s", #O.list, tostring(k.itemID),
+        tostring(k.itemLevel), tostring(a.quantity), tostring(a.buyoutAmount), tostring(a.bidAmount),
+        tostring(a.timeLeftSeconds), tostring(a.timeLeft), tostring(a.status))
+end }
+
 -- Up to MAX_ITEMS distinct items from the backpack and bags, priced every way we can.
 local function bagItems()
     local ids, seen = {}, {}

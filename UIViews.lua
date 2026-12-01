@@ -246,6 +246,53 @@ views.Sell = function(content)
     return v
 end
 
+-- Auctions: your active auctions, undercut ones first, with the price to repost at.
+local ACTION = { undercut = "Repost at %s", floor = "Let expire, vendor", lowest = "Lowest: keep" }
+local function left(sec)
+    if not sec then return "?" end
+    if sec >= 3600 then return math.floor(sec / 3600) .. "h" end
+    return math.max(1, math.floor(sec / 60)) .. "m"
+end
+views.Auctions = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    note(v, "Open the AH Auctions tab to read your auctions. Click a row (AH open) to compare with other sellers. "
+        .. "Reposting means cancelling (deposit lost) and listing again: you do both.")
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Qty", 36, "RIGHT" }, { "Yours", 66, "RIGHT" },
+        { "Left", 40, "RIGHT" }, { "Advice", 150 } })
+    tbl:SetPoint("TOPLEFT", 0, -32)
+    tbl:SetPoint("BOTTOMRIGHT", 0, 18)
+    tbl.onClick = function(d) ns.Owned.Check(d) end
+    local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
+    foot:SetPoint("BOTTOMLEFT")
+    foot:SetPoint("RIGHT", v, "RIGHT")
+    function v.Refresh()
+        local rows = ns.Owned.Rows()
+        tbl:SetData(rows, function(r, d)
+            itemCell(r, d.itemID)
+            r.cells[2]:SetText(d.qty)
+            r.cells[3]:SetText(money(d.unit))
+            r.cells[4]:SetText(left(d.timeLeft))
+            color(r.cells[4], d.soon and C.warn or C.dim)
+            local a = d.advice
+            r.cells[5]:SetText(a and (string.format(ACTION[a.action], money(a.price)) .. (d.partial and " *" or ""))
+                or d.why or "")
+            color(r.cells[5], not a and C.dim or a.action == "undercut" and C.accent
+                or a.action == "floor" and C.warn or C.good)
+            if a and a.action == "undercut" then
+                r.tip = string.format("Someone lists at or under your %s. At %s you net %s each after the cut.%s",
+                    money(d.unit), money(a.price), money(a.net), d.partial and " Listings only partly loaded." or "")
+            elseif a and a.action == "floor" then
+                r.tip = string.format("Undercutting nets %s each, no more than a vendor pays.", money(a.net))
+            end
+        end, "No auctions read yet. Open the AH and its Auctions tab.")
+        local at = ns.Owned.readAt
+        foot:SetText(at and string.format("%d auctions, read %s. Reopen the Auctions tab to refresh.", #rows,
+            ago(at)) or "Your auctions appear after you open the AH Auctions tab.")
+    end
+    return v
+end
+
 views.Market = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)

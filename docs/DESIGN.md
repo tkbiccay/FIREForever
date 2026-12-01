@@ -7,7 +7,7 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 - **Engine** (pure Lua, no WoW globals): Money.lua (copper text), History.lua (price ring
   maths), Deals.lua (flip, vendor and repost rules). Tested offline.
 - **Adapters** (touch the WoW client): Core.lua (events, saved data, slash commands, log),
-  Prices.lua (Auctionator reader and client item info), UI.lua later (one small frame).
+  Prices.lua, Flips, Depth, Owned, Bags, Mail, Merchant, Handoff; UI.lua + UIViews.lua (one window).
 - **Rule:** engine files never call the WoW API, and adapters never hold business rules.
   If a rule needs a frame, the design is wrong.
 
@@ -15,7 +15,7 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 
 - Record only watched items. Never mirror Auctionator's database.
 - Per item, keep 30 daily lows (History.lua). No watchlist to configure: every item the player's
-  AH searches show is tracked, capped at 750 items, least recently seen evicted.
+  AH searches show is tracked, capped at 2000 items, least recently seen evicted.
 - Target: FIREForeverDB under 1 MB at the cap. A test should measure it once History exists.
 - Settings are a handful of numbers. No options panel until a setting is changed weekly.
 - The saved schema has a dbVersion. A change to it needs a migration and a test.

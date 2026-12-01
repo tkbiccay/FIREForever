@@ -31,6 +31,26 @@ local function inCombat()
     return type(f) == "function" and f()
 end
 
+-- Ask Auctionator to search one item exactly, so the client loads its listings. Never queries the AH
+-- itself. Returns "ok", or why not: "closed" (AH not open), "combat", "manual" (no Auctionator search
+-- or item name not cached), "failed".
+function Handoff.Search(itemID, name)
+    if not Handoff.ahOpen then return "closed" end
+    if inCombat() then return "combat" end
+    local a = rawget(_G, "Auctionator")
+    local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
+    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(itemID) then
+        return "manual"
+    end
+    ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
+    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
+    if not ok then
+        ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
+        return "failed"
+    end
+    return "ok"
+end
+
 -- Buy row clicked. Returns the message shown (for tests).
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
@@ -38,21 +58,13 @@ function Handoff.Buy(row)
         return say("%s: buy it from %s for %s each, then list it on the AH.", name, row.where or "the merchant",
             money(row.buy))
     end
-    if not Handoff.ahOpen then
-        return say("Open the auction house first, then click %s again.", name)
-    end
-    if inCombat() then return say("Not in combat.") end
-    local a = rawget(_G, "Auctionator")
-    local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
-    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(row.itemID) then
+    local res = Handoff.Search(row.itemID, name)
+    if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
+    if res == "combat" then return say("Not in combat.") end
+    if res == "manual" then
         return say("Search \"%s\" in the AH. Buy only listings at or under %s each.", name, money(row.buy))
     end
-    ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
-    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
-    if not ok then
-        ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
-        return say("Auctionator search failed; search \"%s\" in the AH by hand.", name)
-    end
+    if res == "failed" then return say("Auctionator search failed; search \"%s\" in the AH by hand.", name) end
     return say("Searching %s in Auctionator. Buy only listings at or under %s each (worth %s to %s).", name,
         money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or "relist")
 end

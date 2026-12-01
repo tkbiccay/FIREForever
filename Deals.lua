@@ -110,6 +110,24 @@ function Deals.AHFlip(buyPrice, stats, minProfit, minDays)
     return profit, stats.median
 end
 
+-- Advice for one of your auctions. mine: your price per unit; cheapest: lowest price per unit from
+-- other sellers, your own units excluded (nil: nobody else lists it); vendor: what a vendor pays.
+-- Returns { action, price, net } or nil and a reason. action:
+--   "lowest"   nobody else lists at or under your price: keep it
+--   "undercut" someone lists at or under you: repost at price (1c under them), net after the cut
+--   "floor"    undercutting would net no more than a vendor pays: let it expire, then vendor it
+-- Cancelling forfeits the deposit; the caller says so. Integer maths.
+function Deals.Repost(mine, cheapest, vendor)
+    if not positive(mine) then return nil, "no price" end
+    if not positive(cheapest) or cheapest > mine then return { action = "lowest" } end
+    local price = math.floor(cheapest) - 1
+    local net = price > 0 and Deals.Net(price) or 0
+    if price < 1 or (positive(vendor) and net <= vendor) then
+        return { action = "floor", price = price > 0 and price or nil, net = net }
+    end
+    return { action = "undercut", price = price, net = net }
+end
+
 -- Highest unit price still worth paying: net resale per unit minus the minimum profit.
 function Deals.MaxBuy(netSell, minProfit)
     if not positive(netSell) then return nil end

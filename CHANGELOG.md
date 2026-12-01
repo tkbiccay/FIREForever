@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Auctions view (new tab): your active auctions from the AH Auctions tab, undercut ones first. Click a row
+  (AH open): Auctionator searches it, and once its listings load you get `Repost at X` (1c under the
+  cheapest other seller), `Let expire, vendor` (undercutting would net no more than a vendor pays) or
+  `Lowest: keep`. Expiring under 2 h shows amber. Commodities only; gear rows show without advice. Read-only:
+  you cancel and repost. Engine: `Deals.Repost`; adapter: `Owned.lua`.
+- `Depth.ReadCommodity` and `Handoff.Search` extracted so Depth/Buy and Auctions share one code path.
+- Selftest `owned` line: raw fields of your first auction, to confirm the API shape.
+
 ## 0.6.2 - 2026-11-30
 
 - Ledger records sales on Forever: the invoice's 10th return is 0, not a count (check 11). The quantity now comes
