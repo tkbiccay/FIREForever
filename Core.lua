@@ -226,6 +226,12 @@ function ns.InitDB()
     if type(db.loadCount) ~= "number" then db.loadCount = 0 end
     -- Settings: additive fields with defaults, so older saved data loads unchanged.
     if type(db.settings) ~= "table" then db.settings = {} end
+    -- 0.19.0 raised the relist minimum from 1s to 50s (replay: far more gold per purchase). A value still at the
+    -- old default was never chosen by the player, so it moves with the default once; a chosen value stays.
+    if (db.settingsRev or 0) < 1 then
+        if db.settings.minFlipProfit == 100 then db.settings.minFlipProfit = nil end
+        db.settingsRev = 1
+    end
     for k, v in pairs(ns.DEFAULTS) do
         if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
     end

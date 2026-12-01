@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.19.1 - 2026-12-01
+
+- A relist minimum still at the old 1s default moves to the new 50s default once; a value you chose stays.
+
 ## 0.19.0 - 2026-12-01
 
 - Relist engine rebuilt from a replay on real market history (tools/replay.py over Auctionator's 7,568 items,
