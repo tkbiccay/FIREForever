@@ -243,9 +243,10 @@ local function buyView(content, kind)
                 dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
                 or "", ago(dp.at)) or ""
             if d.kind == "relist" then
-                r.cells[7]:SetText(d.perDay and (d.days .. "d, ~" .. d.perDay .. "/day") or (d.days .. "d data"))
-                r.tip = string.format("Median lowest ask over %d days: %s. Asks are not sales: it may take "
-                    .. "time to sell at that price.", d.days, money(d.sellAt)) .. depthTip
+                r.cells[7]:SetText(d.perDay and ("~" .. d.perDay .. " listed") or (d.days .. "d data"))
+                r.tip = string.format("Median lowest ask over %d days: %s. About %s units listed on a typical day "
+                    .. "(listings, not sales): it may take time to sell at that price.", d.days, money(d.sellAt),
+                    tostring(d.perDay or "?")) .. depthTip
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",

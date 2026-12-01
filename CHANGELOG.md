@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.17.1 - 2026-12-01
+
+- Liquidity, independent review: measured against days Auctionator actually scanned (listed on at least half of
+  5+ scans; fewer scans = "not enough scans", not "thin market"); the one-day buying cap uses the lower quartile
+  of listed units and counts stock you already hold (bags and your auctions); merchant deals use the same day
+  window as flips; rows say "~N listed" and tooltips say listings are not sales.
+
 ## 0.17.0 - 2026-12-01
 
 - Only buy what can resell (owner request). Relist and merchant deals now need a liquid, steady market:

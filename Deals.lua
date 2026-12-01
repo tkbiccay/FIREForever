@@ -99,12 +99,14 @@ end
 Deals.DISCOUNT = 20
 Deals.VOLATILE = 3
 Deals.SPREAD = 50     -- % of the median the middle half of daily lows may span
-Deals.LIQ_DAYS = 7    -- listed on at least this many of the last 14 days
-Deals.LIQ_UNITS = 3   -- and at least this many units listed on a typical day
+Deals.LIQ_SCANS = 5   -- Auctionator must have scanned at least this many of the last 14 days
+Deals.LIQ_SHARE = 50  -- and the item been listed on at least this % of those scans
+Deals.LIQ_UNITS = 3   -- with at least this many units listed on a typical day (listings, not sales)
 -- Is the market deep and steady enough to resell into? liq: AtrDB.Liquidity (nil = unknown).
 function Deals.Liquid(liq)
     if type(liq) ~= "table" then return false, "liquidity unknown" end
-    if liq.days < Deals.LIQ_DAYS or liq.median < Deals.LIQ_UNITS then return false, "thin market" end
+    if (liq.scans or 0) < Deals.LIQ_SCANS then return false, "not enough scans" end
+    if liq.days * 100 < liq.scans * Deals.LIQ_SHARE or liq.median < Deals.LIQ_UNITS then return false, "thin market" end
     return true
 end
 
@@ -290,7 +292,8 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct)
         local budget = left
         if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost - (l.p.held or 0)) end
         local q = math.min(l.qty, math.floor(budget / l.unit))
-        if l.p.maxQty then q = math.min(q, l.p.maxQty - a.qty) end -- no more than the market absorbs
+        -- No more than about one day of listed supply, counting what you already hold (heuristic).
+        if l.p.maxQty then q = math.min(q, l.p.maxQty - (l.p.heldUnits or 0) - a.qty) end
         if q > 0 then
             a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin
             out[l.p.key] = a
