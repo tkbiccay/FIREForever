@@ -119,6 +119,43 @@ function Ledger.Report(db, fromT, toT)
     return r
 end
 
+-- Remove one event by id (a vendor sale bought back). Returns true if it was there. Its id stays known.
+function Ledger.Remove(db, id)
+    local ev = db.ledger.events
+    for i = #ev, 1, -1 do
+        if ev[i].id == id then
+            table.remove(ev, i)
+            return true
+        end
+    end
+    return false
+end
+
+-- A vendor sale or buyback from bag counts and money before and after one change (pure).
+-- before/after: { [itemID] = count }; delta: money after - before; price(itemID): vendor price per unit.
+-- Returns { itemID, qty, gross, back } when exactly one item changed and money moved by exactly its vendor
+-- value the other way (back = true: a buyback), or nil and why. Anything else is not attributed.
+function Ledger.MatchVendorSale(before, after, delta, price)
+    local id, diff
+    local function look(k)
+        local d = (after[k] or 0) - (before[k] or 0)
+        if d ~= 0 then
+            if id and id ~= k then return false end
+            id, diff = k, d
+        end
+        return true
+    end
+    for k in pairs(before) do if not look(k) then return nil, "several items changed" end end
+    for k in pairs(after) do if not look(k) then return nil, "several items changed" end end
+    if not id then return nil, "no item changed" end
+    local unit = price(id)
+    if type(unit) ~= "number" or unit <= 0 then return nil, "no vendor price" end
+    local qty = math.abs(diff)
+    if diff < 0 and delta == unit * qty then return { itemID = id, qty = qty, gross = delta } end
+    if diff > 0 and delta == -unit * qty then return { itemID = id, qty = qty, gross = -delta, back = true } end
+    return nil, "money does not match"
+end
+
 -- Unsold purchase lots per item name, oldest first, after FIFO sales; and the itemID seen per name.
 local function openByName(db)
     local lots, ids = {}, {}

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-01
+
+- Vendor sales in the ledger: selling AH-bought stock to a merchant is recorded as a sale (fee 0) when one
+  item leaves the bags and money rises by exactly its vendor value; buybacks in the same visit undo it;
+  repairs and worthless items do not block it; anything that does not match exactly is logged, not
+  recorded. Items with no recorded purchase are not added. Realised profit and held stock now include
+  vendor flips (check 21). `Ledger.MatchVendorSale` (pure), `Ledger.Remove`.
+
 ## 0.12.0 - 2026-12-01
 
 - Post price (per unit): after a Sell click puts an item in the AH sell slot, the listings the client

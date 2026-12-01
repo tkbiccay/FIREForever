@@ -380,3 +380,12 @@ Full restart (new file). After login (no AH needed):
    client did not load listings when the item was placed).
 4. An item whose cheapest listing nets no more than a vendor pays: chat says `do not post ... sell it to a vendor`.
 
+## 21. Vendor sales in the ledger (v0.13.0)
+
+1. Buy a vendor flip on the AH and collect it from the mail (it is in the ledger as a purchase).
+2. Sell it to a merchant. `/fireforever debug log` shows `vendor: sold N x <item> for X: recorded`, and Reports
+   shows the sale with its profit (vendor price minus what you paid).
+3. Buy it back from the merchant's buyback tab: the log says `buyback ... sale removed`.
+4. Selling something you did not buy on the AH logs `no recorded purchase: not in the ledger`. Repairing at
+   the merchant first must not stop step 2 from being recorded. Report any `change not recorded (...)` line.
+

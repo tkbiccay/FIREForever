@@ -88,3 +88,83 @@ function Merchant.Scan()
 end
 
 ns.RegisterEvent("MERCHANT_SHOW", Merchant.Scan)
+
+-- Vendor sales of stock you bought on the AH (vendor flips) go into the ledger, so realised profit and
+-- held stock stay right. While a merchant is open, each bag or money change is compared with the last
+-- snapshot: one item gone and money up by exactly its vendor value = a sale (Ledger.MatchVendorSale).
+-- Only items with an unsold recorded purchase are recorded; buybacks this visit undo them. Anything that
+-- does not match exactly is logged and not recorded.
+local visit -- { counts, money, seq, recorded = { [itemID] = { ids } } } while a merchant is open
+
+local function counts()
+    ns.Bags.dirty = true
+    local c = {}
+    for _, e in ipairs(ns.Bags.Get()) do c[e.itemID] = (c[e.itemID] or 0) + e.count end
+    return c
+end
+
+local function money()
+    local f = rawget(_G, "GetMoney")
+    local ok, m = false, nil
+    if type(f) == "function" then ok, m = pcall(f) end
+    return ok and type(m) == "number" and m or nil
+end
+
+function Merchant.OnVisitChange()
+    if not visit or not (ns.db and ns.db.ledger) then return end
+    local c, m = counts(), money()
+    if not m then return end
+    local delta, changed = m - visit.money, false
+    for k, n in pairs(c) do if (visit.counts[k] or 0) ~= n then changed = true end end
+    for k, n in pairs(visit.counts) do if (c[k] or 0) ~= n then changed = true end end
+    if not changed then
+        if delta < 0 then visit.money = m end -- a repair or purchase: sales never lower money
+        return
+    end
+    if delta == 0 then
+        -- Bags moved first: wait for the money, unless nothing that left has a vendor price (no sale coming).
+        for k, n in pairs(visit.counts) do
+            local v = (c[k] or 0) < n and ns.Prices.Vendor(k)
+            if v then return end
+        end
+        visit.counts = c
+        return
+    end
+    local sale, why = ns.Ledger.MatchVendorSale(visit.counts, c, delta, function(id) return ns.Prices.Vendor(id) end)
+    visit.counts, visit.money = c, m
+    if not sale then return ns.Log("vendor: change not recorded (%s)", why) end
+    local name = ns.Prices.Item(sale.itemID)
+    if sale.back then
+        local ids = visit.recorded[sale.itemID]
+        local id = ids and table.remove(ids)
+        if id and ns.Ledger.Remove(ns.db, id) then
+            ns.Log("vendor: buyback of %d x %s: sale removed", sale.qty, tostring(name))
+            ns.Changed("ledger")
+        end
+        return
+    end
+    local lots = ns.Ledger.LotsByID(ns.db)[sale.itemID]
+    if not name or not lots then
+        return ns.Log("vendor: sold %d x %s, no recorded purchase: not in the ledger", sale.qty,
+            tostring(name or sale.itemID))
+    end
+    local t = time()
+    visit.seq = visit.seq + 1
+    local id = string.format("vendor|%s|%d|%d.%d|%d", name, sale.qty, t, visit.seq, math.floor(t / 3600))
+    local ok = ns.Ledger.Add(ns.db, { id = id, t = t, kind = "sell", item = name, itemID = sale.itemID, qty = sale.qty,
+        gross = sale.gross, fee = 0 })
+    if ok then
+        visit.recorded[sale.itemID] = visit.recorded[sale.itemID] or {}
+        table.insert(visit.recorded[sale.itemID], id)
+        ns.Log("vendor: sold %d x %s for %s: recorded", sale.qty, name, ns.Money.Format(sale.gross))
+        ns.Changed("ledger")
+    end
+end
+
+ns.RegisterEvent("MERCHANT_SHOW", function()
+    local m = money()
+    visit = m and { counts = counts(), money = m, seq = 0, recorded = {} } or nil
+end)
+ns.RegisterEvent("MERCHANT_CLOSED", function() visit = nil end)
+ns.RegisterEvent("BAG_UPDATE_DELAYED", Merchant.OnVisitChange)
+ns.RegisterEvent("PLAYER_MONEY", Merchant.OnVisitChange)
