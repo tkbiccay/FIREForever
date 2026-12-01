@@ -1860,6 +1860,26 @@ def test_atrdb_day_conversion_east_of_utc():
     assert ns.AtrDB.OurDay("0") == 18262
 
 
+def test_auctionator_updates_reread_at_most_every_ten_minutes():
+    lua, ns = atr_client("CALLS = 0 local r = FIREForever.AtrDB.Read FIREForever.AtrDB.Read = function() CALLS = CALLS + 1 end")
+    lua.execute("CLOCKT = 1000000 time = function() return CLOCKT end")
+    ns.AtrDB.OnDBUpdate()
+    ns.AtrDB.OnDBUpdate()                                   # an Auctionator search 12 s later: no re-read
+    lua.execute("CLOCKT = 1000000 + 601")
+    ns.AtrDB.OnDBUpdate()
+    assert lua.globals().CALLS == 2
+
+
+def test_identical_depth_read_is_processed_once():
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH + "GetTime = function() return 5 end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert sum("depth: vendor 100" in l for l in log_lines(ns)) == 1
+
+
 def test_atrdb_says_why_when_unreadable():
     lua, ns = new_client()
     lua.execute(ATR_OK + "AUCTIONATOR_PRICE_DATABASE = { __dbversion = 9, A = {}, B = {} }")

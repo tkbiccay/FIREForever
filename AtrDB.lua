@@ -260,15 +260,38 @@ function AtrDB.Read()
     frame:SetScript("OnUpdate", function() step(my) end)
 end
 
+-- Auctionator signals a database update after every search (in game: every Buy click, about every 12 s),
+-- and a full re-read of 7,000+ items each time is wasted work. Re-read at most every REREAD_SECONDS; an update
+-- inside that window is remembered and read once when the window ends.
+AtrDB.REREAD_SECONDS = 600
+local lastRead, queued = nil, false
+function AtrDB.OnDBUpdate()
+    local now = time and time() or 0
+    if not lastRead or now - lastRead >= AtrDB.REREAD_SECONDS then
+        lastRead, queued = now, false
+        AtrDB.Read()
+        return
+    end
+    if queued then return end
+    queued = true
+    local t = rawget(_G, "C_Timer")
+    if type(t) == "table" and type(t.After) == "function" then
+        pcall(t.After, AtrDB.REREAD_SECONDS - (now - lastRead), function()
+            queued = false
+            AtrDB.OnDBUpdate()
+        end)
+    end
+end
+
 local function register()
     local a = rawget(_G, "Auctionator")
     local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
     if type(api) == "table" and type(api.RegisterForDBUpdate) == "function" then
-        pcall(api.RegisterForDBUpdate, ns.Prices.CALLER_ID, function() AtrDB.Read() end)
+        pcall(api.RegisterForDBUpdate, ns.Prices.CALLER_ID, function() AtrDB.OnDBUpdate() end)
     end
 end
 
 ns.RegisterEvent("PLAYER_LOGIN", function()
     register()
-    AtrDB.Read()
+    AtrDB.OnDBUpdate()
 end)

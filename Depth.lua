@@ -32,7 +32,16 @@ end
 
 -- Store depth for both deal kinds of an item from listings read just now. Empty listings (none left,
 -- or an error) still replace older depth, so a quote that vanished cannot stay in the plan.
+-- The same listings often arrive twice in a row (Auctionator and the client each trigger a read): an identical
+-- read of an item within REPEAT_SECONDS is not processed again.
+Depth.REPEAT_SECONDS = 2
+local lastApply = {}
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
+    local sig = #listings .. ":" .. (listings[1] and listings[1].unitPrice or 0) .. ":" .. own .. ":" .. tostring(full)
+    local now = type(rawget(_G, "GetTime")) == "function" and GetTime() or (time and time() or 0)
+    local prev = lastApply[itemID]
+    if prev and prev.sig == sig and now - prev.at < Depth.REPEAT_SECONDS then return end
+    lastApply[itemID] = { sig = sig, at = now }
     local changed = false
     for _, kind in ipairs({ "vendor", "relist" }) do
         local d = ns.Flips.found[kind .. ":" .. itemID]
@@ -168,6 +177,7 @@ end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
 function Depth.OnPurchase()
+    lastApply = {} -- the listings changed: the next read is processed even if it looks the same
     if ns.Owned then ns.Owned.ClearMarket("purchase made") end
     local n = 0
     for _, d in pairs(ns.Flips.found) do

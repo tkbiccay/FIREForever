@@ -117,3 +117,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `C_AuctionHouse.GetOwnedAuctions()` returns your auctions as `{ auctionID, itemKey = { itemID, itemLevel }, quantity, buyoutAmount, bidAmount, timeLeftSeconds, status }`, status 1 = sold; `buyoutAmount` is per unit for commodities; filled after the Auctions tab opens (`OWNED_AUCTIONS_UPDATED`). `timeLeft` is a band 0-3 (under 30 min, 2 h, 12 h, more). Owned.lua relies on it (retail layout). | Unverified | 2026-12-01 | 15 |
 | Posting takes the deposit at once: PLAYER_MONEY drops within 2 s of AUCTION_HOUSE_AUCTION_CREATED (either order). Seller invoices carry the refunded deposit (check 11: deposit=22/33/452). | Unverified | 2026-12-01 | 22 |
 | Auctionator's `a` table holds units listed per day (string day keys); FIREForever reads it as liquidity (AtrDB.Liquidity). | [addon] | 2026-12-01 | 19 |
+| Buyer invoices on Forever: `buyer | <item> | <seller> | bid=buyout=<price paid> deposit=0 cut=0 r10=0 r11=0`, subject `Auction won: <item>` (no count for one item). | [in-game] | 2026-12-01 | 11b |
+| FIREForever reads AH invoices on MAIL_INBOX_UPDATE before Blackthornes_TS auto-collects them. | [in-game] | 2026-12-01 | 11b |
+| Selling to a merchant: one item leaves the bags and money rises by exactly its sell price (8 sales matched). | [in-game] | 2026-12-01 | 21 |
+| `ITEM_SEARCH_RESULTS_UPDATED` + `GetItemSearchResultInfo(itemKey, i)` give single-item gear listings with `buyoutAmount`, `quantity`, `containsOwnerItem` (depth lines read them). | [in-game] | 2026-12-01 | 14 |
+| Auctionator calls RegisterForDBUpdate callbacks after every search, not only after a full scan. | [in-game] | 2026-12-01 | - |
