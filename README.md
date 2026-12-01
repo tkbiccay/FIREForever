@@ -3,7 +3,8 @@
 A personal auction-house addon for **World of Warcraft: Forever**. Read-only and alert-only:
 it never buys or posts for you. Not published on any addon site.
 
-Status: scaffold only (namespace, SavedVariables, events, debug log). No features yet.
+It runs one cycle for you: scan, buy what it recommends, post, collect, reinvest. You click; it decides
+what, how many and at what price, protects your stock and keeps the books. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Install
 
@@ -15,7 +16,8 @@ Status: scaffold only (namespace, SavedVariables, events, debug log). No feature
 
 ## Use
 
-- `/fireforever` opens the window (Overview, Buy, Sell, Market, Settings). `/fireforever help` lists commands.
+- `/fireforever` opens the window (Overview, Buy, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.
+- `/fireforever selftest`, then `/reload` and `.\tools\report.ps1 -Wow "<WoW folder>\<flavor>"`: in-game checks in one report.
 - `/fireforever debug log` prints what the addon did recently and any Lua errors.
 
 ## Develop
