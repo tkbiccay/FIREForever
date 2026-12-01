@@ -129,8 +129,9 @@ checks[#checks + 1] = { "owned", function()
     local a = O.first
     if type(a) ~= "table" then return "INFO", string.format("%d active auctions, none to show", #O.list) end
     local k = type(a.itemKey) == "table" and a.itemKey or {}
-    return "INFO", string.format("%d active; first: itemID=%s itemLevel=%s quantity=%s buyoutAmount=%s "
-        .. "bidAmount=%s timeLeftSeconds=%s timeLeft=%s status=%s", #O.list, tostring(k.itemID),
+    return "INFO", string.format("%d active; first: auctionID=%s itemID=%s itemLevel=%s quantity=%s "
+        .. "buyoutAmount=%s bidAmount=%s timeLeftSeconds=%s timeLeft=%s status=%s", #O.list, tostring(a.auctionID),
+        tostring(k.itemID),
         tostring(k.itemLevel), tostring(a.quantity), tostring(a.buyoutAmount), tostring(a.bidAmount),
         tostring(a.timeLeftSeconds), tostring(a.timeLeft), tostring(a.status))
 end }
