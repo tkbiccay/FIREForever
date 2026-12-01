@@ -1566,6 +1566,111 @@ C_AuctionHouse.GetItemSearchResultInfo = function() return { buyoutAmount = 100,
     assert tot.qty == 0 and "unreadable" in " ".join(log_lines(ns))
 
 
+ATRDB = """
+Auctionator.State = { CurrentRealm = "Realm" }
+Auctionator.Constants = { SCAN_DAY_0 = 0 }      -- day keys then equal our day numbers
+AUCTIONATOR_PRICE_DATABASE = { __dbversion = 8, Realm = {
+  ["100"] = { m = 100, l = { ["11"] = 120, ["10"] = 110 }, h = { ["11"] = 300, ["10"] = 200, ["9"] = 250 } },
+  ["gr:5:20"] = { m = 1 },
+} }
+"""
+
+
+def test_atrdb_points_and_stats_merge_with_own_history():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + ATRDB)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    pts = sorted((p[1], p[2]) for p in ns.AtrDB.Points(100).values())
+    assert pts == [(9, 250), (10, 110), (11, 120)]      # day 9 has no low: Auctionator uses its high
+    ns.History.RecordPrice(ns.db, 100, 11, 90)           # our own lower observation that day
+    s = ns.History.Stats(ns.db, 100, 11, ns.AtrDB.Points(100))
+    assert (s.days, s.min, s.last) == (3, 90, 90)
+
+
+def test_atrdb_read_finds_deals_without_a_scan():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + ATRDB + "Auctionator.API.v1.GetAuctionAgeByItemID = function() return 1 end")
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute("Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) return id == 100 and 100 or nil end")
+    ns.AtrDB.Read()
+    f = [w for w in g.STUB.frames.values() if w.scripts["OnUpdate"] is not None][-1]
+    f.scripts["OnUpdate"](f, 0.1)
+    rows = list(ns.Flips.BuyRows(10000).values())
+    assert [(r.kind, r.itemID, r.buy, r.source) for r in rows] == [("vendor", 100, 100, "Auctionator, 1 day(s) old")]
+    assert ns.AtrDB.status == "read" and "1 deals from Auctionator's last scan" in log_lines(ns)[-1]
+
+
+def atrdb_read(lua, ns):
+    ns.AtrDB.Read()
+    g = lua.globals()
+    for f in list(g.STUB.frames.values()):
+        if f.scripts["OnUpdate"] is not None and f is not g.FIREForeverFrame:
+            for _ in range(50):
+                if f.scripts["OnUpdate"] is None:
+                    break
+                f.scripts["OnUpdate"](f, 0.1)
+
+
+def atr_client(extra=""):
+    lua, ns = new_client()
+    lua.execute(ATR_OK + INFO_OK + ATRDB + """
+Auctionator.API.v1.GetAuctionAgeByItemID = function() return 1 end
+Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) return PRICES[id] end
+PRICES = { [100] = 100 }""" + extra)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    return lua, ns
+
+
+def test_atrdb_label_survives_rereads_and_vanished_leads_are_dropped():
+    lua, ns = atr_client()
+    atrdb_read(lua, ns)
+    assert ns.Flips.found["vendor:100"].source == "Auctionator, 1 day(s) old"
+    atrdb_read(lua, ns)                                         # unchanged re-read keeps the label
+    assert ns.Flips.found["vendor:100"].source == "Auctionator, 1 day(s) old"
+    printed_deals = [l for l in printed(lua) if "deals from Auctionator" in l]
+    assert len(printed_deals) == 1                              # chat only after the first read
+    lua.execute("PRICES[100] = nil")
+    atrdb_read(lua, ns)
+    assert ns.Flips.found["vendor:100"] is None and "1 old leads dropped" in log_lines(ns)[-1]
+
+
+def test_atrdb_never_overrides_a_live_deal():
+    lua, ns = atr_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 50 }} end }")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    atrdb_read(lua, ns)
+    d = ns.Flips.found["vendor:100"]
+    assert d.buy == 50 and d.source is None
+
+
+def test_atrdb_skips_vendor_check_for_uncached_items_and_stops_on_error():
+    lua, ns = atr_client("C_Item.IsItemDataCachedByID = function() return false end")
+    atrdb_read(lua, ns)
+    assert ns.Flips.found["vendor:100"] is None and "1 not cached" in log_lines(ns)[-1]
+    lua2, ns2 = atr_client()
+    lua2.execute("FIREForever.Flips.Evaluate = function() error('boom') end")
+    atrdb_read(lua2, ns2)
+    assert ns2.AtrDB.status.startswith("stopped:")
+
+
+def test_atrdb_day_conversion_east_of_utc():
+    lua, ns = new_client()
+    lua.execute("Auctionator = { Constants = { SCAN_DAY_0 = 1577829600 } }")   # 2020-01-01 00:00 at UTC+2
+    assert ns.AtrDB.OurDay("0") == 18262 and ns.AtrDB.OurDay("2526") == 18262 + 2526
+    lua.execute("Auctionator.Constants.SCAN_DAY_0 = 1577854800")               # at UTC-5
+    assert ns.AtrDB.OurDay("0") == 18262
+
+
+def test_atrdb_says_why_when_unreadable():
+    lua, ns = new_client()
+    lua.execute(ATR_OK + "AUCTIONATOR_PRICE_DATABASE = { __dbversion = 9, A = {}, B = {} }")
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.AtrDB.Read()
+    assert "several realms unpacked" in ns.AtrDB.status
+    assert len(list(ns.AtrDB.Points(100).values())) == 0
+
+
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
