@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.20.1 - 2026-12-02
+
+- Repository cleanup: removed docs/ai-engineering-market-lab.md and docs/product-requirements.md (speculative,
+  superseded by CLAUDE.md and the roadmap); docs/ROADMAP.md rewritten around the owner's strategy priority (258 to
+  about 60 lines; history stays in this changelog); removed the unused Deals.BreakEvenListing; README credits
+  updated (KorwinEconomy code now reused in Crafts.lua); CLAUDE.md records the vendor-first priority. No branches
+  left besides main.
+
 ## 0.20.0 - 2026-12-02
 
 - Strategy priority (owner direction): vendor-backed deals get gold before speculative AH resale in the buy plan;

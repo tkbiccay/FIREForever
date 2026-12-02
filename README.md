@@ -16,22 +16,24 @@ what, how many and at what price, protects your stock and keeps the books. See [
 
 ## Use
 
-- `/fireforever` opens the window (Overview, Buy, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.
+- `/fireforever` opens the window (Overview, Buy, Vendor, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.
 - `/fireforever selftest`, then `/reload` and `.\tools\report.ps1 -Wow "<WoW folder>\<flavor>"`: in-game checks in one report.
 - `/fireforever debug log` prints what the addon did recently and any Lua errors.
 
 ## Develop
 
 - Tests: `py -3 tests/run.py` (needs `py -3 -m pip install lupa`). Runs the addon in embedded Lua 5.1 against a WoW stub.
+- Replay rules on real market history: `tools/decode_auctionator.py`, then `tools/replay.py` (needs `cbor2`).
 - Client facts and how each was established: [docs/forever-api.md](docs/forever-api.md).
 - Checks to run in game: [docs/verify.md](docs/verify.md).
 
 ## Credits
 
-- **[KorwinEconomy](https://github.com/handmade0octopus/KorwinEconomy)** (MIT licence): credited as a reference and a source of reusable code for
-  this project. No KorwinEconomy code is included yet. Any code reused from it will keep its
-  original MIT copyright notice in the file and be listed here.
-- **Auctionator**: FIREForever reads prices through Auctionator's public API only. No Auctionator code is included.
+- **[KorwinEconomy](https://github.com/handmade0octopus/KorwinEconomy)** (MIT licence, Copyright (c) 2026
+  handmade0octopus): Crafts.lua follows its Recipe.lua (notice in the file); reading Auctionator's price table and
+  loading item data in the background follow its approach.
+- **Auctionator**: read through its public API and, read-only, its price table (owner decision). No Auctionator
+  code is included.
 
 ## Licence
 

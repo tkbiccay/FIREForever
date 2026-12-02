@@ -1,6 +1,6 @@
 # KorwinEconomy reference review
 
-Reviewed 2026-11-30. Primary reference: https://github.com/handmade0octopus/KorwinEconomy at commit 7bf56be3349662da8bda27e15d7d259517f04d18. MIT license, copyright (c) 2026 handmade0octopus. Source review, not our in-game verification. No upstream code imported in this change. If adapting code or substantial portions, preserve the full MIT notice, identify the upstream file and commit, credit README, retain FIREForever GPL-3 and do not reuse the upstream logo. Auctionator is an independent read-only dependency; do not copy its proprietary code. See product-requirements.md for our delivery and accounting contract.
+Reviewed 2026-11-30. Primary reference: https://github.com/handmade0octopus/KorwinEconomy at commit 7bf56be3349662da8bda27e15d7d259517f04d18. MIT license, copyright (c) 2026 handmade0octopus. Source review, not our in-game verification. No upstream code imported in this change. If adapting code or substantial portions, preserve the full MIT notice, identify the upstream file and commit, credit README, retain FIREForever GPL-3 and do not reuse the upstream logo. Auctionator is an independent read-only dependency; do not copy its proprietary code.
 
 ## Adopt, adapt, defer
 
@@ -34,7 +34,7 @@ Reviewed 2026-11-30. Primary reference: https://github.com/handmade0octopus/Korw
 2. Establish known-item discovery using permitted sources; test missing API, missing age, source update invalidation, duplicate IDs, market ambiguity, missing item info, cancellation and bounded processing.
 3. Vendor arbitrage queue: cached candidate -> user-opened search -> observed listings -> exact eligible total and capital cap -> manual purchase. Tests: own listings, no buyout, unknown completeness, fractional unit costs, indivisible stacks, stale prices, invalid inputs and insufficient funds.
 4. Ledger and historical observations early; AH-to-AH valuation using robust multi-observation reference and depth, with confidence and explicit cost model; buy and sell queues. Keep separate realised outcomes and hypothetical opportunities.
-5. Reporting/analytics from product-requirements.md, with version attribution and feedback. Only then expand crafting and disenchanting where useful.
+5. Reporting and analytics, with version attribution and feedback. Only then expand crafting and disenchanting where useful.
 
 No upstream APIs or game behaviour are certified by this review. Add numbered /dump or /run verification for each new capability and run Lua 5.1 regression tests before runtime commits. Record the upstream file/blob and exact commit when code is actually reused.
 

@@ -377,17 +377,6 @@ def test_deals_relist_takes_the_cut():
     assert D.Relist(1000, float("nan")) == (None, "no sell price")
 
 
-def test_deals_break_even_listing_is_exact():
-    D = deals_lua()
-    for buy in (1, 7, 99, 1000, 12345, 999999):
-        for margin in (0, 1, 50, 10000):
-            p = D.BreakEvenListing(buy, margin)
-            net = lambda x: x - (x * 5) // 100          # the client rounds the 5% cut down
-            assert net(p) >= buy + margin, (buy, margin, p)
-            assert p == 1 or net(p - 1) < buy + margin, (buy, margin, p)
-    assert D.BreakEvenListing(0) == (None, "no buy price")
-
-
 def test_deals_is_pure_engine_code():
     assert deals_lua().VendorFlip(1, 2) == 1
     lua, ns = new_client()
