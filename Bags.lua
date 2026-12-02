@@ -76,11 +76,12 @@ function Bags.Counts()
         if not ok or type(slots) ~= "number" then return nil end
         for slot = 1, slots do
             local okID, id = pcall(C_Container.GetContainerItemID, bag, slot)
-            if not okID or (id ~= nil and type(id) ~= "number") then return nil end
+            if not okID or (id ~= nil and (type(id) ~= "number" or id < 1 or id ~= math.floor(id)
+                or id >= 2 ^ 31)) then return nil end
             if id then
                 local okI, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
                 local n = okI and type(info) == "table" and tonumber(info.stackCount)
-                if not n or n < 1 or n ~= math.floor(n) then return nil end
+                if not n or n < 1 or n ~= math.floor(n) or n >= 2 ^ 31 then return nil end
                 c[id] = (c[id] or 0) + n
             end
         end

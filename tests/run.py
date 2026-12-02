@@ -1075,7 +1075,7 @@ def test_ledger_drops_oldest_beyond_cap_but_never_reimports():
 
 def mail_client(inbox_lua):
     lua, ns = new_client()
-    lua.execute(INFO_OK + inbox_lua)
+    lua.execute(INFO_OK + 'UnitGUID = function() return "Player-1-ME" end\n' + inbox_lua)
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     return lua, ns
 
@@ -1139,6 +1139,7 @@ SALE = { days = 29.5, subj = "Auction successful: Linen Cloth (20)", inv = { "se
 MAIL = { SALE }
 WHO = "Ann"
 UnitName = function() return WHO end
+UnitGUID = function() return "Player-1-" .. WHO end
 GetInboxNumItems = function() return #MAIL, #MAIL end
 GetInboxHeaderInfo = function(i) return nil, nil, "AH", MAIL[i].subj, 0, 0, MAIL[i].days end
 GetInboxInvoiceInfo = function(i) return unpack(MAIL[i].inv, 1, 9) end
@@ -1185,15 +1186,46 @@ def test_mail_loading_inbox_never_makes_old_mail_look_new():
 def test_mail_upgrade_keeps_old_ids_and_characters_are_separate():
     lua, ns = mail_client(IDENTICAL)
     g = lua.globals()
-    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
-    ns.db.ledger.present = None                             # saved data from before identity tracking
-    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
-    assert mail_sales(ns) == 1                              # no re-import on upgrade
-    lua.execute('WHO = "Bob"')                              # another character, identical sale
-    ns.db.ledger.present.Bob = lua.table()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # Ann: recorded under her scoped id
+    assert mail_sales(ns) == 1
+    old = [e for e in ns.db.ledger.events.values()][0]
+    legacy = old.id.split("|", 1)[1]                        # the same mail as an older version recorded it
+    ns.db.ledger.ids[legacy] = True
+    ns.db.ledger.ids[old.id] = None
+    old.id = legacy
+    ns.db.ledger.present = None
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # upgrade: the legacy id is honoured, no re-import
+    assert mail_sales(ns) == 1
+    lua.execute('WHO = "Bob"')                              # a new character, no saved state at all
+    lua.execute("SALE.days = 29.2")                         # his identical sale arrives after the upgrade
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")
     assert mail_sales(ns) == 2
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert mail_sales(ns) == 2
+
+
+def test_mail_unreadable_invoice_or_rejected_event_never_drops_a_present_mail():
+    lua, ns = mail_client(IDENTICAL + """
+LETTER = { days = 10.5, subj = "Hello", sender = "Friend" }
+GetInboxHeaderInfo = function(i) return nil, nil, MAIL[i].sender or "Auction House", MAIL[i].subj, 0, 0, MAIL[i].days end
+GetInboxInvoiceInfo = function(i) if MAIL[i].inv then return unpack(MAIL[i].inv, 1, 9) end end
+""")
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_SHOW")
+    lua.execute("MAIL = { SALE, LETTER }")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert mail_sales(ns) == 1
+    lua.execute("REAL = SALE.inv SALE.inv = nil")           # same mail, invoice not loaded this read
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    lua.execute("SALE.inv = REAL")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert mail_sales(ns) == 1                              # an ordinary letter alone never blocks reading
+    lua.execute("ADD = FIREForever.Ledger.Add")
+    ns.Ledger.Add = lua.eval("function() return nil, 'bad qty or amount' end")
+    lua.execute("MAIL = { SALE, { days = 29.4, subj = SALE.subj, inv = SALE.inv } }")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # the new identical mail is rejected ...
+    ns.Ledger.Add = lua.globals().ADD
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # ... and recorded when it can be
     assert mail_sales(ns) == 2
 
 
@@ -1332,21 +1364,69 @@ def test_ledger_same_second_keeps_insertion_order_and_void_keeps_history():
     assert add(id="s", t=6, kind="sell", item="Ore", qty=1, gross=400, fee=0) is False   # never re-added
 
 
-def test_ledger_cap_folds_old_events_into_a_checkpoint():
+def report_tuple(r):
+    return tuple(r[k] for k in ("profit", "proceeds", "cogs", "fees", "sales", "units", "unknownUnits",
+                                "buys", "spent", "depositsPaid", "depositsRefunded", "unmatchedRefunds",
+                                "depositsHeld", "depositsLost"))
+
+
+def compaction_case(add):
+    h = 3600
+    add(id="b1", t=1 * h, kind="buy", item="Ore", itemID=8, qty=4, gross=400)
+    add(id="d1", t=2 * h, kind="deposit", item="auction deposit", qty=1, gross=30)
+    add(id="s1", t=3 * h, arrived=9 * h, kind="sell", item="Ore", qty=1, gross=200, fee=10, deposit=30)  # late
+    add(id="d2", t=4 * h, kind="deposit", item="auction deposit", qty=1, gross=30)
+    add(id="bn", t=5 * h, kind="buy", item="Herb", qty=2, gross=50)                 # name only for now
+    add(id="d3", t=5 * h, kind="deposit", item="auction deposit", qty=1, gross=7)   # same second, no n order
+    add(id="s2", t=6 * h, kind="sell", item="Ore", qty=1, gross=300, fee=15)
+    add(id="b2", t=7 * h, kind="buy", item="Herb", itemID=5, qty=1, gross=40)       # Herb's itemID learned
+    add(id="s3", t=8 * h, kind="sell", item="Herb", itemID=5, qty=3, gross=300, fee=15)
+    add(id="s4", t=10 * h, arrived=11 * h, kind="sell", item="Ore", qty=2, gross=500, fee=25, deposit=30)
+
+
+def test_ledger_compaction_changes_no_result():
     lua, L, db, add = ledger_lua()
-    L.MAX_EVENTS, L.DROP_BATCH = 3, 1
-    add(id="b1", t=1, kind="buy", item="Ore", itemID=8, qty=4, gross=400)
-    add(id="d1", t=2, kind="deposit", item="auction deposit", qty=1, gross=30)
-    add(id="s1", t=3, kind="sell", item="Ore", qty=1, gross=200, fee=10)
-    full = L.Report(db, None, None, 4)
-    for i in range(2):
-        add(id="x%d" % i, t=10 + i, kind="buy", item="Cloth", qty=1, gross=1)
-    assert len(list(db.ledger.events.values())) == 3 and L.lastDropped == 2
-    add(id="s2", t=20, kind="sell", item="Ore", itemID=8, qty=3, gross=900, fee=45, deposit=30)
-    r = L.Report(db, 5, None)
-    assert (r.units, r.cogs, r.depositsRefunded) == (3, 300, 30)                # basis and deposit survived
-    assert L.Report(db, None, None).incomplete is True and r.incomplete is None
-    assert full.cogs == 100
+    compaction_case(add)
+    h, now = 3600, 12 * 3600
+    periods = [(None, None), (6 * h, None), (8 * h, None), (None, 9 * h)]
+    before = {p: report_tuple(L.Report(db, p[0], p[1], now)) for p in periods}
+    lots_before = [(l.itemID, l.qty, l.cost) for l in L.OpenLots(db).values()]
+    assert L.Compact(db, 4) == 6                                        # cut at t = 6h: d1..d3, bn, b1, s1
+    assert len(list(db.ledger.base.pending.values())) == 1              # s1's refund arrives after the cut
+    for p in periods:
+        r = L.Report(db, p[0], p[1], now)
+        if p[0] is None or p[0] > db.ledger.base.t:
+            assert report_tuple(r) == before[p], (p, report_tuple(r), before[p])
+    assert L.Report(db, None, None, now).incomplete is None             # all time keeps the folded totals
+    assert L.Report(db, 1 * h, None, now).incomplete is True            # a period inside the folded part
+    assert [(l.itemID, l.qty, l.cost) for l in L.OpenLots(db).values()] == lots_before
+    assert L.Report(db, None, None, now).cogs == before[(None, None)][2]
+
+
+def test_ledger_damaged_checkpoint_is_reported_and_never_folded_over():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=1, kind="buy", item="Ore", qty=1, gross=10)
+    db.ledger.base = lua.eval("{ t = 'x' }")
+    assert L.Report(db, None, None).incomplete is True
+    assert L.Compact(db, 0) == 0 and db.ledger.base.t == "x"
+
+
+def test_ledger_refund_counts_when_its_mail_arrives():
+    lua, L, db, add = ledger_lua()
+    h = 3600
+    add(id="d", t=1 * h, kind="deposit", item="auction deposit", qty=1, gross=30)
+    add(id="s", t=2 * h, arrived=3 * h, kind="sell", item="Ore", qty=1, gross=100, fee=5, deposit=30)
+    assert L.Report(db, None, 3 * h).depositsRefunded == 30            # at the arrival hour, not an hour later
+    assert L.Report(db, None, 3 * h - 1).depositsRefunded == 0
+
+
+def test_ledger_inferred_events_are_reported_apart():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=1, kind="buy", item="Ore", itemID=8, qty=2, gross=100)
+    add(id="v", t=2, kind="sell", item="Ore", itemID=8, qty=1, gross=80, fee=0, inferred=True)
+    add(id="d", t=3, kind="deposit", item="auction deposit", qty=1, gross=6, inferred=True)
+    r = L.Report(db, None, None)
+    assert (r.inferredSales, r.inferredProfit, r.inferredDeposits) == (1, 30, 6)
 
 
 def deposit_client():
@@ -1392,6 +1472,8 @@ def test_ambiguous_deposit_bursts_are_unresolved_never_booked():
     at(11, "AUCTION_HOUSE_AUCTION_CREATED")
     at(20, "AUCTION_HOUSE_AUCTION_CREATED")               # a post whose drop never comes, AH closed
     g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    at(30, None)
+    ns.Mail.Settle()                                      # the quiet time passes (C_Timer in game)
     assert deps() == [] and ns.db.ledger.unresolvedDeposits == 3
     assert any("deposit unknown" in l for l in log_lines(ns))
 
@@ -1404,7 +1486,21 @@ def test_drops_away_from_the_ah_are_never_deposits():
     at(6, "AUCTION_HOUSE_AUCTION_CREATED")
     at(6.2, None, 40)
     at(20, "AUCTION_HOUSE_CLOSED")
+    ns.Mail.Settle()
     assert deps() == [40]
+    e = [e for e in ns.db.ledger.events.values() if e.kind == "deposit"][0]
+    assert e.inferred
+
+
+def test_closing_the_ah_does_not_settle_a_burst_before_a_late_purchase_event():
+    lua, ns, g, at, deps = deposit_client()
+    at(0, "AUCTION_HOUSE_AUCTION_CREATED")
+    at(0.3, None, 900)
+    at(0.5, "AUCTION_HOUSE_CLOSED")
+    at(1.2, "COMMODITY_PURCHASE_SUCCEEDED")               # the purchase notice comes after the close
+    at(10, None)
+    ns.Mail.Settle()
+    assert deps() == [] and ns.db.ledger.unresolvedDeposits == 1
 
 
 def test_mail_without_inbox_api_is_logged():
@@ -3339,8 +3435,14 @@ def test_ledger_match_vendor_sale():
 VENDOR = """
 MONEY = 100000
 GetMoney = function() return MONEY end
-BUYBACK = 0
-GetNumBuybackItems = function() return BUYBACK end
+BB = {}
+function SOLD(id, qty, price) table.insert(BB, { id, qty, price }) end
+function BACK(id, qty, price)
+  for i = #BB, 1, -1 do local e = BB[i] if e[1] == id and e[2] == qty and e[3] == price then table.remove(BB, i) return end end
+end
+GetNumBuybackItems = function() return #BB end
+GetBuybackItemInfo = function(i) return "x", 1, BB[i][3], BB[i][2] end
+GetBuybackItemLink = function(i) return "|Hitem:" .. BB[i][1] .. "::|h" end
 BAG = { [1] = { 100, 6 }, [2] = { 5, 4 } }
 C_Container = {
   GetContainerNumSlots = function(bag) if bag == 0 then return 2 end return 0 end,
@@ -3383,10 +3485,10 @@ def test_vendor_buyback_repair_and_unrecorded_items():
     lua, ns, g = vendor_client()
     lua.execute("MONEY = MONEY - 5000")                            # repair: money only, down
     g.STUB.FireEvent("PLAYER_MONEY")
-    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250")
+    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250 SOLD(100, 1, 250)")
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert len(sells(ns)) == 1                                     # matched despite the repair before it
-    lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 250 BUYBACK = BUYBACK - 1")   # bought back
+    lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 250 BACK(100, 1, 250)")   # bought back
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert sells(ns) == [] and any("buyback" in l for l in log_lines(ns))
     lua.execute("BAG[2] = nil MONEY = MONEY + 0")                  # junk (vendor 0): not attributed
@@ -3565,17 +3667,37 @@ def test_post_advice_needs_the_item_still_selected():
 
 def test_vendor_buyback_only_undoes_the_matching_sale():
     lua, ns, g = vendor_client()                                   # 6 Thing bought, vendor 2s 50c each
-    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY + 1000 BUYBACK = 1")   # sold 4
+    lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
+    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY + 1000 SOLD(100, 4, 1000)")   # sold 4
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    assert [e.qty for e in sells(ns)] == [4]
-    lua.execute("BAG[1] = { 100, 3 } MONEY = MONEY - 250 BUYBACK = 0")   # bought 1 back: no 1-unit sale
+    lua.execute("BAG[1] = { 100, 1 } MONEY = MONEY + 250 SOLD(100, 1, 250)")     # sold 1
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    assert [e.qty for e in sells(ns)] == [4] and any("matches no sale this visit" in l for l in log_lines(ns))
-    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY + 250 BUYBACK = 1")   # sold 1
-    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    lua.execute("BAG[1] = { 100, 3 } MONEY = MONEY - 250 BUYBACK = 0")   # bought that 1 back
+    assert sorted(e.qty for e in sells(ns)) == [1, 4]
+    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY - 250 BACK(100, 1, 250)")     # bought that 1 back
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert [e.qty for e in sells(ns)] == [4]                       # the 4-unit sale is untouched
+    lua.execute("CLOCK = 10 BAG[1] = { 100, 3 } MONEY = MONEY - 250")             # a purchase at that price,
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # no entry left the buyback list
+    lua.execute("CLOCK = 20")
+    g.STUB.FireEvent("MERCHANT_UPDATE")
+    assert [e.qty for e in sells(ns)] == [4] and ns.db.ledger.vendorUnattributed == 1
+
+
+def test_vendor_money_first_buyback_and_repair_then_sale_pair():
+    lua, ns, g = vendor_client()
+    lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
+    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 500 SOLD(100, 2, 500)")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("CLOCK = 1 MONEY = MONEY - 500 BACK(100, 2, 500)")
+    g.STUB.FireEvent("PLAYER_MONEY")                               # money first ...
+    lua.execute("CLOCK = 1.5 BAG[1] = { 100, 6 }")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # ... then the bags
+    assert sells(ns) == []
+    lua.execute("CLOCK = 10 MONEY = MONEY - 900")
+    g.STUB.FireEvent("PLAYER_MONEY")                               # a repair ...
+    lua.execute("CLOCK = 10.5 BAG[1] = { 100, 5 } MONEY = MONEY + 250 SOLD(100, 1, 250)")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # ... then a sale within the window
+    assert [e.qty for e in sells(ns)] == [1] and sells(ns)[0].inferred
 
 
 def test_vendor_buyback_of_an_unrecorded_sale_leaves_the_ledger_alone():
@@ -3587,7 +3709,7 @@ def test_vendor_buyback_of_an_unrecorded_sale_leaves_the_ledger_alone():
     g.STUB.FireEvent("MERCHANT_SHOW")                              # new visit, item 101 never bought
     lua.execute("BAG[3] = { 101, 1 } MONEY = MONEY + 250")
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    lua.execute("BAG[3] = { 101, 2 } MONEY = MONEY - 250 BUYBACK = BUYBACK - 1")   # buy it back
+    lua.execute("BAG[3] = { 101, 2 } MONEY = MONEY - 250 BACK(101, 1, 250)")   # buy it back
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert [e.qty for e in sells(ns)] == [2]                       # the recorded sale of 100 is untouched
 
@@ -3595,15 +3717,15 @@ def test_vendor_buyback_of_an_unrecorded_sale_leaves_the_ledger_alone():
 def test_vendor_buyback_is_ambiguous_when_an_unrecorded_identical_sale_exists():
     lua, ns, g = vendor_client()
     lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
-    lua.execute("BAG[1] = nil MONEY = MONEY + 1500 BUYBACK = 1")   # sold all 6 bought: recorded
+    lua.execute("BAG[1] = nil MONEY = MONEY + 1500 SOLD(100, 6, 1500)")   # sold all 6 bought: recorded
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     lua.execute("BAG[1] = { 100, 6 }")
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")                          # 6 more from elsewhere (looted)
     lua.execute("CLOCK = 100")
-    lua.execute("BAG[1] = nil MONEY = MONEY + 1500 BUYBACK = 2")   # same sale again: no lots left
+    lua.execute("BAG[1] = nil MONEY = MONEY + 1500 SOLD(100, 6, 1500)")   # same sale again: no lots left
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert len(sells(ns)) == 1
-    lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 1500 BUYBACK = 1")   # one of them bought back
+    lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 1500 BACK(100, 6, 1500)")   # one of them bought back
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     assert len(sells(ns)) == 1 and ns.db.ledger.unresolvedVendor == 1
     assert any("which one is unknown" in l for l in log_lines(ns))
@@ -3612,7 +3734,7 @@ def test_vendor_buyback_is_ambiguous_when_an_unrecorded_identical_sale_exists():
 def test_vendor_ordinary_purchase_or_late_gold_is_never_a_sale_or_buyback():
     lua, ns, g = vendor_client()
     lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
-    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250 BUYBACK = 1")    # a real sale
+    lua.execute("BAG[1] = { 100, 5 } MONEY = MONEY + 250 SOLD(100, 1, 250)")    # a real sale
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     lua.execute("BAG[1] = { 100, 6 } MONEY = MONEY - 250")                 # a purchase at that price: list same
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
@@ -3638,11 +3760,11 @@ def test_vendor_unreadable_bags_attribute_nothing():
 
 def test_vendor_bags_first_buyback_waits_for_its_money():
     lua, ns, g = vendor_client()
-    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 500 BUYBACK = 1")
+    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 500 SOLD(100, 2, 500)")
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")
     lua.execute("BAG[1] = { 100, 6 }")
     g.STUB.FireEvent("BAG_UPDATE_DELAYED")                                  # bags first
-    lua.execute("MONEY = MONEY - 500 BUYBACK = 0")
+    lua.execute("MONEY = MONEY - 500 BACK(100, 2, 500)")
     g.STUB.FireEvent("PLAYER_MONEY")
     assert sells(ns) == [] and ns.db.ledger.events[ len(list(ns.db.ledger.events.values())) ].void == "bought back"
 

@@ -602,6 +602,16 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be attributed (see "
                 .. "/fireforever debug log); they are left out, not guessed.", open)
         end
+        if r.inferredSales > 0 or r.inferredDeposits > 0 then
+            notes[#notes + 1] = string.format("Estimated, not confirmed by the game: %d vendor sales (%s profit) "
+                .. "and %s deposits, worked out from bag and money changes.", r.inferredSales,
+                money(r.inferredProfit), money(r.inferredDeposits))
+        end
+        local skippedVendor = tonumber(L.vendorUnattributed) or 0
+        if skippedVendor > 0 then
+            notes[#notes + 1] = string.format("%d merchant changes could not be read or paired and were left out.",
+                skippedVendor)
+        end
         notes[#notes + 1] = "Sales match your AH purchases of the same item first in, first out."
         lines[3]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)

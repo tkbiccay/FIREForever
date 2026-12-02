@@ -415,11 +415,12 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 
 ## 24. Ledger evidence (v0.21.0)
 
-1. Merchant: `/dump GetNumBuybackItems()` before and after selling one item, then after buying it back.
-   Expected: a number that rises by 1 on the sale and falls by 1 on the buyback. Then sell a vendor flip and buy it
-   back: the log says `vendor: buyback of N x <item>: its sale voided` and Reports lists the row as Void.
-   If instead `half a change got no other half` appears, paste the debug log lines around it.
-2. Mailbox: `/dump GetInboxNumItems()` with the mailbox open. Expected: two numbers (shown, total). Then take the
+1. Merchant: sell one item, then `/dump GetNumBuybackItems(), GetBuybackItemInfo(1), GetBuybackItemLink(1)`.
+   Expected (0.23.0+): the count, then name, texture, price (total for the stack), quantity, and an item link.
+   Then sell a vendor flip and buy it back: the log says `vendor: sold ... (inferred)`, then `vendor: buyback of
+   N x <item>: its sale voided`, and Reports lists the row as Void. Paste any `got no other half` line.
+2. Mailbox: `/dump GetInboxNumItems(), UnitGUID("player")` with the mailbox open. Expected: two numbers (shown,
+   total) and a GUID like `Player-...`. Then take the
    gold from one AH sale mail. The log must not show a new ledger entry for it on the next update, and when an
    identical sale arrives later it is recorded (`mail: 1 new ledger entries`).
 3. Post two auctions more than 3 seconds apart: two `deposit: X paid` lines. Post two within one second: either
