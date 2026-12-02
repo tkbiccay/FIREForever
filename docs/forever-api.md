@@ -127,3 +127,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetNumBuybackItems()` returns the merchant buyback list length (rises on a sale, falls on a buyback); `MERCHANT_UPDATE` fires when it changes. Buybacks are only voided when it falls. | Unverified | 2026-12-02 | 24 |
 | `GetInboxNumItems()` returns `shown, total`; equal values mean the whole inbox is loaded. Mail identity only drops an id after such a read. | Unverified | 2026-12-02 | 24 |
 | `MAIL_SHOW` / `MAIL_CLOSED` fire on opening and closing the mailbox. | Unverified | 2026-12-02 | 24 |
+| `C_TradeSkillUI.GetRecipeSchematic(id, false)` gives `outputItemID`, `quantityMin`, and `reagentSlotSchematics` with `quantityRequired`, `reagentType` (Basic for normal reagents), `required` and `reagents[].itemID`. Missing values make a recipe unpriced. | Unverified | 2026-12-02 | 25 |
