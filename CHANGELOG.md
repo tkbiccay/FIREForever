@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Docs: roadmap and design expanded to every income source in one opportunity model (stage 2, after P0);
+  docs/ADDONS.md reviews other Forever addons: Auctionator required, ForeverDB and Gathercraft optional.
+
 ## 0.22.0 - 2026-12-02
 
 - Professions tab: every remembered recipe with a profitable outcome, reagents at the cheaper of AH and
