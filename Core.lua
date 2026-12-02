@@ -211,6 +211,10 @@ function ns.Migrate(db)
     if type(db.gold) ~= "table" then db.gold = {} end
     ns.LoadKeep(db)
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
+        if db.ledger ~= nil then -- damaged: kept aside for inspection, never silently lost
+            db.ledgerDamaged = db.ledger
+            ns.Log("SavedVariables: ledger damaged, kept as ledgerDamaged and started a new one")
+        end
         db.ledger = { events = {}, ids = {} }
     end
     if type(db.ui) ~= "table" or type(db.ui.w) ~= "number" or type(db.ui.h) ~= "number" then db.ui = nil end

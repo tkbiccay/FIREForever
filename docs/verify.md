@@ -385,15 +385,15 @@ Full restart (new file). After login (no AH needed):
 1. Buy a vendor flip on the AH and collect it from the mail (it is in the ledger as a purchase).
 2. Sell it to a merchant. `/fireforever debug log` shows `vendor: sold N x <item> for X: recorded`, and Reports
    shows the sale with its profit (vendor price minus what you paid).
-3. Buy it back from the merchant's buyback tab: the log says `buyback ... sale removed`.
+3. Buy it back from the merchant's buyback tab: the log says `buyback ... sale voided` (0.21.0+; see check 24).
 4. Selling something you did not buy on the AH logs `no recorded purchase: not in the ledger`. Repairing at
    the merchant first must not stop step 2 from being recorded. Report any `change not recorded (...)` line.
 
 ## 22. Deposits (v0.14.0)
 
 `/reload`. Post one cheap auction (Sell click, set price, Post). `/fireforever debug log` shows
-`deposit: X paid for a new auction` with the deposit the AH showed. Reports: "Deposits lost or on open
-auctions" rises by X. When it sells, the sale invoice refunds it (the line drops by X); if it expires, it stays.
+`deposit: auction created (id N)` (report N: the event payload) and, about 2 seconds later,
+`deposit: X paid for a new auction` with the deposit the AH showed. Reports (0.21.0+): "Deposits paid" rises by X. When it sells, the sale invoice refunds it (the line drops by X); if it expires, it stays.
 Report if no `deposit:` line appears (the money/event order on Forever is unverified).
 
 Result 2026-12-01 (v0.14.1): a scan with Auctionator's history gave relist deals with 6-10 days of median data
@@ -410,3 +410,15 @@ Broad Claymore for 31s 25c: recorded` and 7 more; an item never bought on the AH
 profit per craft; hover lists reagents with price and source (AH or merchant). `/fireforever debug log`:
 `crafts: remembered N recipes of <profession>`. With the AH open, click a Craft row: Auctionator searches the AH
 reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's "Profit if sold to vendor").
+
+## 24. Ledger evidence (v0.21.0)
+
+1. Merchant: `/dump GetNumBuybackItems()` before and after selling one item, then after buying it back.
+   Expected: a number that rises by 1 on the sale and falls by 1 on the buyback. Then sell a vendor flip and buy it
+   back: the log says `vendor: buyback of N x <item>: its sale voided` and Reports lists the row as Void.
+   If instead `half a change got no other half` appears, paste the debug log lines around it.
+2. Mailbox: `/dump GetInboxNumItems()` with the mailbox open. Expected: two numbers (shown, total). Then take the
+   gold from one AH sale mail. The log must not show a new ledger entry for it on the next update, and when an
+   identical sale arrives later it is recorded (`mail: 1 new ledger entries`).
+3. Post two auctions more than 3 seconds apart: two `deposit: X paid` lines. Post two within one second: either
+   two `deposit:` lines or one `deposit unknown: 2 auctions created, N money drops` (never a wrong amount).

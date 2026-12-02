@@ -65,6 +65,29 @@ function Bags.Get()
     return list
 end
 
+-- Item counts across the bags for money matching: { [itemID] = count }, or nil if any slot could not be read
+-- exactly (financial evidence is all or nothing; Get's display defaults are not used here).
+function Bags.Counts()
+    if not (fn(C_Container, "GetContainerNumSlots") and fn(C_Container, "GetContainerItemID")
+        and fn(C_Container, "GetContainerItemInfo")) then return nil end
+    local c = {}
+    for bag = 0, Bags.BAGS do
+        local ok, slots = pcall(C_Container.GetContainerNumSlots, bag)
+        if not ok or type(slots) ~= "number" then return nil end
+        for slot = 1, slots do
+            local okID, id = pcall(C_Container.GetContainerItemID, bag, slot)
+            if not okID or (id ~= nil and type(id) ~= "number") then return nil end
+            if id then
+                local okI, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+                local n = okI and type(info) == "table" and tonumber(info.stackCount)
+                if not n or n < 1 or n ~= math.floor(n) then return nil end
+                c[id] = (c[id] or 0) + n
+            end
+        end
+    end
+    return c
+end
+
 -- Rows for the Sell view: where to sell each item and for how much, biggest total first.
 -- Also returns { count, reasons = { why = n } } for items left out because they have no price, and the
 -- same for items never offered (Deals.Guard "keep"). Guarded "review" items stay in the rows with

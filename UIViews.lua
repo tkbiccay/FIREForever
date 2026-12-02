@@ -526,23 +526,43 @@ views.Reports = function(content)
         lines[1]:SetText(string.format("Realised profit %s%s   |   ROI %s   |   %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
-        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits not yet refunded %s.  "
-            .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.netDeposits),
-            r.buys, money(r.spent)))
-        lines[3]:SetText((r.unknownUnits > 0 and string.format("Sales with no recorded purchase: %d units, %s "
-            .. "proceeds (not profit). ", r.unknownUnits, money(r.unknownProceeds)) or "")
-            .. "Sales are matched to your AH purchases first in, first out, so farmed or crafted stock of "
-            .. "the same item counts against them. Deposits count until their sale refunds them.")
+        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits paid %s, refunded %s.  "
+            .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.depositsPaid),
+            money(r.depositsRefunded), r.buys, money(r.spent)))
+        local notes = {}
+        if r.incomplete then notes[#notes + 1] = "Oldest history is summarised: this period may be incomplete." end
+        if r.unknownUnits > 0 then
+            notes[#notes + 1] = string.format("No recorded purchase or identity for %d units sold: %s proceeds "
+                .. "(not profit).", r.unknownUnits, money(r.unknownProceeds))
+        end
+        if r.unresolvedSales > 0 then
+            notes[#notes + 1] = string.format("%d sales with an unknown AH cut (not profit).", r.unresolvedSales)
+        end
+        if r.depositsHeld + r.depositsLost + r.unmatchedRefunds > 0 then
+            notes[#notes + 1] = string.format("Deposits est.: %s on recent posts, %s likely lost; %s refunds from "
+                .. "untracked posts (not a gain).", money(r.depositsHeld), money(r.depositsLost),
+                money(r.unmatchedRefunds))
+        end
+        local L = ns.db.ledger
+        local open = (tonumber(L.unresolvedDeposits) or 0) + (tonumber(L.unresolvedVendor) or 0)
+        if open > 0 then
+            notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be attributed (see "
+                .. "/fireforever debug log); they are left out, not guessed.", open)
+        end
+        notes[#notes + 1] = "Sales match your AH purchases of the same item first in, first out."
+        lines[3]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
-            row.cells[2]:SetText(e.kind == "buy" and "Buy" or e.kind == "deposit" and "Deposit" or "Sale")
-            color(row.cells[2], e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad or C.dim)
+            row.cells[2]:SetText(e.void and "Void" or e.kind == "buy" and "Buy" or e.kind == "deposit" and "Deposit"
+                or "Sale")
+            color(row.cells[2], e.void and C.dim or e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad
+                or C.dim)
             row.cells[3]:SetText(e.qty)
-            local amount = e.kind == "sell" and (e.gross - e.fee) or e.gross
+            local amount = e.kind == "sell" and e.fee and (e.gross - e.fee) or e.gross
             row.cells[4]:SetText((e.kind == "deposit" and "-" or "") .. money(amount))
             row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
-            row.tip = e.kind == "sell" and string.format("Sold for %s, AH cut %s.", money(e.gross), money(e.fee))
-                or nil
+            row.tip = e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
+                "Sold for %s, AH cut %s.", money(e.gross), e.fee and money(e.fee) or "unknown") or nil
         end, "No AH purchases or sales recorded yet. Open your mailbox after AH activity: "
             .. "FIREForever reads the invoices.")
     end
