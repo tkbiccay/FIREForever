@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-02
+
+- Craft plan respects limited merchant stock: each merchant visit records limited slots (units = packs x pack
+  size; unlimited slots clear it), and the plan's merchant fallback for a reagent is capped at the last count
+  seen (sold out: AH listings only). Ledger: one consistent order for same-second non-buy events (review of #58).
+
 - Docs: roadmap and design expanded to every income source in one opportunity model (stage 2, after P0);
   docs/ADDONS.md reviews the owner's installed addons and saved data: only Auctionator is used in game, the others
   were references; their useful data is kept in tools/data (with credits); deposit formula lead for check 22.

@@ -2203,6 +2203,29 @@ C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
     assert len(list(ns.Crafts.Plans(100000).values())) == 0
 
 
+def test_craft_plan_respects_limited_merchant_stock():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + """
+Auctionator.API.v1.GetVendorPriceByItemID = function(_, id) if id == 501 then return 30 end end
+C_AuctionHouse = C_AuctionHouse or {}
+C_AuctionHouse.GetNumCommoditySearchResults = function() return 1 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function() return { unitPrice = 70, quantity = 9, numOwnerItems = 0 } end
+C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
+""")
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.Merchant.NoteStock(501, 2, 3, False)                 # 3 packs of 2: 6 units at 30, then the AH at 70
+    ns.Crafts.Rows()
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    stew = [p for p in ns.Crafts.Plans(100000).values() if p.key == "craft:1"][0]
+    assert [(l.unit, l.qty) for l in stew.lots.values()] == [(90, 2), (210, 3)]
+    ns.Merchant.NoteStock(501, 2, -1, False)                # unlimited again
+    assert ns.Merchant.Stock(501) is None
+    ns.Merchant.NoteStock(501, 1, 0, False)                 # sold out: AH listings only
+    stew = [p for p in ns.Crafts.Plans(100000).values() if p.key == "craft:1"][0]
+    assert [(l.unit, l.qty) for l in stew.lots.values()] == [(210, 3)]
+
+
 def test_craft_ah_outcome_is_an_estimate_shown_never_funded():
     lua, ns = ui_client()
     lua.execute(CRAFT)

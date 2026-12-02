@@ -435,3 +435,7 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
    counts it as guaranteed. Buy one craft's reagents: the plan clears until the listings are read again.
 4. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
    `needs a special reagent` or `output quantity unknown` for a recipe that has neither.
+
+Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then
+`/dump FIREForeverDB.merchantStock` lists it with `units` = packs x pack size.
+With the AH open, a craft using it plans no more merchant units than that.
