@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-02
+
+Financial correctness (P0, from the independent ledger review on #56). Saved data is migrated additively.
+- One identity reducer for every report: sales match purchases of the same itemID; a name-only invoice takes the
+  one itemID recorded for that name, never a guess when there are several. Same-second ties keep record order.
+- Unknown AH cut stays unknown: the sale is unresolved and never counted as profit (it was assumed zero).
+- Deposits are cash: paid when posting, refunded when the sale invoice arrives, and a refund only counts against
+  deposits paid within 28 h before it; extra refunds (posts from before tracking) are reported, never a gain.
+  Reports shows paid, refunded, held on recent posts and likely lost; periods add up to all time.
+- Deposit pairing waits until a burst of posts and money drops has been quiet for 2 s, only at the AH; a purchase
+  next to it or unequal counts make it unresolved (logged and counted), never a booked amount.
+- Mail identity per character: an identical sale arriving after the first was collected is recorded; an inbox
+  still loading never makes old mail look new; ids from older versions are kept (no re-import).
+- Vendor sales: strict bag reads (any unreadable slot: nothing attributed); half a change expires after 2 s; a
+  buyback needs the buyback list to shrink and voids (keeps) the matching sale; an ambiguous buyback changes
+  nothing and is counted. New vendor ids use a distinct prefix.
+- Ledger cap: the oldest events fold into a checkpoint that keeps open lots and outstanding deposits; reports
+  reaching before it say they may be incomplete. A damaged saved ledger is kept as ledgerDamaged, not wiped.
+- In-game check 24 added.
+
 ## 0.20.2 - 2026-12-02
 
 - Fix (ledger): a merchant buyback undid the newest recorded vendor sale of that item whatever its size, so
