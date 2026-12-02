@@ -87,9 +87,10 @@ Maximum gold, minimum intervention, measurable performance. The player's whole j
   public API, plus (owner decision 2026-12-01) read-only access to `AUCTIONATOR_PRICE_DATABASE[realm]` (AtrDB.lua):
   type-checked, never written, feature off with a clear message if the format changes.
   MIT code (for example KorwinEconomy) may be reused: keep its copyright notice and credit it in README.
-- GPL-3 sources may be read and reused with credit: ForeverDB (optional, LoadOnDemand world data, read-only) and
-  Gathercraft (delegate routes and maps to it; its name and logo are not ours). Also ARR, never copied:
-  Blackthornes Farmer, Coinpurse, GatherMate2. Review list and install advice: docs/ADDONS.md.
+- GPL-3 data may be used offline with credit: ForeverDB.net's addon data (keep its "-- Data: ForeverDB.net" line,
+  credit "Data from ForeverDB.net (https://foreverdb.net)") and the forever-db GitHub release. Gathercraft: delegate
+  routes and maps to it. Syndicator: public API only. Also ARR, never copied: Blackthornes, Coinpurse, GatherMate2,
+  ItemTree, Scrap. Review and install advice: docs/ADDONS.md.
 - `.gitignore` must cover `WTF/`, any SavedVariables exports, `*.zip`, `.env`. Saved files hold character names and prices.
 - Never commit tokens, API keys or account names. Review `git diff --staged` before every push.
 - Only the addon files are deployed to the game folder: not `tests/`, `docs/`, `tools/` or `.github/`.

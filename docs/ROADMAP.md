@@ -33,7 +33,8 @@ Open in stage 1:
 1. Independent review of #58 and #59; in-game checks 15-18, 20, 22-25 (16 first).
 2. Crafting in the ledger: reagents consumed and the output's cost basis, so craft profit is realised profit.
 3. Merchant stock limits and pack sizes in reagent sourcing.
-4. Deposit cost in relist and craft -> AH estimates (formula from check 22).
+4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
+   20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
 5. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
    active minute.
 
@@ -42,7 +43,8 @@ Open in stage 1:
 One list of opportunities, ranked by expected net gold per active minute with certainty first (DESIGN.md). The
 Overview's "Next action" becomes its top row; the existing tabs stay the place to act.
 
-Income sources, by certainty. Data: A = Auctionator, F = ForeverDB, C = client API, L = our ledger.
+Income sources, by certainty. Data: A = Auctionator, F = forever-db / ForeverDB.net data offline (docs/ADDONS.md),
+C = client API, L = our ledger.
 
 | Source | Certainty | Data | Status |
 |---|---|---|---|
@@ -63,6 +65,8 @@ Income sources, by certainty. Data: A = Auctionator, F = ForeverDB, C = client A
 | Lockboxes, clams, pickpocketing (Rogue) | random | F, C | [ ] |
 | Dungeon solo farms | random | F (`ind`, `dng`, `drop`) | [parked] until a character can solo |
 | Seasonal and holiday goods | market | F (`hol`), A history | [ ] |
+| Merchant's Favor and Waylaid Crates: fill crates at the cheapest material cost, buy what Favor vendors sell under its value | sure (vendor) or market | ForeverDB.net Favor data, A | [ ] |
+| Alt and bank stock as capital: what to sell, what not to buy again | sure / market | Syndicator API | [ ] |
 
 More ideas, parked until their data is verified: reagent restock for other crafters (sell what crafters buy before
 raids), buying underpriced recipes to learn or resell, BoE world drops to DE or AH, cross-faction-free pricing
@@ -71,6 +75,7 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 ## Stage 3: learning and optimisation
 
 - Learn from the ledger: time to sell and hit rate per item tune the relist target and the risk discount.
+- Market depth from ForeverDB.net's daily Blizzard market data (sales per day per house) for the liquidity gate.
 - Offline modelling in tools/ (Python): replay Auctionator history and ForeverDB data, fit risk discounts and
   per-zone farm values, ship the results as a small data file. The game only looks up numbers.
 - Capital allocation across all sources by expected gold per active minute under a risk budget.

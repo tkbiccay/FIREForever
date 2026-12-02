@@ -128,3 +128,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetInboxNumItems()` returns `shown, total`; equal values mean the whole inbox is loaded. Mail identity only drops an id after such a read. | Unverified | 2026-12-02 | 24 |
 | `MAIL_SHOW` / `MAIL_CLOSED` fire on opening and closing the mailbox. | Unverified | 2026-12-02 | 24 |
 | `C_TradeSkillUI.GetRecipeSchematic(id, false)` gives `outputItemID`, `quantityMin`, and `reagentSlotSchematics` with `quantityRequired`, `reagentType` (Basic for normal reagents), `required` and `reagents[].itemID`. Missing values make a recipe unpriced. | Unverified | 2026-12-02 | 25 |
+| AH deposit for 2 hours = 20% of the vendor sell price per unit (36 of 41 items in the owner's Blackthornes Tradeskills recordings; 5 differ, cause unknown). 8 and 24 hour factors unknown. | Unverified | 2026-12-02 | 22 |

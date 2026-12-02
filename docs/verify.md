@@ -395,6 +395,8 @@ Full restart (new file). After login (no AH needed):
 `deposit: auction created (id N)` (report N: the event payload) and, about 2 seconds later,
 `deposit: X paid for a new auction` with the deposit the AH showed. Reports (0.21.0+): "Deposits paid" rises by X. When it sells, the sale invoice refunds it (the line drops by X); if it expires, it stays.
 Report if no `deposit:` line appears (the money/event order on Forever is unverified).
+Also post one stack each for 2, 8 and 24 hours and note the deposit the AH shows. Expected for 2 hours (lead from
+recorded data): 20% of the item's vendor price per unit, times the stack size.
 
 Result 2026-12-01 (v0.14.1): a scan with Auctionator's history gave relist deals with 6-10 days of median data
 (check 19 history merge works) but ~130 chat lines, mostly suffix gear priced as one item. Fixed in 0.14.2.

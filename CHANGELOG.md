@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Docs: roadmap and design expanded to every income source in one opportunity model (stage 2, after P0);
-  docs/ADDONS.md reviews other Forever addons: Auctionator required, ForeverDB and Gathercraft optional.
+  docs/ADDONS.md reviews the owner's installed addons and saved data: Auctionator required; Syndicator API and
+  Gathercraft optional; ForeverDB.net and forever-db data used offline with credits; deposit formula lead.
 
 ## 0.22.0 - 2026-12-02
 
