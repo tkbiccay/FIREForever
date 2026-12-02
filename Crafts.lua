@@ -98,7 +98,8 @@ function Crafts.Analyze(id)
     local sell = ns.Prices.Vendor(out)
     if not sell then return nil, "output has no vendor price" end
     local cost, reagents = 0, {}
-    local basic = rawget(_G, "Enum") and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 0
+    local E = rawget(_G, "Enum")
+    local basic = type(E) == "table" and E.CraftingReagentType and E.CraftingReagentType.Basic or 0
     for _, slot in ipairs(type(s.reagentSlotSchematics) == "table" and s.reagentSlotSchematics or {}) do
         local need = tonumber(slot.quantityRequired) or 0
         if need > 0 and type(slot.reagents) == "table" and (slot.reagentType == nil or slot.reagentType == basic) then
