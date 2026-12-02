@@ -30,8 +30,8 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
   Going over needs a reason in the PR.
 - No minimap button, localisation or options UI until there is a real need.
 - No abstraction until its second use. No setting for a thing with one sensible value.
-- A feature must be expected to find or save gold. Phase 3 and 4 only get built if Phase 2
-  results show the need.
+- A feature must be expected to find or save gold; vendor-backed (P0) before market-risk (P1) work, as in
+  docs/ROADMAP.md.
 - Delete code that no feature uses.
 
 ## Adding a feature
