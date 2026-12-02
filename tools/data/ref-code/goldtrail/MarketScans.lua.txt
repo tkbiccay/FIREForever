@@ -1,0 +1,507 @@
+local ADDON, addon = ...
+
+-- Auctionator's public price API has no market argument or provenance. Never
+-- label that unscoped pool as faction/neutral. Observe the client's returned
+-- results while a scanner (Auctionator or TSM) is enabled instead; no queries or
+-- private DB reads.
+local active, activeKey, activePool, scanTime, visit = nil, nil, nil, nil, {}
+-- Listings counted per item, kept as the most seen by any one pass, so a list read twice
+-- is not counted twice. Feeds the daily price history in Smart.lua.
+local visitQty = {}
+local neutralNPCs = { [8661]=true, [9857]=true, [9858]=true, [15677]=true, [15681]=true }
+local citySides = {
+    [1453]="alliance",[1455]="alliance",[1457]="alliance",
+    [84]="alliance",[87]="alliance",[89]="alliance",
+    [1454]="horde",[1456]="horde",[1458]="horde",
+    [85]="horde",[88]="horde",[90]="horde",
+}
+local function call(fn,...)
+    if type(fn)~="function" then return end
+    local ok,a,b=pcall(fn,...)
+    if ok then return a,b end
+end
+local function finite(n)
+    return addon.readable(n,"number") and n==n and math.abs(n)<math.huge
+end
+local function parse(market)
+    if not addon.readable(market,"string") then return end
+    local s=market:lower():gsub("[^%a]","")
+    local faction=s:find("alliance",1,true) and "alliance" or s:find("horde",1,true) and "horde"
+        or (s:find("neutral",1,true) or s:find("blackwater",1,true)) and "neutral"
+    local region=s:sub(-2)
+    local rule=s:find("rppvp",1,true) and "rppvp" or s:find("pvp",1,true) and "pvp"
+        or s:find("normal",1,true) and "normal" or s:find("rp",1,true) and "rp"
+    if rule and faction and (region=="eu" or region=="us") then return rule,faction,region end
+end
+function addon.playerPriceMarket(side)
+    local snapshot=addon.priceSnapshot or {}
+    local rule,_,region=parse(snapshot.id)
+    rule,region=rule or "normal",region or (call(GetCurrentRegion)==3 and "eu" or "us")
+    -- Snapshot RP approximations must not merge real scan records.
+    local ledger=rawget(_G,"AHledgerAPI")
+    local hint=type(ledger)=="table" and call(ledger.GetMarket)
+    local exact,_,hintRegion=parse(hint)
+    if exact and hintRegion==region and (exact=="rp" or exact=="rppvp")
+        and not (GoldTrailDB and GoldTrailDB.settings and GoldTrailDB.settings.market) then rule=exact end
+    local realm=((call(GetRealmName) or "") .. " " .. (call(GetNormalizedRealmName) or "")):lower():gsub("[%s%-_]","")
+    if realm:find("rppvp",1,true) then rule="rppvp"
+    elseif (call(GetRealmName) or ""):lower()=="rp" or realm:find("roleplay",1,true) then rule="rp" end
+    local faction=call(UnitFactionGroup,"player")
+    if faction~="Alliance" and faction~="Horde" then return end
+    faction=side or faction:lower()
+    return ("forever.%s.%s.%s"):format(rule,faction,region),rule,faction,region
+end
+function addon.marketMatchesPlayer(market,factionOnly)
+    local rule,faction,region=parse(market)
+    local _,ownRule,ownFaction,ownRegion=addon.playerPriceMarket()
+    return faction~=nil and faction==ownFaction and (factionOnly or (rule==ownRule and region==ownRegion))
+end
+local function label(side)
+    local _,rule,faction,region=addon.playerPriceMarket(side)
+    if not rule then return "Faction market unknown" end
+    local rules={normal="Normal",pvp="PvP",rp="RP",rppvp="RP-PvP"}
+    return ("%s %s %s"):format(rules[rule],faction=="neutral" and "Neutral" or faction=="alliance" and "Alliance" or "Horde",region:upper())
+end
+function addon.factionPriceLabel(estimate)
+    if estimate and estimate.value and #estimate.targets==0 then
+        return "Published loot estimate · not repriced for your faction"
+    end
+    return label() .. " · faction AH · after 5% cut"
+end
+local function records(side,create)
+    local key=addon.playerPriceMarket(side)
+    if not key or type(GoldTrailAccountDB)~="table" then return end
+    if create then GoldTrailAccountDB.marketScans=GoldTrailAccountDB.marketScans or {} end
+    local pools=GoldTrailAccountDB.marketScans
+    if type(pools)~="table" then return end
+    if create and type(pools[key])~="table" then pools[key]={} end
+    return pools[key]
+end
+local function linkKey(link)
+    if addon.readable(link,"string") then return link:match("item:[%d:%-]+") end
+end
+-- A scanned price far above what an item usually costs is a misread or one stray listing:
+-- an Elemental Earth read at 20g where it sells for 30s turned a 3g/hr farm into 190g/hr.
+-- "Usually" is the median of the shipped AHledger tables for every market and your own
+-- scans of your other markets. Such a scan is set aside, and the price falls back to
+-- AHledger or the shipped table, until a rescan reads a believable price.
+local SUSPECT_FACTOR=5
+local function usualPrice(id,key)
+    local refs={}
+    for _,market in ipairs(addon.priceMarketIds or {}) do
+        local shipped=addon.loadPriceMarket and addon.loadPriceMarket(market)
+        local amount=shipped and shipped.prices and shipped.prices[id]
+        if finite(amount) and amount>0 then refs[#refs+1]=amount end
+    end
+    local pools=type(GoldTrailAccountDB)=="table" and GoldTrailAccountDB.marketScans
+    if type(pools)=="table" then
+        for other,pool in pairs(pools) do
+            local entry=other~=key and type(pool)=="table" and pool[id]
+            if type(entry)=="table" and finite(entry.amount) and entry.amount>0 then refs[#refs+1]=entry.amount end
+        end
+    end
+    if #refs==0 then return end
+    table.sort(refs)
+    -- With only a scan of one other market to go on, thin markets (gear, rare patterns)
+    -- can honestly differ several times over, so the bar is higher.
+    return (refs[math.floor((#refs+1)/2)]+refs[math.ceil((#refs+1)/2)])/2,
+        #refs>=3 and SUSPECT_FACTOR or SUSPECT_FACTOR*2
+end
+addon.suspectScans={}
+function addon.suspectScan(id) return addon.suspectScans[id] end
+function addon.usualPrice(id,key) return (usualPrice(id,key)) end
+-- The usual price when amount (copper, scanned in market key) is too far above it.
+function addon.scanLooksWrong(id,amount,key)
+    if not finite(amount) then return end
+    local usual,factor=usualPrice(id,key)
+    if usual and amount>usual*factor then return usual end
+end
+local function scannedPrice(id,side,link)
+    local pool=records(side)
+    local key=linkKey(link)
+    local entry=type(pool)=="table" and (key and pool["link:" .. key] or pool[id])
+    if not entry and type(pool)=="table" then entry=pool[id] end
+    if type(entry)~="table" or not finite(entry.amount) or entry.amount<=0 or not finite(entry.updated) then return end
+    if entry==pool[id] then
+        local usual=addon.scanLooksWrong(id,entry.amount,addon.playerPriceMarket(side))
+        if usual then
+            addon.suspectScans[id]={amount=entry.amount,usual=usual,updated=entry.updated}
+            return
+        end
+        addon.suspectScans[id]=nil
+    end
+    return {source="AH",net=entry.amount*(side=="neutral" and 0.85 or 0.95),
+        market=label(side),marketID=addon.playerPriceMarket(side),updated=entry.updated,soldComparable=false}
+end
+function addon.factionScanPrice(id,link) return scannedPrice(id,nil,link) end
+function addon.neutralItemPrice(id,prices)
+    if not prices[id] then prices[id]=scannedPrice(id,"neutral") or {} end
+    return prices[id]
+end
+function addon.neutralGuideEstimate(guide)
+    local result=addon.getGuideEstimate(guide,{_neutral=true})
+    if not result.typical then return end
+    local coverage=addon.priceCoverage(result)
+    result.scanned,result.total=coverage.priced,coverage.total
+    result.oldest=coverage.scanOldest and ((call(time) or 0)-coverage.scanOldest) or nil
+    result.coverage=coverage
+    result.partial=coverage.partial
+    result.market=label("neutral")
+    return result
+end
+function addon.neutralEstimateNote(result)
+    local age=finite(result.oldest) and finite(call(time)) and math.max(0,call(time)-result.oldest)
+    local aged=age and addon.describeAge and addon.describeAge(age,result.coverage and result.coverage.scanDayPrecision)
+    return ("%s · after 15%% cut · %d/%d %s%s%s%s"):format(result.market,result.scanned,result.total,
+        "modeled loot types priced",
+        aged and (" · oldest scan " .. aged) or " · scan age unknown",
+        result.partial and ". Unscanned drops and fixed loot values excluded." or ". Same modeled farming pace.",
+        result.planning and " Trunk contents remain historical/assumed; unknown buff rewards excluded." or "")
+end
+
+local function identifyHouse()
+    local guid=call(UnitGUID,"npc")
+    local id=addon.readable(guid,"string") and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+    if neutralNPCs[id] then return "neutral" end
+    local side=call(UnitFactionGroup,"npc")
+    if side=="Alliance" or side=="Horde" then return side:lower() end
+    local map= C_Map and call(C_Map.GetBestMapForUnit,"player")
+    for _=1,5 do
+        if citySides[map] then return citySides[map] end
+        local info=C_Map and call(C_Map.GetMapInfo,map)
+        map=type(info)=="table" and info.parentMapID
+        if not map or map==0 then break end
+    end
+    -- Legacy clients expose the deposit rate: 5 faction / 25 neutral (not cut).
+    local rate=call(GetAuctionHouseDepositRate)
+    if rate==25 then return "neutral" end
+    if rate==5 then
+        local own=call(UnitFactionGroup,"player")
+        if own=="Alliance" or own=="Horde" then return own:lower() end
+    end
+    -- Unknown is intentionally not treated as the player's faction.
+end
+-- Every listed item is kept by item id, so any character on the account can price it.
+-- The per-link copy (exact suffix/variant) is kept only for "wanted" items: random-suffix
+-- gear gives one link per variant, and saving all of them is what bloated
+-- GoldTrailAccountDB before. A full scan is worked through in slices (see step), because
+-- walking every row in one event handler can trip the client's script-time limit.
+-- Wanted: guide targets and yields, trunk contents, processing products, anything looted
+-- on a run (current, saved or lifetime), and what is in your bags now (mail valuation).
+local CHUNK=1000
+local wanted,pruned={},{}
+local queue,job,scheduled,generation,dirty={},nil,false,0,false
+local function addIds(set,items)
+    if type(items)~="table" then return end
+    for id in pairs(items) do if type(id)=="number" then set[id]=true end end
+end
+local function buildWanted()
+    local set={}
+    for _,guide in ipairs(addon.guides or {}) do
+        for _,target in ipairs(guide.targets or {}) do
+            if type(target)=="table" and type(target[1])=="number" then set[target[1]]=true end
+        end
+        addIds(set,guide.yield)
+    end
+    for _,model in pairs(addon.fishingContainerModels or {}) do addIds(set,model.items) end
+    for id,conversion in pairs(addon.conversions or {}) do
+        set[id]=true
+        if type(conversion)=="table" and type(conversion[1])=="number" then set[conversion[1]]=true end
+    end
+    local account=type(GoldTrailAccountDB)=="table" and GoldTrailAccountDB
+    if account and type(account.lifetime)=="table" then addIds(set,account.lifetime.items) end
+    if account and type(account.runs)=="table" then
+        for _,run in ipairs(account.runs) do if type(run)=="table" then addIds(set,run.items) end end
+    end
+    if type(GoldTrailDB)=="table" and type(GoldTrailDB.farms)=="table" then
+        for _,farm in pairs(GoldTrailDB.farms) do if type(farm)=="table" then addIds(set,farm.items) end end
+    end
+    if addon.liveRunItems then addIds(set,addon.liveRunItems()) end
+    local container=rawget(_G,"C_Container")
+    local slots=container and container.GetContainerNumSlots or rawget(_G,"GetContainerNumSlots")
+    local itemID=container and container.GetContainerItemID or rawget(_G,"GetContainerItemID")
+    for _,bag in ipairs(addon.carriedBags()) do
+        local size=call(slots,bag)
+        for slot=1,finite(size) and math.min(size,64) or 0 do
+            local id=call(itemID,bag,slot)
+            if finite(id) then set[id]=true end
+        end
+    end
+    return set
+end
+-- Once per pool per session, drop entries that are neither wanted nor scanned in the last
+-- three days, so items that left the auction house do not pile up forever. Pools are shared
+-- by every character on the account and "wanted" is built from this character's bags, which
+-- is why recent entries are kept even when unwanted here. A week kept about 20,000 entries
+-- after daily full scans, most of the 1.5 MB account file.
+local KEEP_RECENT=3*24*60*60
+local function prunePools()
+    local pools=type(GoldTrailAccountDB)=="table" and GoldTrailAccountDB.marketScans
+    if type(pools)~="table" then return end
+    local now=call(time)
+    local cutoff=finite(now) and now-KEEP_RECENT
+    for name,pool in pairs(pools) do
+        if not pruned[name] and type(pool)=="table" then
+            pruned[name]=true
+            for entry,record in pairs(pool) do
+                local id=type(entry)=="number" and entry
+                    or type(entry)=="string" and tonumber(entry:match("^link:item:(%d+)"))
+                local recent=cutoff and type(record)=="table" and finite(record.updated)
+                    and record.updated>=cutoff
+                if not id or (not wanted[id] and not recent) then pool[entry]=nil end
+            end
+        end
+    end
+end
+local function observe(id,amount,link)
+    if not activePool or not finite(scanTime) or not finite(id) or id<=0 or id%1~=0
+        or not finite(amount) or amount<=0 then return end
+    visit[id]=math.min(visit[id] or amount,amount)
+    activePool[id]={amount=visit[id],updated=scanTime}
+    local key=wanted[id] and linkKey(link)
+    if key then
+        key="link:" .. key
+        visit[key]=math.min(visit[key] or amount,amount)
+        activePool[key]={amount=visit[key],updated=scanTime}
+    end
+    return true
+end
+-- When each market was last scanned, and by which character. Kept beside the pools, not
+-- in them, because prunePools drops any pool key that is not an item.
+local function scanTimes(create)
+    if type(GoldTrailAccountDB)~="table" then return end
+    if create and type(GoldTrailAccountDB.marketScanTimes)~="table" then GoldTrailAccountDB.marketScanTimes={} end
+    local times=GoldTrailAccountDB.marketScanTimes
+    return type(times)=="table" and times or nil
+end
+local function noteScan()
+    local times=scanTimes(true)
+    if not times or not activeKey or not finite(scanTime) then return end
+    local name=call(UnitName,"player")
+    times[activeKey]={t=scanTime,by=addon.readable(name,"string") and name or nil}
+end
+-- Seconds since the player's market (or the neutral one) was last scanned, and who did
+-- it. Pools saved before the stamp existed are dated from their newest entry, once.
+function addon.lastMarketScan(side)
+    local key=addon.playerPriceMarket(side)
+    local times=scanTimes()
+    local stamp=key and times and times[key]
+    if type(stamp)~="table" or not finite(stamp.t) then
+        local pool=records(side)
+        local newest
+        for _,record in pairs(type(pool)=="table" and pool or {}) do
+            if type(record)=="table" and finite(record.updated) and (not newest or record.updated>newest) then
+                newest=record.updated
+            end
+        end
+        if not newest then return end
+        stamp={t=newest}
+        times=scanTimes(true)
+        if times and key then times[key]=stamp end
+    end
+    local now=call(time)
+    if not finite(now) then return end
+    return math.max(0,now-stamp.t),stamp.by
+end
+addon.scanAltHint="Any character of your faction on this account can do the scan: an alt parked at the AH works. Its prices appear on your other characters once it logs out or reloads."
+-- One line on how old the saved scan is, or nil when it is fresh. Shared by the login
+-- reminder and the guide overview.
+function addon.marketScanStatus()
+    local age,by=addon.lastMarketScan()
+    if not age then return "No auction house scan saved for your faction yet.",nil end
+    local when=addon.describeAge and addon.describeAge(age) or "a while ago"
+    local line=("Auction house prices last scanned %s%s."):format(when,by and (" by "..by) or "")
+    return age>(addon.priceStaleSeconds or 86400) and line or nil,line
+end
+local function attributable()
+    if not activeKey or addon.playerPriceMarket(active=="neutral" and "neutral" or nil)~=activeKey then return end
+    local own=select(3,addon.playerPriceMarket())
+    return active=="neutral" or active==own
+end
+local function itemFromLink(link)
+    if addon.readable(link,"string") then return tonumber(link:match("item:(%d+)")) end
+end
+-- Plain returns rather than {GetAuctionItemInfo(...)}: a full scan is tens of thousands
+-- of rows and a table per row is garbage the client then has to collect.
+local function listRow(index)
+    local _,_,quantity,_,_,_,_,_,_,buyout,_,_,_,_,_,_,id=GetAuctionItemInfo("list",index)
+    return quantity,buyout,id
+end
+local function listLink(index) return GetAuctionItemLink("list",index) end
+local function replicateRow(index)
+    local _,_,quantity,_,_,_,_,_,_,buyout,_,_,_,_,_,_,id=C_AuctionHouse.GetReplicateItemInfo(index)
+    return quantity,buyout,id
+end
+local function replicateLink(index) return C_AuctionHouse.GetReplicateItemLink(index) end
+local function startJob(event,key)
+    local api,work=C_AuctionHouse,{event=event,key=key,first=1,qty={}}
+    if event=="AUCTION_ITEM_LIST_UPDATE" then
+        if type(GetNumAuctionItems)~="function" or type(GetAuctionItemInfo)~="function" then return end
+        work.count,work.row,work.link=call(GetNumAuctionItems,"list"),listRow,listLink
+    elseif not api then return
+    elseif event=="REPLICATE_ITEM_LIST_UPDATE" then
+        if type(api.GetReplicateItemInfo)~="function" then return end
+        work.count,work.row,work.link,work.first=call(api.GetNumReplicateItems),replicateRow,replicateLink,0
+    elseif event=="COMMODITY_SEARCH_RESULTS_UPDATED" then
+        if not finite(key) then return end
+        work.count=call(api.GetNumCommoditySearchResults,key)
+    elseif event=="ITEM_SEARCH_RESULTS_UPDATED" then
+        if type(key)~="table" then return end
+        work.count=call(api.GetNumItemSearchResults,key)
+    else return end
+    if not finite(work.count) or work.count<=0 then return end
+    work.index,work.last=work.first,work.first+math.min(work.count,100000)-1
+    scanTime=call(time)
+    return work
+end
+local function processRow(work,index)
+    if work.row then
+        local quantity,buyout,id=work.row(index)
+        local link
+        if not finite(id) then link=call(work.link,index);id=itemFromLink(link) end
+        if not id or not finite(quantity) or quantity<=0
+            or not finite(buyout) or buyout<=0 then return end
+        -- The link is only worth fetching when observe will keep the per-link copy.
+        if not link and wanted[id] then link=call(work.link,index) end
+        if observe(id,buyout/quantity,link) then
+            work.qty[id]=(work.qty[id] or 0)+quantity
+            return true
+        end
+        return
+    elseif work.event=="COMMODITY_SEARCH_RESULTS_UPDATED" then
+        local row=call(C_AuctionHouse.GetCommoditySearchResultInfo,work.key,index)
+        if type(row)=="table" and observe(work.key,row.unitPrice) then
+            work.qty[work.key]=(work.qty[work.key] or 0)+(finite(row.quantity) and row.quantity or 0)
+            return true
+        end
+        return
+    end
+    local row=call(C_AuctionHouse.GetItemSearchResultInfo,work.key,index)
+    if type(row)=="table" and finite(row.quantity) and row.quantity>0 and finite(row.buyoutAmount) then
+        if observe(work.key.itemID,row.buyoutAmount/row.quantity,row.itemLink) then
+            work.qty[work.key.itemID]=(work.qty[work.key.itemID] or 0)+row.quantity
+            return true
+        end
+    end
+end
+-- One slice of work: at most CHUNK rows, then hand back to the client. Returns whether
+-- anything is left. Prices are announced once, after the queue drains.
+local function step()
+    if not activePool or not attributable() then queue,job,dirty={},nil,false;return false end
+    local budget=CHUNK
+    while budget>0 do
+        if not job then
+            local entry=table.remove(queue,1)
+            if not entry then break end
+            job=startJob(entry[1],entry[2])
+        end
+        if job then
+            local stop=math.min(job.last,job.index+budget-1)
+            for index=job.index,stop do
+                if processRow(job,index) then dirty=true end
+            end
+            budget=budget-(stop-job.index+1)
+            job.index=stop+1
+            if job.index>job.last then
+                for id,count in pairs(job.qty) do visitQty[id]=math.max(visitQty[id] or 0,count) end
+                job=nil
+            end
+        end
+    end
+    if job or queue[1] then return true end
+    if dirty then
+        dirty=false
+        noteScan()
+        if addon.recordPriceHistory then
+            local ok,err=pcall(addon.recordPriceHistory,activeKey,activePool,visitQty,scanTime)
+            if not ok and addon.recordError then addon.recordError("Price history",err) end
+        end
+        addon.pricesChanged(active=="neutral" and "Neutral scan prices updated" or "Faction scan prices updated")
+    end
+    return false
+end
+local function fail(err)
+    queue,job,dirty={},nil,false
+    if addon.recordError then addon.recordError("Market scan",err) end
+end
+local function schedule()
+    if scheduled then return end
+    local timer=rawget(_G,"C_Timer")
+    if not (timer and type(timer.After)=="function") then
+        -- No timer on this client: drain now, as the old handler did.
+        local ok,err=pcall(function() while step() do end end)
+        if not ok then fail(err) end
+        return
+    end
+    scheduled=true
+    local owner=generation
+    timer.After(0,function()
+        if owner~=generation then return end
+        scheduled=false
+        local ok,more=pcall(step)
+        if not ok then fail(more) elseif more then schedule() end
+    end)
+end
+local function sameKey(a,b)
+    if a==b then return true end
+    return type(a)=="table" and type(b)=="table" and a.itemID==b.itemID
+        and a.itemLevel==b.itemLevel and a.itemSuffix==b.itemSuffix
+end
+-- Updates arrive in bursts. A pass already waiting for the same list covers the new
+-- one, so it is not queued twice; a list that changes mid-pass gets one more pass after.
+local function enqueue(event,key)
+    for _,entry in ipairs(queue) do
+        if entry[1]==event and sameKey(entry[2],key) then schedule();return end
+    end
+    queue[#queue+1]={event,key}
+    schedule()
+end
+local function stopWork()
+    generation=generation+1
+    queue,job,scheduled,dirty={},nil,false,false
+end
+local events=CreateFrame("Frame")
+for _,event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","AUCTION_ITEM_LIST_UPDATE",
+    "REPLICATE_ITEM_LIST_UPDATE",
+    "ITEM_SEARCH_RESULTS_UPDATED","COMMODITY_SEARCH_RESULTS_UPDATED"}) do
+    pcall(events.RegisterEvent,events,event)
+end
+events:SetScript("OnEvent",function(_,event,key)
+    if event=="AUCTION_HOUSE_SHOW" then
+        stopWork()
+        active,visit,visitQty=identifyHouse(),{},{}
+        activeKey=active and addon.playerPriceMarket(active=="neutral" and "neutral" or nil)
+        activePool=activeKey and records(active=="neutral" and "neutral" or nil,true)
+        addon.scanMarketStatus=active or "unknown auction house; prices not attributed"
+        local ok,err=pcall(function() wanted=buildWanted();prunePools() end)
+        if not ok then fail(err) end
+    elseif event=="AUCTION_HOUSE_CLOSED" then
+        stopWork()
+        active,activeKey,activePool,visit=nil,nil,nil,{}
+    elseif active and activePool and addon.hasScanner() then
+        local ok,err=pcall(enqueue,event,key)
+        if not ok then fail(err) end
+    end
+end)
+
+-- Once per login, a chat reminder when the saved scan is old or missing. Waits a few
+-- seconds so it is not buried under the login chatter.
+local reminder=CreateFrame("Frame")
+pcall(reminder.RegisterEvent,reminder,"PLAYER_LOGIN")
+reminder:SetScript("OnEvent",function(self)
+    self:UnregisterAllEvents()
+    local timer=rawget(_G,"C_Timer")
+    if not (timer and type(timer.After)=="function") then return end
+    timer.After(10,function()
+        local ok,err=pcall(function()
+            local settings=type(GoldTrailDB)=="table" and GoldTrailDB.settings
+            if not settings or settings.remindScan==false or not addon.say then return end
+            local stale=addon.marketScanStatus()
+            if not stale then return end
+            local how=addon.hasScanner() and ("Scan with "..addon.scannerName().." at your faction AH.")
+                or "Install Auctionator or TSM, then scan at your faction AH."
+            addon.say(stale.." "..how.." "..addon.scanAltHint)
+        end)
+        if not ok and addon.recordError then addon.recordError("Scan reminder",err) end
+    end)
+end)

@@ -1,0 +1,67 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Visite d'un marchand : qui il est, où il se tient, ce qu'il vend. Seul moment où le jeu
+-- donne la liste d'un marchand : il n'existe aucune API pour interroger un PNJ à distance.
+-- Position = celle du JOUEUR à l'ouverture : on parle au marchand à 2–3 m de lui, c'est
+-- assez précis pour un repère sur la carte. En instance, la zone seule (pas de x/y).
+-- MERCHANT_UPDATE suit (stocks limités, objets chargés en retard) : on relit la liste,
+-- regroupée sur une image pour ne pas écrire dix fois de suite.
+
+-- Infos d'une ligne du marchand : nom, icône, prix, lot, stock (-1 = illimité). Le client
+-- Forever n'a PAS l'ancienne GetMerchantItemInfo (erreur vue en jeu en 1.6.0) : il passe par
+-- C_MerchantFrame.GetItemInfo, qui renvoie une table. L'ancienne reste en repli pour un client
+-- qui n'aurait qu'elle. Aucune des deux : nil, la ligne est ignorée au lieu de tout casser.
+local function itemInfo(i)
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(i)
+        if info then return info.name, info.texture, info.price, info.stackCount, info.numAvailable end
+        return nil
+    end
+    if GetMerchantItemInfo then return GetMerchantItemInfo(i) end
+end
+
+local function readItems()
+    local items = {}
+    for i = 1, GetMerchantNumItems() do
+        local itemID = U.ItemIDFromLink(GetMerchantItemLink(i))
+        local name, icon, price, stack, available = itemInfo(i)
+        -- Sans prix (infos pas encore chargées, API absente), rien à enregistrer pour cette
+        -- ligne : MERCHANT_UPDATE relira la liste quand le client l'aura complétée.
+        if itemID and price then
+            items[itemID] = {
+                p = price, s = stack,
+                -- -1 = stock illimité ; tout autre nombre = stock limité qui se renouvelle.
+                lim = type(available) == "number" and available >= 0 or nil,
+                meta = name and { name = name, icon = icon,
+                    quality = select(3, C_Item.GetItemInfo(itemID)) } or nil,
+            }
+        end
+    end
+    return items
+end
+
+local scheduled = false
+
+local function record()
+    scheduled = false
+    local kind, npcID = U.ParseGUID(UnitGUID("npc"))
+    -- Créatures seulement : un objet du monde ou un joueur (boutique d'un autre addon) ne
+    -- sont pas des marchands qu'on peut retrouver sur la carte.
+    if kind ~= "c" then return end
+    local items = readItems()
+    if next(items) == nil then return end
+    local name = UnitName("npc")
+    ns.Merchants.Record(npcID, not U.IsSecret(name) and name or nil, U.PlayerPos(), items, time())
+    ns.View:OnMerchantsChange()
+    ns.Fire("ID_DATA_CHANGED")
+end
+
+local function schedule()
+    if scheduled then return end
+    scheduled = true
+    C_Timer.After(0, record)
+end
+
+ns.On("MERCHANT_SHOW", schedule)
+ns.On("MERCHANT_UPDATE", schedule)

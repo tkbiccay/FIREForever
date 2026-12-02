@@ -1,0 +1,53 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Compte les kills SOLO, y compris ceux dont le cadavre est vide : sans eux, le
+-- dénominateur oublierait les mobs qui n'ont rien lâché et tous les taux seraient
+-- surestimés. Forever interdit le journal de combat aux addons, d'où l'événement
+-- autonome PARTY_KILL.
+
+-- GUID des mobs vus « tap-denied » (tagués par quelqu'un d'autre). Même si j'ai le coup
+-- de grâce, le loot ne m'appartient pas : compter ce kill fausserait le taux. La table
+-- reste en mémoire, car elle n'a pas de sens après une déconnexion.
+local tapDenied = {}
+-- Niveau de chaque mob vu (cible, survol, barre de vie), retenu jusqu'à sa mort : au
+-- PARTY_KILL, on n'a plus d'unité à interroger, seulement le GUID. On l'enregistre au kill
+-- et non à la vue : les niveaux décrivent alors les mobs réellement farmés, et un mob
+-- croisé en ville ne crée pas de source.
+local levels = {}
+
+ns.On("ID_UNIT_SEEN", function(unit, guid)
+    if UnitIsTapDenied(unit) then tapDenied[guid] = true end
+    local level = UnitLevel(unit)
+    if not U.IsSecret(level) then levels[guid] = level end
+end)
+
+ns.On("PLAYER_ENTERING_WORLD", function()
+    wipe(tapDenied)
+    wipe(levels)
+end)
+
+local function isMine(guid)
+    return guid == UnitGUID("player") or guid == UnitGUID("pet")
+end
+
+ns.On("PARTY_KILL", function(attackerGUID, targetGUID)
+    ns.db.stats.partyKillSeen = true
+    if U.IsSecret(attackerGUID) or U.IsSecret(targetGUID) then
+        ns.db.stats.skippedSecret = ns.db.stats.skippedSecret + 1
+        return
+    end
+    ns.Debug(ns.L.DBG_EVENT, "PARTY_KILL", tostring(targetGUID))
+    -- En groupe, le loot peut revenir à un autre membre : on ne compte que les cadavres
+    -- que j'ouvre moi-même (voir Loot.lua). Ce biais est documenté dans l'aide.
+    if IsInGroup() or not isMine(attackerGUID) or tapDenied[targetGUID] then return end
+    local kind, id = U.ParseGUID(targetGUID)
+    if kind ~= "c" then return end
+    if ns.Classifier.OnKill(ns.db.guids, targetGUID, time()) then
+        local key = U.SourceKey("c", id)
+        ns.Store:RecordAttempt(key, U.PlayerPos())
+        ns.Store:RecordLevel(key, levels[targetGUID])
+        ns.Names:Request(key)
+        ns.Fire("ID_DATA_CHANGED")
+    end
+end)

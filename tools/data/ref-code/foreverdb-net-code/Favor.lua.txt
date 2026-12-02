@@ -1,0 +1,300 @@
+-- Merchant's Favor (0.43.0): what the Azeroth Commerce Authority (Alliance, Redridge Mountains) and Durotar Supply and
+-- Logistics (Horde, near the Crossroads) sell for Merchant's Favor (currency 3402), in one page (Professions > Merchant's
+-- Favor; /fdb favor). From Data\Favor.lua (tools/build_addon_favor.py): the vendors, what each sells and for how much as
+-- players saw it at the vendor, and the Waylaid Crates that earn Favor (the Forever client).
+--   * your faction's vendors first (the other side's on a button), your Favor (C_CurrencyInfo, when the client has it) and
+--     your standing with the vendors' reputation
+--   * the recipes for your professions first, marked "you know it" or "not known yet" (ns.recipeKnown, Knowers.lua: the
+--     spell, or the names your profession window listed when you last opened it), what you can afford now
+--   * a Map pin to each vendor (UI.lua's ns.waypoint), and how to earn Favor: Waylaid Crates, what fills each one, the
+--     sealed crate you hand in, the Performance Bonus legacy perk. How much Favor a crate gives isn't in the data yet: said.
+--   * item tooltips: "Sold for 45 Merchant's Favor at ..." (setting favorTooltip)
+-- Nothing here is saved or uploaded; nothing runs on a timer or says anything in chat.
+local _, ns = ...
+local L = ns.L or function(s) return s end      -- the player's language (Locales\Locale.lua)
+local N_ = ns.N_ or function(s) return s end    -- a text drawn later: L when it's drawn
+local F = {}
+ns.favorPage = F
+
+local secret = issecretvalue or function() return false end
+local GOLD_T, GREEN, GREY_T, RED = "|cfff0c35a", "|cff3ddc84", "|cff9d9d9d", "|cffff7070"
+F.RANKS = { [0] = N_("Hated"), N_("Hostile"), N_("Unfriendly"), N_("Neutral"), N_("Friendly"), N_("Honored"), N_("Revered"), N_("Exalted") }
+F.SHOW = { { "mine", N_("For my professions") }, { "unknown", N_("Recipes I don't know yet") }, { "all", N_("Everything") } }
+
+local function data() return ns.favor end
+local function setting(k) if ns.settingGet then return ns.settingGet(k) end local d = ForeverDB_DB; return d and d[k] end
+local function num(v) if v == nil or secret(v) then return nil end return tonumber(v) end
+local function mySide() local f = UnitFactionGroup and UnitFactionGroup("player"); return f == "Horde" and "H" or "A" end
+F.mySide = mySide
+local function itemName(id)
+  local en = (ns.searchItemNames and ns.searchItemNames[id]) or L("item %s"):format(tostring(id))
+  return ns.esName and ns.esName("item", id, en) or en
+end
+F.itemName = itemName
+-- a profession by the client's name for it (Spanish in a Spanish addon: Names.lua)
+local function profName(en) return ns.esName and ns.esName("skill", en, en) or en end
+
+-- the side's merchant organisation, by the client's name for its reputation (Spanish in a Spanish addon: Names.lua)
+function F.orgName(side)
+  local en = side == "H" and "Durotar Supply and Logistics" or "Azeroth Commerce Authority"
+  return ns.esName and ns.esName("faction", nil, en) or en
+end
+
+-- ---------------------------------------------------------------- you: Favor, standing, professions
+-- How much Merchant's Favor you have, or nil when this client doesn't say
+function F.balance()
+  local d = data()
+  local id = d and d.cur or 3402
+  local C = C_CurrencyInfo
+  if C and C.GetCurrencyInfo then
+    local ok, info = pcall(C.GetCurrencyInfo, id)
+    if ok and type(info) == "table" then return num(info.quantity) end
+  end
+  if GetCurrencyInfo then
+    local ok, _, amount = pcall(GetCurrencyInfo, id)
+    if ok then return num(amount) end
+  end
+  return nil
+end
+-- your standing with your side's merchant reputation: rank (0 Hated .. 7 Exalted), name, or nil
+function F.standing(side)
+  local d = data()
+  local fid = d and d.rep and d.rep[side or mySide()]
+  if not fid then return nil end
+  local LB = ns.lootBrowser
+  if LB and LB.standing then
+    local ok, st, name = pcall(LB.standing, fid)
+    if ok and num(st) then return num(st) - 1, name end   -- (LootBrowser counts 1 Hated .. 8 Exalted)
+  end
+  if C_Reputation and C_Reputation.GetFactionDataByID then
+    local ok, r = pcall(C_Reputation.GetFactionDataByID, fid)
+    if ok and type(r) == "table" and num(r.reaction) then return num(r.reaction) - 1, r.name end
+  end
+  if GetFactionInfoByID then
+    local ok, name, _, st = pcall(GetFactionInfoByID, fid)
+    if ok and num(st) then return num(st) - 1, name end
+  end
+  return nil
+end
+function F.rankName(r)
+  r = tonumber(r)
+  if not r then return "?" end
+  if ns.lang and ns.lang() ~= "en" and type(_G["FACTION_STANDING_LABEL" .. (r + 1)]) == "string" then return _G["FACTION_STANDING_LABEL" .. (r + 1)] end
+  return L(F.RANKS[r] or "?")
+end
+
+-- is profession `en` (its English name) one of yours? (a Spanish game names it in Spanish)
+local function mine(en)
+  if not (ns.myProfessions and en and en ~= "") then return false end
+  local ok, list = pcall(ns.myProfessions)
+  if not ok or type(list) ~= "table" then return false end
+  local es = ns.esLookup and ns.esLookup("skill", en)
+  for _, p in ipairs(list) do if p.name == en or (es and p.name == es) then return true, p.rank end end
+  return false
+end
+F.mine = mine
+
+-- ---------------------------------------------------------------- the catalog
+local function recipeOf(item)
+  if ns.recipeFor then local ok, r = pcall(ns.recipeFor, item); if ok and r then return r end end
+  return nil
+end
+local function known(r)
+  if not r then return nil end
+  if ns.recipeKnown then return ns.recipeKnown(r.spell, r.prof, r.name) end
+  local f = ns.knowsSpell or IsPlayerSpell or IsSpellKnown
+  if not f then return nil end
+  local ok, v = pcall(f, r.spell)
+  return ok and v == true
+end
+-- every offer of one side: { item, cost, npc, vendor, kind, recipe = {prof, req, spell, name} or nil, known (true/false/nil),
+-- mine (a recipe for one of your professions), skill (yours), rank (the reputation an item needs) }, by vendor then cost
+function F.offers(side)
+  local d, out = data(), {}
+  if not d then return out end
+  side = side or mySide()
+  for npc, v in pairs(d.vendors or {}) do
+    if v[2] == side then
+      local list = d.offers and d.offers[npc] or {}
+      for i = 1, #list, 2 do
+        local item, cost = list[i], list[i + 1]
+        local r = recipeOf(item)
+        local isMine, skill = false, nil
+        if r then isMine, skill = mine(r.prof) elseif v[6] ~= "" then isMine, skill = mine(v[6]) end   -- (a certification)
+        out[#out + 1] = { item = item, cost = cost, npc = npc, vendor = v, kind = v[6], recipe = r, mine = isMine, skill = skill,
+          known = r and known(r) or nil, rank = d.rank and d.rank[item] or nil }
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.mine ~= b.mine then return a.mine end
+    if a.kind ~= b.kind then
+      if a.kind == "" or b.kind == "" then return b.kind == "" end   -- (the general goods last)
+      return a.kind < b.kind
+    end
+    local ra, rb = a.recipe and a.recipe.req or 0, b.recipe and b.recipe.req or 0
+    if ra ~= rb then return ra < rb end
+    return a.item < b.item
+  end)
+  return out
+end
+-- the offers a view shows: "mine" (your professions' recipes, then the general goods), "unknown" (your professions'
+-- recipes you don't know yet), "all"
+function F.filter(list, show)
+  if show == "all" then return list end
+  local out = {}
+  for _, o in ipairs(list) do
+    if show == "unknown" then
+      if o.mine and o.known ~= true then out[#out + 1] = o end
+    elseif o.mine or (not o.recipe and o.kind == "") then
+      out[#out + 1] = o
+    end
+  end
+  return out
+end
+-- the vendors of one side, by name: { {npc, rec}, ... }
+function F.vendors(side)
+  local out = {}
+  for npc, v in pairs((data() or {}).vendors or {}) do if v[2] == (side or mySide()) then out[#out + 1] = { npc = npc, v = v } end end
+  table.sort(out, function(a, b) if a.v[6] ~= b.v[6] then return a.v[6] < b.v[6] end return a.v[1] < b.v[1] end)
+  return out
+end
+function F.pin(v) if v and ns.waypoint then ns.waypoint(v[3], v[4], v[5], v[1]) end end
+
+-- one offer's row: { title, detail, r, g, b, item, action }
+function F.row(o, have)
+  local bits = { L("%d Merchant's Favor"):format(o.cost) }
+  local r, g, b = 0.9, 0.9, 0.9
+  if o.recipe then
+    local skill = o.skill and L(" (you: %d)"):format(o.skill) or ""
+    bits[#bits + 1] = ("%s %d%s"):format(profName(o.recipe.prof), o.recipe.req or 0, skill)
+    if o.known == true then bits[#bits + 1] = GREEN .. L("you know it") .. "|r"; r, g, b = 0.6, 0.6, 0.6
+    elseif o.mine then
+      bits[#bits + 1] = GOLD_T .. L("not known yet") .. "|r"; r, g, b = 1, 0.82, 0
+    end
+  end
+  if o.rank then bits[#bits + 1] = L("needs %s"):format(F.rankName(o.rank)) end
+  if have and o.cost > have and o.known ~= true then bits[#bits + 1] = RED .. L("%d more Favor"):format(o.cost - have) .. "|r" end
+  return { itemName(o.item), table.concat(bits, " \194\183 ") .. "  " .. GREY_T .. o.vendor[1] .. "|r", r, g, b, item = o.item,
+    action = { L("Map pin"), function() F.pin(o.vendor) end } }
+end
+
+-- the crates: { item, level, bundles = "20 Peacebloom, 20 Silverleaf...", drops (creatures seen dropping it) }
+function F.crates()
+  local out = {}
+  for _, c in ipairs((data() or {}).crates or {}) do
+    local parts = {}
+    for i = 1, #(c[3] or {}), 2 do parts[#parts + 1] = ("%d %s"):format(c[3][i + 1], itemName(c[3][i])) end
+    out[#out + 1] = { item = c[1], level = c[2], bundles = table.concat(parts, ", "), drops = c[4] or 0 }
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------- tooltips: "Sold for 45 Merchant's Favor at ..."
+local soldFor
+local function index()
+  if soldFor then return soldFor end
+  soldFor = {}
+  local d = data()
+  for npc, list in pairs(d and d.offers or {}) do
+    local v = d.vendors[npc]
+    for i = 1, #list, 2 do
+      local e = soldFor[list[i]] or {}
+      soldFor[list[i]] = e
+      if v then e[v[2]] = { cost = list[i + 1], v = v } end
+    end
+  end
+  return soldFor
+end
+function F.tooltipLine(id)
+  if setting("favorTooltip") == false or not tonumber(id) then return nil end
+  local e = index()[tonumber(id)]
+  if not e then return nil end
+  local side = mySide()
+  local s = e[side] or e[side == "A" and "H" or "A"]
+  if not s then return nil end
+  local have = F.balance()
+  local text = L("Sold for %d Merchant's Favor at %s"):format(s.cost, s.v[1]) .. (have and L(" (you have %d)"):format(have) or "")
+  if s.v[2] ~= side then text = text .. " " .. L("(the other faction's vendor)") end
+  return { text, 1, 0.82, 0.4 }
+end
+if ns.tooltipLine then ns.tooltipLine("item", function(id) return F.tooltipLine(id) end) end
+
+-- ---------------------------------------------------------------- settings
+if ns.addSettingsSection then
+  ns.addSettingsSection({ id = "favor", title = N_("Merchant's Favor"), short = N_("Favor"),
+    intro = N_("What the Azeroth Commerce Authority (Alliance) and Durotar Supply and Logistics (Horde) sell for Merchant's Favor, and how to earn it."),
+    items = {
+      { key = "favorShow", kind = "choice", default = "mine", page = "favor", label = N_("The Merchant's Favor page lists"),
+        help = N_("Start with the recipes for your professions, only the ones you don't know yet, or everything the vendors sell."),
+        options = { { "mine", N_("For my professions") }, { "unknown", N_("Recipes I don't know yet") }, { "all", N_("Everything") } } },
+      { key = "favorTooltip", kind = "check", default = true, label = N_("Merchant's Favor costs on item tooltips"),
+        help = N_("\"Sold for 45 Merchant's Favor at ...\" on items these vendors sell, with how much you have.") },
+      { key = "favorButtons", kind = "buttons", buttons = {
+        { N_("Open Merchant's Favor"), function() if ns.openWindow then ns.openWindow("favor") end end, 190 } } },
+    } }, "supplies")
+end
+
+-- ---------------------------------------------------------------- the page
+if not ns.addWindowPage then return end
+ns.addWindowPage("favor", function(P)
+  P.dynamic = true
+  P:title(L("Merchant's Favor"))
+  P:para(L("What the merchant organisations sell for Merchant's Favor: the Azeroth Commerce Authority in Redridge Mountains (Alliance) and Durotar Supply and Logistics near the Crossroads (Horde). Costs are what players saw at the vendors."))
+  P.status = P:para("", "GameFontHighlight", 2)
+  P.side = mySide()
+  P:buttons({ { L("Alliance (Redridge)"), function() P.side = "A"; P.redraw() end, 170 },
+    { L("Horde (the Crossroads)"), function() P.side = "H"; P.redraw() end, 180 } })
+  P:buttons({ { L("For my professions"), function() P.show = "mine"; P.redraw() end, 160 },
+    { L("Recipes I don't know yet"), function() P.show = "unknown"; P.redraw() end, 190 },
+    { L("Everything"), function() P.show = "all"; P.redraw() end, 110 } })
+  P.head = P:para("", "GameFontNormal", 1)
+  P.list = P:list(34)
+  P.redraw = function() if ns.refreshPage then ns.refreshPage("favor") end end
+end, function(P)
+  local d = data()
+  P.show = P.show or setting("favorShow") or "mine"
+  if not d then
+    P.status:SetText(L("The Merchant's Favor data isn't installed. Update the addon, or let the ForeverDB Uploader do it."))
+    P.list:set({})
+    return
+  end
+  local have = F.balance()
+  local st = F.standing(P.side)
+  local org = F.orgName(P.side)
+  P.status:SetText((have and L("You have %d Merchant's Favor."):format(have) or L("Your Merchant's Favor isn't shown by this client: the vendor window shows it.")) .. "\n"
+    .. (st and L("%s: %s."):format(org, F.rankName(st)) or org .. (P.side ~= mySide() and (" " .. L("(the other faction's vendors)")) or "")))
+  local list = F.filter(F.offers(P.side), P.show)
+  local rows = {}
+  for i, o in ipairs(list) do
+    if i > 150 then break end
+    rows[#rows + 1] = F.row(o, have)
+  end
+  local label = ({ mine = L("For my professions"), unknown = L("Recipes I don't know yet"), all = L("Everything") })[P.show] or ""
+  P.head:SetText(L("%s: %d items"):format(label, #list))
+  local empty = P.show == "all" and L("No offers known for these vendors yet.")
+    or L("Nothing here for your professions. Choose Everything to see all they sell.")
+  -- the vendors, each with a Map pin, then how to earn Favor
+  rows[#rows + 1] = { " ", nil }
+  rows[#rows + 1] = { GOLD_T .. L("Where the vendors are") .. "|r", nil }
+  for _, e in ipairs(F.vendors(P.side)) do
+    local v = e.v
+    rows[#rows + 1] = { v[1], (v[6] ~= "" and L("%s recipes"):format(profName(v[6])) or L("Other goods"))
+      .. " \194\183 " .. ((ns.ui and ns.ui.zoneName and ns.ui.zoneName(v[3])) or "") .. (" %.1f, %.1f"):format(v[4], v[5]),
+      0.9, 0.9, 0.9, action = { L("Map pin"), function() F.pin(v) end } }
+  end
+  rows[#rows + 1] = { " ", nil }
+  rows[#rows + 1] = { GOLD_T .. L("How to earn Merchant's Favor") .. "|r", L("From the Forever client's items; how much Favor each crate gives isn't in ForeverDB's data yet."), 1, 1, 1 }
+  rows[#rows + 1] = { L("1. Loot a Waylaid Crate from monsters (level 10 and up)"), L("Read its label to see which shipment it is. Players have seen them drop from many creatures."), 0.9, 0.9, 0.9, item = 248549 }
+  rows[#rows + 1] = { L("2. Fill it with one bundle of trade goods"), L("Each crate lists the bundles it takes (below): herbs, ore, cloth, leather, bars, parts or enchanting materials."), 0.9, 0.9, 0.9 }
+  rows[#rows + 1] = { L("3. Hand the sealed crate to your faction's trade representative"), L("For Merchant's Favor and reputation with %s. The Performance Bonus legacy perk sometimes doubles the Favor."):format(org), 0.9, 0.9, 0.9,
+    item = (d.sealed or {})[1] }
+  for _, c in ipairs(F.crates()) do
+    rows[#rows + 1] = { ("%s  " .. GREY_T .. "%s|r"):format(itemName(c.item), L("level %d"):format(c.level)),
+      c.bundles ~= "" and L("Any of: %s"):format(c.bundles) or L("What fills it isn't known yet"), 0.8, 0.8, 0.8, item = c.item,
+      tip = { itemName(c.item), { c.bundles ~= "" and L("Any of: %s"):format(c.bundles) or "",
+        c.drops > 0 and ((c.drops == 1 and L("Seen dropping from %d creature in Forever") or L("Seen dropping from %d creatures in Forever")):format(c.drops)) or L("Not seen dropping yet") } } }
+  end
+  if #list == 0 then table.insert(rows, 1, { empty, nil, 0.6, 0.6, 0.6 }) end
+  P.list:set(rows)
+end, N_("Merchant's Favor"), "professions", { "favor", "favour", "merchant", "commerce", "crates", "waylaid" })

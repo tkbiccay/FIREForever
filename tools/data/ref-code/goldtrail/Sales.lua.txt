@@ -1,0 +1,314 @@
+local ADDON, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+-- What you actually sold at the Auction House, beside what GoldTrail estimates.
+--
+-- AHledger keeps a ledger of every auction mail you take (sold, expired, cancelled, with the
+-- unit count from the invoice). When it is loaded with its ledger on, that ledger is read as
+-- it is, never copied or changed. Without it, GoldTrail notes the same mails itself, as they
+-- are taken (the hooks on the take calls), so each mail counts once and nothing is opened,
+-- taken or deleted for you. Never both, so no sale is counted twice.
+--
+-- Entries, either source: { t, k, name, id, q, p, cut }. k is sale, expire or cancel (AHledger
+-- also writes post, buy, vendor and others; they are ignored here). p is the gross money of a
+-- sale, cut the house's share, q the units sold when the invoice says so.
+
+local DAY = 86400
+local KEEP = 60 * DAY
+local MAX_ENTRIES = 2000
+local cache = {} -- summaries by day range, dropped when a sale is noted
+local function finite(n) return readable(n, "number") and n == n and math.abs(n) < math.huge end
+local function now() return call(time) or 0 end
+
+local function ahledgerList()
+    local db = rawget(_G, "AHledgerDB")
+    if type(db) ~= "table" then return end
+    if type(db.settings) == "table" and db.settings.ledger == false then return end
+    return type(db.ledger) == "table" and db.ledger or {}
+end
+local function ownList(create)
+    if type(GoldTrailAccountDB) ~= "table" then return end
+    if create and type(GoldTrailAccountDB.sales) ~= "table" then GoldTrailAccountDB.sales = {} end
+    return type(GoldTrailAccountDB.sales) == "table" and GoldTrailAccountDB.sales or nil
+end
+-- The list sales are read from and who wrote it.
+local function source()
+    local list = ahledgerList()
+    if list then return list, "AHledger" end
+    return ownList() or {}, "GoldTrail"
+end
+function addon.salesSource() return select(2, source()) end
+
+-- Own recorder ---------------------------------------------------------------------------
+
+-- Subjects come from the client's own strings so other languages work; English is the
+-- fallback. Everything from "%s" on is the item's name.
+local KINDS = {
+    { "sale", "AUCTION_SOLD_MAIL_SUBJECT", "Auction successful: %s" },
+    { "expire", "AUCTION_EXPIRED_MAIL_SUBJECT", "Auction expired: %s" },
+    { "cancel", "AUCTION_REMOVED_MAIL_SUBJECT", "Auction cancelled: %s" },
+}
+local prefixes
+function addon.auctionMailKind(subject)
+    if not readable(subject, "string") then return end
+    if not prefixes then
+        prefixes = {}
+        for _, kind in ipairs(KINDS) do
+            local text = rawget(_G, kind[2])
+            text = readable(text, "string") and text:find("%s", 1, true) and text or kind[3]
+            prefixes[#prefixes + 1] = { kind[1], (text:gsub("%%s.*$", "")) }
+        end
+    end
+    for _, prefix in ipairs(prefixes) do
+        local head = prefix[2]
+        if head ~= "" and subject:sub(1, #head) == head then return prefix[1], subject:sub(#head + 1) end
+    end
+end
+
+local taken = {}
+local function trim(list, stamp)
+    local cutoff = stamp - KEEP
+    for index = #list, 1, -1 do
+        if not finite(list[index].t) or list[index].t < cutoff then table.remove(list, index) end
+    end
+    while #list > MAX_ENTRIES do table.remove(list, 1) end
+end
+-- One mail, as a take call names it. Only while AHledger is not keeping the ledger.
+function addon.recordAuctionMail(index)
+    if ahledgerList() or type(GetInboxHeaderInfo) ~= "function" then return end
+    local ok, _, _, _, subject, money, _, daysLeft, hasItem = pcall(GetInboxHeaderInfo, index)
+    if not ok then return end
+    local kind, rest = addon.auctionMailKind(subject)
+    if not kind then return end
+    local key = table.concat({ tostring(subject), tostring(money), tostring(daysLeft) }, "|")
+    if taken[key] then return end
+    local entry = { t = now(), k = kind, name = readable(rest, "string") and rest ~= "" and rest or nil }
+    if kind == "sale" and type(GetInboxInvoiceInfo) == "function" then
+        local done, _, itemName, _, bid, buyout, _, consignment, _, _, _, count = pcall(GetInboxInvoiceInfo, index)
+        if done then
+            if readable(itemName, "string") and itemName ~= "" then entry.name = itemName end
+            entry.p = finite(bid) and bid > 0 and bid or finite(buyout) and buyout or nil
+            entry.cut = finite(consignment) and consignment or nil
+            entry.q = finite(count) and count > 0 and count or nil
+        end
+        -- No invoice: the mail's money is the sale after the cut.
+        if not entry.p and finite(money) and money > 0 then entry.p, entry.cut = money, 0 end
+    end
+    if hasItem and type(GetInboxItem) == "function" then
+        local done, _, id, _, count = pcall(GetInboxItem, index, 1)
+        if done then
+            if finite(id) then entry.id = id end
+            if not entry.q and finite(count) and count > 0 then entry.q = count end
+        end
+    end
+    if kind == "sale" and not finite(entry.p) then return end
+    local list = ownList(true)
+    if not list then return end
+    taken[key] = true
+    list[#list + 1] = entry
+    trim(list, entry.t)
+    cache = {}
+    if addon.invalidatePriceTooltips then addon.invalidatePriceTooltips() end
+end
+
+local hooked
+local function hookMail()
+    if hooked or type(hooksecurefunc) ~= "function" then return end
+    hooked = true
+    for _, name in ipairs({ "TakeInboxMoney", "TakeInboxItem", "AutoLootMailItem" }) do
+        if type(rawget(_G, name)) == "function" then
+            pcall(hooksecurefunc, name, function(index)
+                local ok, err = pcall(addon.recordAuctionMail, index)
+                if not ok and addon.recordError then addon.recordError("Sales record", err) end
+            end)
+        end
+    end
+end
+local events = CreateFrame("Frame")
+pcall(events.RegisterEvent, events, "MAIL_SHOW")
+events:SetScript("OnEvent", hookMail)
+
+-- Reading ------------------------------------------------------------------------------
+
+-- Item ids for names, from the items the guides farm (the ledger stores names; the client
+-- answers names for cached items only).
+local nameIds
+local function idForName(name)
+    if not readable(name, "string") then return end
+    if not nameIds then
+        nameIds = {}
+        local getInfo = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
+        local seen = {}
+        local function add(id)
+            if not finite(id) or seen[id] then return end
+            seen[id] = true
+            local itemName = call(getInfo, id)
+            if readable(itemName, "string") then nameIds[itemName] = id end
+        end
+        for _, guide in ipairs(addon.guides or {}) do
+            for _, target in ipairs(guide.targets or {}) do if type(target) == "table" then add(target[1]) end end
+            for id in pairs(guide.yield or {}) do add(id) end
+        end
+    end
+    local id = nameIds[name]
+    if id then return id end
+    local getInfo = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
+    local _, link = call(getInfo, name)
+    id = readable(link, "string") and tonumber(link:match("item:(%d+)"))
+    if id then nameIds[name] = id end
+    return id
+end
+
+-- Per-item rows and totals for the last `days` days (all retained history when nil).
+--   rows: { id, name, sales, units, net, unit, expired, sellThrough, last }
+--   unit is the average after the house's cut, from sales whose unit count is known.
+function addon.salesSummary(days)
+    local list, from = source()
+    local last = list[#list]
+    local key = table.concat({ from, tostring(days), #list, tostring(type(last) == "table" and last.t) }, "|")
+    local slot = days or "all"
+    local hit = cache[slot]
+    if hit and hit.key == key and now() - hit.at < 60 then return hit.value end
+    -- Names that were not cached last time may be now.
+    nameIds = nil
+    local since = days and (now() - days * DAY) or 0
+    local rows, byKey = {}, {}
+    local totals = { net = 0, sales = 0, units = 0, expired = 0, cancelled = 0 }
+    for _, entry in ipairs(list) do
+        local kind = type(entry) == "table" and entry.k
+        if (kind == "sale" or kind == "expire" or kind == "cancel") and finite(entry.t) and entry.t >= since then
+            -- AHledger leaves the name empty when the invoice had none.
+            local name = readable(entry.name, "string") and entry.name ~= "" and entry.name or nil
+            local id = finite(entry.id) and entry.id or idForName(name)
+            local rowKey = id or name or "?"
+            local row = byKey[rowKey]
+            if not row then
+                row = { id = id, name = name or "Unknown item", sales = 0, units = 0, net = 0, known = 0, knownNet = 0, expired = 0, last = 0 }
+                byKey[rowKey] = row
+                rows[#rows + 1] = row
+            end
+            row.last = math.max(row.last, entry.t)
+            if kind == "sale" and finite(entry.p) then
+                local net = entry.p - math.max(0, finite(entry.cut) and entry.cut or 0)
+                local units = finite(entry.q) and entry.q > 0 and entry.q or nil
+                row.sales, row.net = row.sales + 1, row.net + net
+                totals.sales, totals.net = totals.sales + 1, totals.net + net
+                if units then
+                    row.units, row.known, row.knownNet = row.units + units, row.known + units, row.knownNet + net
+                    totals.units = totals.units + units
+                end
+            elseif kind == "expire" then
+                row.expired = row.expired + 1
+                totals.expired = totals.expired + 1
+            else
+                totals.cancelled = totals.cancelled + 1
+            end
+        end
+    end
+    for _, row in ipairs(rows) do
+        row.unit = row.known > 0 and row.knownNet / row.known or nil
+        local tries = row.sales + row.expired
+        row.sellThrough = tries >= 3 and row.sales / tries or nil
+    end
+    table.sort(rows, function(a, b) return a.net > b.net end)
+    local tries = totals.sales + totals.expired
+    totals.sellThrough = tries >= 3 and totals.sales / tries or nil
+    local value = { source = from, rows = rows, totals = totals, days = days, byKey = byKey }
+    cache[slot] = { key = key, at = now(), value = value }
+    return value
+end
+
+-- Your average sale price for one item over the last 30 days, after the cut: unit, units, row.
+function addon.realizedPrice(id)
+    if not finite(id) then return end
+    local summary = addon.salesSummary(30)
+    local row = summary.byKey[id]
+    if row and row.unit then return row.unit, row.known, row end
+    return nil, 0, row
+end
+
+-- Kept for older callers: every retained sale, newest first, as { name, net, t }.
+function addon.recordedSales()
+    local list, from = source()
+    local out = { available = true, source = from, net = 0, count = 0, rows = {} }
+    for _, entry in ipairs(list) do
+        if type(entry) == "table" and entry.k == "sale" and finite(entry.p) then
+            local net = entry.p - math.max(0, finite(entry.cut) and entry.cut or 0)
+            out.net, out.count = out.net + net, out.count + 1
+            out.rows[#out.rows + 1] = { name = readable(entry.name, "string") and entry.name ~= "" and entry.name or "Unknown item", net = net, t = entry.t or 0, q = entry.q }
+        end
+    end
+    table.sort(out.rows, function(a, b) return a.t > b.t end)
+    return out
+end
+
+-- One tooltip line for an item you have sold lately, or nil.
+function addon.saleTooltipLine(id)
+    local unit, units, row = addon.realizedPrice(id)
+    if not row or row.sales == 0 then return end
+    local text = unit and ("You sold %d in 30 days, %s each after the cut"):format(units, addon.coins(unit))
+        or ("You sold it %s in 30 days, %s after the cut"):format(addon.plural(row.sales, "time"), addon.coins(row.net))
+    if row.expired > 0 then
+        text = text .. ("; %d of %d auctions expired"):format(row.expired, row.sales + row.expired)
+    end
+    return text
+end
+
+-- What you sold of one guide's loot in the last 30 days, and how your sale prices compare
+-- with the prices its estimate uses now. nil when you sold none of it.
+function addon.guideSales(guide, estimate)
+    if type(guide) ~= "table" then return end
+    local summary = addon.salesSummary(30)
+    local out = { net = 0, sales = 0, items = {} }
+    local seen = {}
+    local function count(id)
+        if not finite(id) or seen[id] then return end
+        seen[id] = true
+        local row = summary.byKey[id]
+        if row and row.sales > 0 then
+            out.net, out.sales = out.net + row.net, out.sales + row.sales
+            out.items[#out.items + 1] = row
+        end
+    end
+    for _, target in ipairs(guide.targets or {}) do if type(target) == "table" then count(target[1]) end end
+    for id in pairs(guide.yield or {}) do count(id) end
+    if out.sales == 0 then return end
+    table.sort(out.items, function(a, b) return a.net > b.net end)
+    -- Weighted by what each item adds to the estimate, items with at least 5 units sold.
+    local mine, model, names = 0, 0, {}
+    for _, target in ipairs(estimate and estimate.targets or {}) do
+        local q = target.quantity and target.quantity[2]
+        local price = target.price and target.price.net
+        local row = summary.byKey[target.id]
+        if finite(q) and q > 0 and finite(price) and price > 0 and row and row.unit and row.known >= 5 then
+            mine, model = mine + q * row.unit, model + q * price
+            names[#names + 1] = target.name or (row.name or tostring(target.id))
+        end
+    end
+    if model > 0 then out.ratio, out.ratioItems = mine / model, names end
+    return out
+end
+
+-- Chat summary for /gt sales.
+function addon.salesReport()
+    local summary = addon.salesSummary(30)
+    local t = summary.totals
+    local say = addon.say
+    if t.sales == 0 and t.expired == 0 then
+        say(summary.source == "AHledger"
+            and "No auction sales in AHledger's ledger for the last 30 days. Sales count when you take the mail."
+            or "No auction sales noted yet. GoldTrail counts a sale when you take its mail at a mailbox.")
+        return
+    end
+    say(("Last 30 days: %s after the cut from %s%s%s. From %s."):format(addon.coins(t.net), addon.plural(t.sales, "sale"),
+        t.units > 0 and (" (" .. t.units .. " units)") or "",
+        t.expired > 0 and ("; %d expired"):format(t.expired) or "",
+        summary.source == "AHledger" and "AHledger's ledger" or "your auction mail"))
+    for index = 1, math.min(5, #summary.rows) do
+        local row = summary.rows[index]
+        if row.sales > 0 then
+            say(("  %s: %s%s"):format(row.name or ("item " .. tostring(row.id)), addon.coins(row.net),
+                row.unit and (", %d at %s each"):format(row.known, addon.coins(row.unit)) or ""))
+        end
+    end
+end

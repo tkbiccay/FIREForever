@@ -1,0 +1,145 @@
+local _, ns = ...
+local L = ns.L
+local Style = ns.Style
+
+-- Bloc « Récompenses » de la fiche d'une quête (UI/QuestPanel.lua), à l'image de celui du
+-- journal du jeu : bandeau sombre, « Vous pourrez choisir une de ces récompenses : », les
+-- objets en boutons sur deux colonnes, puis « Vous recevrez également : » avec l'XP, l'argent
+-- et les récompenses fixes. Relevé dans le code du jeu (QuestMapFrame.xml, QuestInfo.xml) :
+-- mêmes atlas, mêmes polices, mêmes phrases (textes du jeu, déjà traduits).
+local QuestRewards = {}
+ns.QuestRewards = QuestRewards
+
+local P = Style.QUEST_PAGE
+-- SmallItemButtonTemplate : 134 × 30 dans le jeu. Sa taille n'est pas touchée (un modèle
+-- natif redimensionné déborde de sa zone cliquable) ; on règle seulement l'espace autour.
+local BUTTON_W, BUTTON_H = 134, 30
+local GAP_X, GAP_Y, INSET = 12, 6, 16
+-- Hauteur du bandeau quand le client ne donne pas celle de l'atlas (ou n'a pas l'atlas).
+local HEADER = 46
+
+-- Icône, nom et qualité demandés au CLIENT par le numéro de l'objet : la base de l'addon ne
+-- connaît que les objets ramassés, et une récompense jamais prise y est absente (elle
+-- s'affichait avec un point d'interrogation rouge). 134400 = point d'interrogation.
+local function setItem(button, itemID)
+    button.Icon:SetTexture(C_Item.GetItemIconByID(itemID) or 134400)
+    local known = ns.Index.items[itemID]
+    button.Name:SetText(ns.LocalNames.Item(itemID, known and known.n) or ("#" .. itemID))
+    button.Name:SetTextColor(Style.QualityColor(ns.LocalNames.ItemQuality(itemID) or (known and known.q)))
+end
+
+local function newButton(block)
+    -- Le modèle de base, sans script : sa variante « récompense de quête » lit la quête
+    -- sélectionnée dans le journal du jeu, et montrerait l'infobulle d'une autre quête.
+    local button = CreateFrame("Button", nil, block, "SmallItemButtonTemplate")
+    -- Liseré doré autour de l'icône de la récompense que tu as PRISE : une texture à nous,
+    -- le modèle de base n'a pas de bord d'icône. Sous-couche la plus basse : dans la même
+    -- sous-couche que l'icône du modèle, il passait DEVANT elle (carré jaune, vu en jeu).
+    button.Taken = button:CreateTexture(nil, "BACKGROUND", nil, -8)
+    button.Taken:SetPoint("TOPLEFT", button.Icon, -2, 2)
+    button.Taken:SetPoint("BOTTOMRIGHT", button.Icon, 2, -2)
+    button.Taken:SetColorTexture(1, 0.82, 0, 1)
+    button:SetScript("OnEnter", function(self)
+        local e = self.entry
+        if not e.itemID then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(e.itemID)
+        if e.taken > 0 then GameTooltip:AddLine(L.QUEST_CHOICE:format(e.taken), 1, 0.82, 0) end
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", GameTooltip_Hide)
+    -- Fiche de l'objet, s'il en a une : l'onglet Items ne connaît que les objets vus, et
+    -- ouvrir la fiche d'un objet absent montrerait un autre objet.
+    button:SetScript("OnClick", function(self)
+        local itemID = self.entry.itemID
+        if itemID and ns.Index.items[itemID] then ns.MainFrame:ShowItem(itemID) end
+    end)
+    return button
+end
+
+function QuestRewards.Create(parent)
+    local block = CreateFrame("Frame", nil, parent)
+    block.buttons = {}
+    block.Top = block:CreateTexture(nil, "BORDER")
+    block.Top:SetPoint("TOPLEFT")
+    block.Top:SetPoint("TOPRIGHT")
+    local top = Style.Atlas(block.Top, P.rewardTop)
+    block.header = top and top.height or HEADER
+    block.Top:SetHeight(block.header)
+    block.Fill = block:CreateTexture(nil, "BACKGROUND")
+    block.Fill:SetPoint("TOPLEFT", block.Top, "BOTTOMLEFT")
+    block.Fill:SetPoint("BOTTOMRIGHT")
+    -- Sans l'art du jeu : un fond uni sombre, qui garde le texte clair lisible.
+    if not Style.Atlas(block.Fill, P.rewardFill) then
+        block.Top:SetColorTexture(0.12, 0.09, 0.06, 1)
+        block.Fill:SetColorTexture(0.08, 0.06, 0.04, 1)
+    end
+    block.Bottom = block:CreateTexture(nil, "BORDER")
+    block.Bottom:SetPoint("BOTTOMLEFT")
+    block.Bottom:SetPoint("BOTTOMRIGHT")
+    local bottom = Style.Atlas(block.Bottom, P.rewardBottom)
+    block.Bottom:SetHeight(bottom and bottom.height or 1)
+    block.Bottom:SetShown(bottom ~= nil)
+    block.Label = block:CreateFontString(nil, "ARTWORK", "QuestFont_Huge")
+    block.Label:SetPoint("CENTER", block.Top)
+    block.Label:SetText(REWARDS)
+    block.Label:SetTextColor(unpack(P.rewardText))
+    for _, key in ipairs({ "Choose", "Also" }) do
+        local fs = block:CreateFontString(nil, "ARTWORK", "QuestMapRewardsFont")
+        fs:SetJustifyH("LEFT")
+        fs:SetTextColor(unpack(P.rewardText))
+        block[key] = fs
+    end
+    return block
+end
+
+-- Remplit le bloc pour la fiche q et renvoie sa hauteur (0 : rien à montrer, bloc caché).
+-- Une quête seulement acceptée avant la 1.10.0 n'a pas encore de récompense connue.
+function QuestRewards.Fill(block, q)
+    local choices, fixed = {}, {}
+    for _, id in ipairs(q.choices or {}) do choices[#choices + 1] = { itemID = id, taken = q.taken[id] or 0 } end
+    if (q.xp or 0) > 0 then fixed[#fixed + 1] = { icon = P.xpIcon, text = tostring(q.xp) } end
+    if (q.money or 0) > 0 then fixed[#fixed + 1] = { icon = P.moneyIcon, text = Style.Money(q.money, true) } end
+    for _, id in ipairs(q.rewards or {}) do fixed[#fixed + 1] = { itemID = id, taken = 0 } end
+    block:SetShown(#choices + #fixed > 0)
+    if #choices + #fixed == 0 then return 0 end
+
+    -- Autant de colonnes que la largeur en loge (2 dans la demi-fiche par défaut, 1 quand
+    -- la fenêtre est réduite) : un nombre fixe débordait de la page.
+    local columns = math.max(1, math.floor((block:GetWidth() - INSET * 2 + GAP_X) / (BUTTON_W + GAP_X)))
+    local y, used = block.header + GAP_Y, 0
+    local function section(text, label, entries)
+        text:SetShown(#entries > 0)
+        if #entries == 0 then return end
+        text:ClearAllPoints()
+        text:SetPoint("TOPLEFT", INSET, -y)
+        text:SetText(label)
+        y = y + text:GetStringHeight() + GAP_Y
+        for i, entry in ipairs(entries) do
+            used = used + 1
+            local button = block.buttons[used] or newButton(block)
+            block.buttons[used] = button
+            button.entry = entry
+            local col, line = (i - 1) % columns, math.floor((i - 1) / columns)
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", INSET + col * (BUTTON_W + GAP_X), -(y + line * (BUTTON_H + GAP_Y)))
+            button.Count:SetText("")
+            button.Taken:SetShown(entry.itemID ~= nil and entry.taken > 0)
+            if entry.itemID then
+                setItem(button, entry.itemID)
+            else
+                button.Icon:SetTexture(entry.icon)
+                button.Name:SetText(entry.text)
+                button.Name:SetTextColor(1, 1, 1)
+            end
+            button:Show()
+        end
+        y = y + math.ceil(#entries / columns) * (BUTTON_H + GAP_Y) + GAP_Y
+    end
+    section(block.Choose, REWARD_CHOICES, choices)
+    -- « également » seulement s'il y a eu un choix au-dessus : la phrase du jeu change.
+    section(block.Also, #choices > 0 and REWARD_ITEMS or REWARD_ITEMS_ONLY, fixed)
+    for i = used + 1, #block.buttons do block.buttons[i]:Hide() end
+    block:SetHeight(y + GAP_Y)
+    return y + GAP_Y
+end

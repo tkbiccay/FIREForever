@@ -1,0 +1,196 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Lit chaque fenêtre de loot, la découpe par source (GUID), et confie la décision au
+-- Classifier. Ce module ne fait que de l'I/O avec l'API WoW : aucune règle métier ici.
+
+-- Une fenêtre de récolte suit de peu le sort correspondant. 3 s couvrent le temps
+-- d'incantation plus la latence, sans attraper un loot sans rapport.
+local GATHER_WINDOW = 3
+-- Sorts de référence (rang 1) : on compare par NOM, car tous les rangs d'un même
+-- métier portent le même nom localisé. Cela évite de maintenir une liste d'IDs par rang
+-- que Forever pourrait avoir changée.
+local GATHER_REFERENCE_SPELLS = { 8613, 2366, 2575 } -- Dépeçage, Herboristerie, Minage
+local gatherNames = {}
+local lastGatherCast = 0
+local windowHandled = false
+local moneyPatterns
+
+ns.On("ID_READY", function()
+    for _, spellID in ipairs(GATHER_REFERENCE_SPELLS) do
+        local name = C_Spell.GetSpellName(spellID)
+        if name then gatherNames[name] = true end
+    end
+    -- Formats du client (localisés), avec repli anglais au cas où une chaîne manquerait.
+    moneyPatterns = U.MoneyPatterns(GOLD_AMOUNT or "%d Gold", SILVER_AMOUNT or "%d Silver",
+        COPPER_AMOUNT or "%d Copper")
+end)
+
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+    if unit ~= "player" or U.IsSecret(spellID) then return end
+    local name = C_Spell.GetSpellName(spellID)
+    if name and gatherNames[name] then lastGatherCast = GetTime() end
+end)
+
+local itemIDFromLink = U.ItemIDFromLink
+
+-- Lecture unique des slots (DRY) : { itemID, qty, meta, coins, text, sources }.
+-- sources reprend les paires (guid, qté) de GetLootSourceInfo : en loot de zone, un même
+-- slot peut agréger plusieurs cadavres. Les slots d'or n'ont pas d'itemID, mais leurs GUID
+-- comptent (un cadavre « or seulement » est un essai). Pour eux, coins est le montant
+-- décodé du texte du slot : le total du cadavre, avant partage de groupe.
+local function readSlots()
+    local slots = {}
+    for slot = 1, GetNumLootItems() do
+        local icon, name, qty, currencyID, quality = GetLootSlotInfo(slot)
+        local isMoney = GetLootSlotType(slot) == Enum.LootSlotType.Money
+        local itemID = not currencyID and not isMoney and itemIDFromLink(GetLootSlotLink(slot)) or nil
+        slots[#slots + 1] = {
+            itemID = itemID,
+            qty = qty or 1,
+            -- Prix marchand (11e retour), en cache puisque l'item est affiché dans la fenêtre.
+            meta = { name = name, quality = quality, icon = icon,
+                sell = itemID and select(11, C_Item.GetItemInfo(itemID)) or nil },
+            coins = isMoney and U.ParseMoney(name, moneyPatterns) or nil,
+            text = isMoney and name or nil,
+            sources = GetLootSourceInfo and { GetLootSourceInfo(slot) } or {},
+        }
+    end
+    return slots
+end
+
+-- Répartit l'argent d'un slot entre ses cadavres. Avec un seul cadavre, tout lui revient.
+-- Avec plusieurs (loot de zone), on n'utilise les quantités de GetLootSourceInfo que si
+-- leur somme retombe exactement sur le montant décodé : c'est la preuve qu'elles sont en
+-- cuivre, une unité que l'API ne documente pas. Sinon on n'invente pas de répartition.
+local function splitCoins(slot, sources, coins)
+    local total = 0
+    for i = 2, #sources, 2 do total = total + (sources[i] or 0) end
+    ns.Debug(ns.L.DBG_MONEY, tostring(slot.text), tostring(slot.coins), total)
+    if #sources == 2 then
+        coins[sources[1]] = (coins[sources[1]] or 0) + slot.coins
+    elseif total == slot.coins then
+        for i = 1, #sources, 2 do coins[sources[i]] = (coins[sources[i]] or 0) + sources[i + 1] end
+    else
+        ns.db.stats.moneySkipped = ns.db.stats.moneySkipped + 1
+    end
+end
+
+-- Regroupe par GUID source. Repli si GetLootSourceInfo est absent de ce client : toute
+-- la fenêtre est attribuée à la cible morte. C'est moins précis (pas de loot de zone),
+-- mais l'addon reste utilisable.
+local function groupBySource(slots)
+    local fallback = not GetLootSourceInfo and UnitIsDead("target") and UnitGUID("target")
+    local bySource, meta, coins = {}, {}, {}
+    for _, s in ipairs(slots) do
+        if s.itemID then meta[s.itemID] = s.meta end
+        local sources = fallback and { fallback, s.qty } or s.sources
+        for i = 1, #sources, 2 do
+            local guid, qty = sources[i], sources[i + 1]
+            -- Test AVANT l'indexation : une valeur secrète ne peut pas servir de clé de table.
+            if U.IsSecret(guid) then
+                ns.db.stats.skippedSecret = ns.db.stats.skippedSecret + 1
+            else
+                local set = bySource[guid] or {}
+                bySource[guid] = set
+                if s.itemID then set[s.itemID] = (set[s.itemID] or 0) + (qty or s.qty) end
+            end
+        end
+        -- Garde secret : en loot de zone, les sources secrètes rendraient la répartition fausse.
+        if s.coins and #sources > 0 and not U.IsSecret(sources[1]) then splitCoins(s, sources, coins) end
+    end
+    return bySource, meta, coins
+end
+
+-- Butin de la fenêtre en cours, envoyé en un seul ID_LOOTED à la fin (session de farm).
+local looted
+
+local function record(key, pos, countAttempt, items, meta)
+    if countAttempt then ns.Store:RecordAttempt(key, pos) end
+    for itemID, qty in pairs(items) do
+        ns.Store:RecordDrop(key, itemID, qty, meta[itemID])
+        looted.value = looted.value + qty * ns.Value.Price(itemID)
+    end
+end
+
+-- Valeur « marchand » d'un cadavre = pièces + revente au PNJ de ses items. Elle sert au
+-- min/max par cadavre (bloc Argent) ; la valeur estimée au prix HV est calculée à part,
+-- à l'affichage (Data/Value.lua).
+local function corpseValue(coins, items, meta)
+    local value = coins
+    for itemID, qty in pairs(items) do
+        value = value + ((meta[itemID] and meta[itemID].sell) or 0) * qty
+    end
+    return value
+end
+
+-- La pêche n'a pas de GUID exploitable (le bouchon change à chaque lancer et peut ne
+-- pas être renvoyé) : on lit donc les slots directement. La source est la zone, et
+-- chaque fenêtre compte comme un essai.
+local function handleFishing(pos, slots)
+    if not pos then return end
+    local items, meta = {}, {}
+    for _, s in ipairs(slots) do
+        if s.itemID then
+            items[s.itemID] = (items[s.itemID] or 0) + s.qty
+            meta[s.itemID] = s.meta
+        end
+    end
+    record(U.SourceKey("f", pos.mapID), pos, true, items, meta)
+end
+
+local function handleSources(pos, bySource, meta, coins)
+    local gatherHint = GetTime() - lastGatherCast < GATHER_WINDOW
+    local now = time()
+    for guid, items in pairs(bySource) do
+        local kind, id = U.ParseGUID(guid)
+        if kind then -- les items de conteneur (GUID "Item-…") sont ignorés ici
+            local action, countAttempt, toRecord =
+                ns.Classifier.OnLoot(ns.db.guids, guid, kind, items, now, gatherHint)
+            if action == "ignore" then
+                ns.Debug(ns.L.DBG_IGNORE, guid)
+            else
+                local key = U.SourceKey(action == "gather" and "s" or kind, id)
+                if kind == "o" then
+                    ns.Names:CaptureObjectName(key)
+                    -- Position fine du nœud, une fois par nœud : countAttempt est faux quand le
+                    -- même filon est rouvert (miné en plusieurs coups).
+                end
+                record(key, pos, countAttempt, toRecord, meta)
+                -- Après record : le butin de CETTE récolte est déjà compté, et Gather.lua en
+                -- déduit le métier de l'objet (Nodes.Kind) dès la toute première récolte.
+                if kind == "o" and countAttempt then ns.Fire("ID_NODE_HARVEST", id, key, pos) end
+                -- Pour une créature, « loot » n'arrive qu'à la première ouverture du
+                -- cadavre : c'est exactement un échantillon d'argent par cadavre.
+                if action == "loot" and kind == "c" then
+                    local c = coins[guid] or 0
+                    ns.Store:RecordMoney(key, c, corpseValue(c, items, meta))
+                    looted.coins = looted.coins + c
+                end
+                ns.Names:Request(key)
+            end
+        end
+    end
+end
+
+-- LOOT_READY plutôt que LOOT_OPENED : avec le loot automatique, les slots commencent à se
+-- vider juste après LOOT_READY. LOOT_READY peut aussi arriver plusieurs fois pour une même
+-- fenêtre, d'où le verrou windowHandled, libéré à LOOT_CLOSED.
+ns.On("LOOT_READY", function()
+    if windowHandled then return end
+    windowHandled = true
+    local slots = readSlots()
+    local pos = U.PlayerPos()
+    looted = { coins = 0, value = 0 }
+    if IsFishingLoot() then
+        handleFishing(pos, slots)
+    else
+        handleSources(pos, groupBySource(slots))
+    end
+    -- Un seul signal par fenêtre et non par item : une fenêtre AoE de 10 items ne
+    -- déclenche qu'un rafraîchissement de l'UI et de la carte.
+    ns.Fire("ID_LOOTED", looted.coins, looted.value)
+    ns.Fire("ID_DATA_CHANGED")
+end)
+
+ns.On("LOOT_CLOSED", function() windowHandled = false end)

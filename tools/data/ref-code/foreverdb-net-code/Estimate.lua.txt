@@ -1,0 +1,125 @@
+-- Estimated cost (0.66.0): what an item, or your best-in-slot picks, might cost from other players, as on the site's best in
+-- slot pages (Iska on Discord, 18 Nov 2026). Prices are your own auction house scans (Auctions.lua ns.ahPrice: this realm,
+-- your faction's auction house first); a crafted item is also costed by its materials (Data/Recipes.lua), each from your scan
+-- or a vendor (LootBrowser.lua LB.sources), and the cheaper way wins. Only a guide, never a shop (the owner, 18 Nov 2026:
+-- nothing may read as if ForeverDB sells items), so the words are "estimated cost", never "buy".
+local _, ns = ...
+local L = ns.L or function(s) return s end
+local E = {}
+ns.estimate = E
+
+local made          -- [item] = { count, { { material, n }, ... } } from the client's recipes
+local function buildMade()
+  if made then return end
+  made = {}
+  for _, recipes in pairs(ns.recipes or {}) do
+    if type(recipes) == "table" then
+      for _, r in ipairs(recipes) do
+        local out = type(r) == "table" and tonumber(r[7])
+        if out and not made[out] then
+          local mats = {}
+          for token in tostring(r[9] or ""):gmatch("[^,]+") do
+            local id, n = token:match("^(%d+):?(%d*)$")
+            if id then mats[#mats + 1] = { tonumber(id), tonumber(n) or 1 } end
+          end
+          if #mats > 0 then made[out] = { math.max(1, tonumber(r[8]) or 1), mats } end
+        end
+      end
+    end
+  end
+end
+function E.forget() made = nil end
+
+-- Your auction house's price for one: the median of the last scan, else its lowest buyout; nil without one
+local function ahUnit(id)
+  local p = ns.ahPrice and ns.ahPrice(id)
+  if not p then return nil end
+  local v = (tonumber(p.med) or 0) > 0 and p.med or tonumber(p.min) or 0
+  return v > 0 and v or nil
+end
+-- The cheapest vendor that sells it without a limit or a standing
+local function vendorUnit(id)
+  local LB = ns.lootBrowser
+  local ok, list = pcall(function() return LB and LB.sources and LB.sources(id) end)
+  local best
+  for _, s in ipairs(ok and type(list) == "table" and list or {}) do
+    local c = tonumber(s.copper) or 0
+    if s.kind == "vendor" and c > 0 and not s.standing and not s.rank and (not best or c < best) then best = c end
+  end
+  return best
+end
+-- One material: the cheaper of your auction house and a vendor; nil, nil when neither knows it
+local function unit(id)
+  local a, v = ahUnit(id), vendorUnit(id)
+  if a and v then return math.min(a, v), v <= a end
+  if a then return a, false end
+  if v then return v, true end
+end
+
+-- { c = copper, how = "ah" | "mats", mats = { { id, n, each, vendor } } } or nil. tradeable = false: only its materials count
+-- (it binds when picked up, so nobody can sell it to you)
+function E.cost(id, tradeable)
+  id = tonumber(id)
+  if not id then return nil end
+  buildMade()
+  local ah = tradeable ~= false and ahUnit(id) or nil
+  local m = made[id]
+  if m then
+    local total, mats = 0, {}
+    for _, x in ipairs(m[2]) do
+      local each, vendor = unit(x[1])
+      if not each then total = nil; break end
+      total = total + each * x[2]
+      mats[#mats + 1] = { x[1], x[2], each, vendor }
+    end
+    if total then
+      total = math.floor(total / m[1] + 0.5)
+      if not ah or total < ah then return { c = total, how = "mats", mats = mats } end
+    end
+  end
+  return ah and { c = ah, how = "ah" } or nil
+end
+
+local function money(c) return ns.ui and ns.ui.money and ns.ui.money(c) or (tostring(math.floor(c / 10000)) .. "g") end
+local function nameOf(id)
+  local LB = ns.lootBrowser
+  local i = LB and LB.info and LB.info(id)
+  return (i and i.name and i.name ~= "?" and i.name) or (ns.searchItemNames and ns.searchItemNames[id]) or L("Item %s"):format(id)
+end
+-- "Estimated cost: 12s 50c (your auction house)" or "(materials)"
+function E.short(r)
+  if not r then return nil end
+  return L("Estimated cost: %s (%s)"):format(money(r.c), r.how == "mats" and L("materials") or L("your auction house"))
+end
+-- "2 × Bolt of Wool, 1 × Coarse Thread (vendor)"
+function E.matsText(r)
+  local out = {}
+  for _, m in ipairs(r and r.mats or {}) do out[#out + 1] = ("%d × %s%s"):format(m[2], nameOf(m[1]), m[4] and (" " .. L("(vendor)")) or "") end
+  return table.concat(out, ", ")
+end
+
+-- Does it bind when picked up? From the game's item info when it's cached (bindType 1); nil when unknown
+function E.bop(id)
+  local get = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
+  if not get then return nil end
+  local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bind = pcall(get, id)
+  if ok and bind ~= nil then return bind == 1 end
+  return nil
+end
+
+-- The search rows' closing line for a list of items: the total, and what isn't counted
+function E.totalRow(ids)
+  local total, missing, bound = 0, 0, 0
+  for _, id in ipairs(ids) do
+    local bop = E.bop(id)
+    local r = E.cost(id, not bop)
+    if r then total = total + r.c elseif bop then bound = bound + 1 else missing = missing + 1 end
+  end
+  local notes = {}
+  if missing > 0 then notes[#notes + 1] = L("%d without a price in your scans"):format(missing) end
+  if bound > 0 then notes[#notes + 1] = L("%d can't be traded"):format(bound) end
+  local note = #notes > 0 and (L("Not counted: %s."):format(table.concat(notes, ", ")) .. " ") or ""
+  return { L("Estimated cost of these picks: %s"):format(money(total)),
+    note .. L("A rough guide from your own auction house scans; open the auction house to refresh them. ForeverDB sells nothing."),
+    1, 0.82, 0 }
+end

@@ -1,0 +1,359 @@
+local _, addon = ...
+local call = addon.safeCall
+local REVISION = "forever-fishing-2026-11-16-v1"
+local function finite(n) return addon.readable(n,"number") and n==n and math.abs(n)<math.huge end
+local labels={none="No fishing reward buff",uncommon="Uncommon Fishing",rare="Rare Fishing",unknown="Fishing reward buff unknown",mixed="Buff changed during run"}
+local availability={{"Typical",1},{"Crowded",0.5},{"Quiet",1.5}}
+-- Catch shares per landed catch. Trunks, Rumsey Rum, Stonescale Eel and Raw Greater
+-- Sagefish only come from wreckage and schools, so their proportions in Wowhead Forever's
+-- zone fishing tables (checked 2026-11-20) are the proportions a pool circuit lands.
+-- Rum has no AH price and is left out; shares therefore sum to less than 1.
+-- Stonescale Eel lands 1-3 at a time, so its share is a quantity per catch (x2).
+local plans={
+    -- Wetlands, 12,932 catches: Watertight Trunk 3.0%, Stranglekelp 1.6%, Rumsey Rum Dark 1.1%.
+    wetlandswreckage={kind="wreckage",mix={[21113]=0.52,[3820]=0.28}},
+    -- Stranglethorn, 58,605 catches: Iron Bound 3.1%, Mithril Bound 2.8%, Stranglekelp 2.5%, Rum 1.4%.
+    stranglethornwreckage={kind="wreckage",mix={[21150]=0.32,[21228]=0.29,[3820]=0.25}},
+    -- Tanaris, 14,397 catches: Mithril Bound 5.1%, Stranglekelp 1.8%, Rum 1.2%.
+    tanariswreckage={kind="wreckage",mix={[21228]=0.63,[3820]=0.22}},
+    -- Feralas, 9,788 catches: Stonescale Eel 2.3%, Mithril Bound 1.9%, Stranglekelp 1.0%, Rum 0.6%.
+    feralaseelpools={kind="mixed",mix={[13422]=0.80,[21228]=0.33}},
+    -- Lake Nazferiti schools land only Raw Greater Sagefish; 0.9 allows for lost casts.
+    stranglethornsagepools={kind="pool",mix={[21153]=0.9}},
+    -- Alterac, 8,161 catches: Raw Greater Sagefish 39.1%, Iron Bound 6.6%, Rum 1.9%.
+    alteracsagepools={kind="pool",mix={[21153]=0.82,[21150]=0.14}},
+    -- Redridge, 17,540 catches: Whimsyfin 4.5%, all from its schools. Like the sagefish
+    -- schools, a school lands its own fish; 0.9 allows for lost casts.
+    whimsyfin={kind="pool",mix={[251524]=0.9}},
+}
+-- Expected contents per trunk from Wowhead Forever openings (checked 2026-11-20):
+-- chance x average stack, stacks being even across their range. Random greens, gems and
+-- recipes (about 0.1% each) are left out. Coin is a historical figure; Wowhead does not
+-- record it. Coins are not charged an AH cut.
+local containers={
+    [21113]={coin=551/4,items={[2319]=0.368*3,[2997]=0.356*2,[4234]=0.280*1.5,[4305]=0.270*1.5,[3385]=0.202*1.5,[929]=0.196*1.5},
+        basis="4,063 Forever openings on Wowhead",source="https://www.wowhead.com/forever/item=21113/watertight-trunk"},
+    [21150]={coin=100,items={[4305]=0.361*2,[4234]=0.358*3,[4304]=0.273*1.5,[4339]=0.263*1.5,[3827]=0.185*1.5,[1710]=0.184*1.5},
+        basis="3,595 Forever openings on Wowhead",source="https://www.wowhead.com/forever/item=21150/iron-bound-trunk"},
+    [21228]={coin=4276/27,items={[4339]=0.354*2,[4304]=0.323*3,[8170]=0.276*1.5,[14048]=0.272*1.5,[6149]=0.173*1.5,[3928]=0.167*1.5},
+        basis="2,761 Forever openings on Wowhead",source="https://www.wowhead.com/forever/item=21228/mithril-bound-trunk"},
+}
+addon.fishingContainerModels=containers
+-- Openable fish IDs verified on Wowhead Forever; these have no assumed bonus
+-- price. They must be opened before their run can establish a full-value rate.
+local openables={[6643]=true,[6645]=true,[6647]=true,[8366]=true,[13881]=true,[13891]=true,[21243]=true}
+for id in pairs(containers) do openables[id]=true end
+for _,guide in ipairs(addon.guides) do
+    local plan=plans[guide.id]
+    if plan then
+        guide.fishingPlan=plan
+        guide.yieldPending=false
+        guide.yield={}
+        for id,share in pairs(plan.mix) do guide.yield[id]={6*3*share,12*4*share,18*5*share} end
+        guide.yieldSource="Forever catch and trunk data + assumed pool pace"
+        guide.yieldBasis="Catch shares come from Wowhead Forever's zone fishing tables and trunk contents from thousands of Forever openings. The pace is assumed: 6/12/18 pools per hour and 3/4/5 landed catches per pool, with travel, competition and escapes folded in rather than a claimed respawn timer. Rare greens, rum and unknown reward-buff bonuses are excluded. This range is not a confidence interval."
+        if guide.researchSample then guide.researchSample.limitations=guide.researchSample.limitations .. " A separate planning model now supplies an explicitly assumed range; this research record is not its measured yield." end
+        guide.sell="Compare your own market prices. Planning estimates use expected trunk contents, not the unopened box's vendor price. Trunks actually caught during a run retain item valuation until an opening is attributed; contents replace that trunk, never add to it."
+    end
+end
+
+function addon.fishingBuff()
+    local api=C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+    if type(api)~="function" and C_UnitAuras and type(C_UnitAuras.GetUnitAuraBySpellID)=="function" then
+        api=function(id) return C_UnitAuras.GetUnitAuraBySpellID("player",id) end
+    end
+    if type(api)=="function" then
+        local okR,rare=pcall(api,1280342)
+        local okU,uncommon=pcall(api,1280341)
+        if not okR or not okU or (issecretvalue and (issecretvalue(rare) or issecretvalue(uncommon))) then return "unknown" end
+        if rare then return "rare" elseif uncommon then return "uncommon" else return "none" end
+    end
+    if type(UnitBuff)=="function" then
+        local found="none"
+        for i=1,255 do
+            local ok,name,_,_,_,_,_,_,_,_,id=pcall(UnitBuff,"player",i)
+            if not ok or (issecretvalue and (issecretvalue(name) or issecretvalue(id))) then return "unknown" end
+            if not name then return found end
+            if id==1280342 then return "rare" elseif id==1280341 then found="uncommon" end
+        end
+    end
+    return "unknown"
+end
+function addon.fishingCondition()
+    local gear=addon.currentFishingGear and addon.currentFishingGear() or {}
+    return {revision=REVISION,buff=addon.fishingBuff(),skill=not gear.unlearned and finite(gear.total) and gear.total>=0 and math.floor(gear.total/25) or "unknown"}
+end
+function addon.copyFishingCondition(value)
+    if type(value)~="table" then return end
+    return {revision=value.revision,buff=value.buff,skill=value.skill,kind=value.kind,casts=value.casts,catches=value.catches,unopened=value.unopened}
+end
+function addon.unopenedFishingContainers(items)
+    local count=0
+    for id in pairs(openables) do count=count+math.max(0,tonumber((items or {})[id]) or 0) end
+    return count
+end
+function addon.finalizeFishingSession(session)
+    if session.fishing then
+        local count=addon.unopenedFishingContainers(session.items)
+        for id in pairs(session.fishingOpenableIDs or {}) do
+            if not openables[id] then count=count+math.max(0,session.items[id] or 0) end
+        end
+        for _ in pairs(session.fishingPartial or {}) do count=count+1 end
+        session.fishing.unopened=count
+    end
+end
+function addon.noteFishingCatch(session,pool,condition)
+    if session.mode~="fish" then return end
+    local f=session.fishing
+    condition=condition or addon.fishingCondition()
+    if not f then f=addon.copyFishingCondition(condition);session.fishing=f end
+    for _,key in ipairs({"buff","skill"}) do if f[key]~=condition[key] then f[key]="mixed" end end
+    local landed=addon.fishingCondition()
+    for _,key in ipairs({"buff","skill"}) do if condition[key]~=landed[key] then f[key]="mixed" end end
+    local kind=pool and ((pool=="Floating Wreckage" or pool=="Floating Debris") and "wreckage" or "pool") or "open"
+    if not f.kind then f.kind=kind elseif f.kind~=kind then f.kind="mixed" end
+    f.catches=(f.catches or 0)+1
+end
+function addon.fishingRunMatches(run,guide)
+    if type(guide)=="string" then
+        local id=guide
+        guide=nil
+        for _,g in ipairs(addon.guides) do if g.id==id then guide=g;break end end
+    end
+    if not guide or guide.mode~="fish" then return true end
+    local f=run.fishing
+    local current=addon.fishingCondition()
+    local kind=guide.fishingPlan and guide.fishingPlan.kind or "pool"
+    return type(f)=="table" and f.revision==REVISION and (f.unopened or 0)==0 and f.buff==current.buff
+        and f.buff~="unknown" and f.buff~="mixed" and f.skill==current.skill and f.skill~="unknown"
+        and f.kind==kind
+end
+function addon.fishingSamples(guide)
+    local groups,out={},{}
+    local name,realm=call(UnitName,"player"),call(GetRealmName) or ""
+    local market=addon.priceSnapshot and addon.priceSnapshot.market
+    for _,run in ipairs(addon.getRunHistory()) do
+        local f=run.fishing
+        if run.guide==guide.id and run.char==name and run.realm==realm and run.market==market
+            and type(f)=="table" and f.revision==REVISION and (f.unopened or 0)==0
+            and (f.buff=="none" or f.buff=="uncommon" or f.buff=="rare") and finite(f.skill)
+            and (f.kind=="open" or f.kind=="pool" or f.kind=="wreckage" or f.kind=="mixed")
+            and run.rateAvailable~=false and (run.seconds or 0)>=60 and addon.runIsMeaningful(run) then
+            local key=f.buff .. ":" .. f.skill .. ":" .. f.kind
+            local group=groups[key]
+            if not group then group={condition=f,seconds=0,net=0,runs=0,key=key};groups[key]=group;out[#out+1]=group end
+            group.seconds=group.seconds+run.seconds;group.net=group.net+run.net;group.runs=group.runs+1
+        end
+    end
+    table.sort(out,function(a,b) return a.key<b.key end)
+    for _,group in ipairs(out) do group.rate=group.net*3600/group.seconds end
+    return out
+end
+local function setting(guide)
+    local choices=GoldTrailDB and GoldTrailDB.settings and GoldTrailDB.settings.fishingAvailability or {}
+    return availability[choices[guide.id] or 1] or availability[1]
+end
+function addon.fishingAvailabilityLabel(guide) return "Pool availability: " .. setting(guide)[1] end
+function addon.fishingPlanningCost()
+    local value=GoldTrailDB and GoldTrailDB.settings and GoldTrailDB.settings.fishingCostPerHour
+    return finite(value) and math.max(0,math.min(100000000,value)) or 0
+end
+function addon.cycleFishingAvailability(guide)
+    local settings=GoldTrailDB.settings
+    settings.fishingAvailability=settings.fishingAvailability or {}
+    settings.fishingAvailability[guide.id]=(settings.fishingAvailability[guide.id] or 1)%#availability+1
+    addon.pricesChanged("Fishing planning assumptions changed")
+end
+local function componentPrice(id,prices)
+    if prices._neutral then return addon.neutralItemPrice(id,prices) end
+    return addon.itemPrice(id,prices)
+end
+function addon.fishingContainerPrice(id,prices)
+    local model=containers[id]
+    if not model then return end
+    local value,missing,oldest=model.coin,0,nil
+    local components={}
+    for component,quantity in pairs(model.items) do
+        local price=componentPrice(component,prices)
+        components[#components+1]={id=component,quantity=quantity,price=price}
+        if finite(price.net) then
+            value=value+quantity*price.net
+            local age=addon.priceAge and addon.priceAge(price)
+            local now=call(time)
+            if finite(age) and finite(now) then oldest=math.min(oldest or now-age,now-age) end
+        else missing=missing+1 end
+    end
+    -- A neutral contents comparison requires actual neutral prices for every
+    -- modeled component. Faction and vendor fallback prices never leak into it.
+    if prices._neutral and missing>0 then return {contents=true,components=components,partial=true} end
+    return {net=value,source="fishing-model",market=addon.priceSnapshot and addon.priceSnapshot.market,
+        updated=oldest,contents=true,partial=missing>0,basis=model.basis,components=components}
+end
+function addon.fishingPlanningEstimate(guide,prices)
+    local out={targets={},unpriced={},planning=true,partial=false,low=0,typical=0,high=0}
+    local factor=setting(guide)[2]
+    local cache=addon.preparePriceCache(prices or {})
+    local known=0
+    for _,target in ipairs(guide.targets) do
+        local share=guide.fishingPlan.mix[target[1]] or 0
+        local quantity={6*3*share*factor,12*4*share*factor,18*5*share*factor}
+        local price=containers[target[1]] and addon.fishingContainerPrice(target[1],cache) or componentPrice(target[1],cache)
+        out.targets[#out.targets+1]={id=target[1],name=target[2],price=price,quantity=quantity}
+        if finite(price.net) and share>0 then
+            known=known+1
+            out.low=out.low+quantity[1]*price.net*(price.contents and 0.5 or 1)
+            out.typical=out.typical+quantity[2]*price.net
+            out.high=out.high+quantity[3]*price.net*(price.contents and 1.5 or 1)
+            out.partial=out.partial or price.partial
+        elseif share>0 then out.unpriced[#out.unpriced+1]=target[2] end
+    end
+    out.partial=out.partial or #out.unpriced>0
+    out.expenses=addon.fishingPlanningCost()
+    if known==0 then out.low,out.typical,out.high=nil,nil,nil
+    else out.low,out.typical,out.high=out.low-out.expenses,out.typical-out.expenses,out.high-out.expenses end
+    return out
+end
+function addon.fishingPlanningText(guide)
+    local factor=setting(guide)[2]
+    local shares={}
+    for _,target in ipairs(guide.targets) do
+        shares[#shares+1]=("%s %.0f%%"):format(target[2],100*(guide.fishingPlan.mix[target[1]] or 0))
+    end
+    return ("Assumed %.0f / %.0f / %.0f pools per hour × 3 / 4 / 5 landed catches per pool. Travel, waits and escapes are included in this assumed pace; sufficient effective skill is assumed. Catch shares from Wowhead Forever zone data: %s; remaining catches excluded. No fixed respawn timer is claimed. Trunk values use contents from Forever openings; random equipment is excluded."):format(6*factor,12*factor,18*factor,table.concat(shares,", "))
+end
+function addon.fishingConditionText(f)
+    if type(f)~="table" then return "Fishing conditions unclassified" end
+    local skill=finite(f.skill) and ("Effective Fishing %d–%d"):format(f.skill*25,f.skill*25+24) or "Effective Fishing changed or unknown"
+    local kinds={pool="Fish schools",wreckage="Wreckage",open="Open water",mixed="Mixed catch types"}
+    return ("%s · %s · %s · %s"):format(labels[f.buff] or labels.unknown,kinds[f.kind] or "Catch type unknown",skill,f.revision==REVISION and "Nov 16 loot rules" or "Older loot rules")
+end
+function addon.fishingBuffText()
+    local buff=addon.fishingBuff()
+    return (labels[buff] or labels.unknown) .. ((buff=="uncommon" or buff=="rare")
+        and " · additional reward value unknown; excluded from planning GPH" or " · baseline rewards only in planning GPH")
+end
+
+-- Bind a container opening to an explicit bag use and a caught container of
+-- that same type, then require native Item loot sources. Unattributable opens
+-- remain excluded. We never open, delete, mail or sell an item ourselves.
+local pending,opening,hooked
+local currentSession
+function addon.beginFishingSession(session)
+    if session.mode=="fish" then session.fishing=addon.fishingCondition();currentSession=session end
+end
+-- A run carried over a reload keeps the fishing record it already had.
+function addon.resumeFishingSession(session)
+    if session.mode~="fish" then return end
+    if type(session.fishing)~="table" then session.fishing=addon.fishingCondition() end
+    currentSession=session
+end
+local function bagUse(bag,slot)
+    local session=currentSession
+    if not session or session.mode~="fish" then return end
+    local api=C_Container
+    local id=call(api and api.GetContainerItemID or GetContainerItemID,bag,slot)
+    if not finite(id) then pending=nil;return end
+    local location=ItemLocation and call(ItemLocation.CreateFromBagAndSlot,ItemLocation,bag,slot)
+    local guid=location and call(C_Item and C_Item.GetItemGUID,location)
+    -- Without an exact item GUID, the next Item-source window cannot be bound
+    -- safely to this bag action. Leave its contents unattributed.
+    if not addon.readable(guid,"string") then pending=nil;return end
+    local partial=session.fishingPartial and session.fishingPartial[guid]==id
+    if (session.items[id] or 0)<=0 and not partial then pending=nil;return end
+    pending={session=session,id=id,guid=guid,committed=partial,expires=(call(GetTime) or 0)+5}
+end
+function addon.hookFishingContainers()
+    if hooked or type(hooksecurefunc)~="function" then return end
+    if C_Container and type(C_Container.UseContainerItem)=="function" then
+        hooked=pcall(hooksecurefunc,C_Container,"UseContainerItem",bagUse)
+    elseif type(UseContainerItem)=="function" then hooked=pcall(hooksecurefunc,"UseContainerItem",bagUse) end
+end
+function addon.snapshotFishingContainer(session)
+    if opening then return opening.session==session end
+    if not pending or pending.session~=session or (call(GetTime) or 0)>pending.expires then return false end
+    local expected,found={},false
+    local count=call(GetNumLootItems)
+    if not finite(count) then return false end
+    for slot=1,count do
+        local ok,sources=pcall(function() return {GetLootSourceInfo(slot)} end)
+        if not ok or #sources==0 then return false end
+        for i=1,#sources,2 do
+            if not addon.readable(sources[i],"string") or sources[i]~=pending.guid or not sources[i]:find("^Item%-") then
+                pending=nil;return false
+            end
+            found=true
+        end
+        local link=call(GetLootSlotLink,slot)
+        local id=addon.readable(link,"string") and tonumber(link:match("item:(%d+)"))
+        local _,_,quantity=call(GetLootSlotInfo,slot)
+        if id and finite(quantity) and quantity>0 then expected[id]=(expected[id] or 0)+quantity end
+    end
+    if not found then return false end
+    opening={session=session,id=pending.id,guid=pending.guid,committed=pending.committed,expected=expected,received={},coin=call(GetMoney) or 0}
+    session.fishingOpenableIDs=session.fishingOpenableIDs or {}
+    session.fishingOpenableIDs[pending.id]=true
+    pending=nil
+    return true
+end
+local function commit(open)
+    if open.committed then return true end
+    if (open.session.items[open.id] or 0)<=0 then return false end
+    open.session.items[open.id]=open.session.items[open.id]-1
+    if open.session.items[open.id]==0 then open.session.items[open.id]=nil end
+    open.committed=true
+    return true
+end
+function addon.creditFishingContainer(session,id,count)
+    local open=opening
+    if not open or open.session~=session then return false end
+    -- This window is container loot, even if a duplicate/unexpected receipt is
+    -- not creditable; do not let the fishing recovery path accept it.
+    local available=open.expected[id] or 0
+    if finite(count) and count>0 and count<=available and commit(open) then
+        open.expected[id]=available-count
+        open.received[id]=(open.received[id] or 0)+count
+        session.items[id]=(session.items[id] or 0)+count
+    end
+    return true
+end
+function addon.closeFishingContainer(session)
+    local open=opening
+    if pending and pending.session==session then pending=nil end
+    if not open or open.session~=session then return end
+    local coins=math.max(0,(call(GetMoney) or open.coin)-open.coin)
+    if coins>0 and commit(open) then session.coin=(session.coin or 0)+coins end
+    if open.committed then
+        session.fishingPartial=session.fishingPartial or {}
+        session.fishingPartial[open.guid]=nil
+        for _,remaining in pairs(open.expected) do
+            if remaining>0 then session.fishingPartial[open.guid]=open.id;break end
+        end
+    end
+    opening=nil
+end
+function addon.endFishingSession(session)
+    if currentSession==session then currentSession,pending,opening=nil,nil,nil end
+end
+local previousBuff
+addon.routeCommands=addon.routeCommands or {}
+addon.routeCommands.fishingcost=function(argument)
+    local gold=tonumber(argument)
+    if not finite(gold) or gold<0 or gold>10000 then
+        addon.say("Use /gt fishingcost GOLD to set hourly pool-planning expenses (0 to 10000). Current: " .. addon.money(addon.fishingPlanningCost()) .. "/hr.")
+        return
+    end
+    GoldTrailDB.settings.fishingCostPerHour=math.floor(gold*10000+0.5)
+    addon.pricesChanged("Fishing planning expenses changed")
+    addon.say("Pool-planning expenses: " .. addon.money(addon.fishingPlanningCost()) .. "/hr. Tracked run expenses still use /gt cost.")
+end
+local events=CreateFrame("Frame")
+events:RegisterUnitEvent("UNIT_AURA","player")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("ADDON_LOADED")
+events:SetScript("OnEvent",function(_,event,unit)
+    addon.hookFishingContainers()
+    if event=="UNIT_AURA" and unit~="player" then return end
+    local buff=addon.fishingBuff()
+    if previousBuff and buff~=previousBuff and GoldTrailDB then addon.pricesChanged("Fishing reward buff changed") end
+    previousBuff=buff
+end)

@@ -1,0 +1,184 @@
+local _, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+-- Planning around the time you have, and around where you already are.
+--
+-- Neither of these is metadata written into the guides, because metadata nobody measured
+-- is a guess wearing a number. Both are derived from something real:
+--
+--   * How far a farm is comes from the client's own map geometry. Every zone has a
+--     rectangle on its continent map, so the distance between two zones is a fact the
+--     client already knows, not an adjacency table somebody typed.
+--
+--   * How long a farm takes comes from your own saved runs. A farm you have run is
+--     measured; a farm you have not is honestly unknown, and says so rather than
+--     inventing a duration from the number of route points.
+--
+-- Everything here returns nil rather than a guess when the data is not there, and every
+-- answer carries how it was arrived at so the window can label it.
+
+----------------------------------------------------------------- where a farm is
+
+-- Centre of a zone on its continent, in continent units (0-1 across the continent map),
+-- and the continent it sits on. nil when the client will not say.
+local function zoneCentre(mapID)
+    if not readable(mapID, "number") then return end
+    local api = C_Map
+    if type(api) ~= "table" or type(api.GetMapInfo) ~= "function"
+        or type(api.GetMapRectOnMap) ~= "function" then return end
+    local info = call(api.GetMapInfo, mapID)
+    if not readable(info, "table") then return end
+    local parent = info.parentMapID
+    if not (readable(parent, "number") and parent > 0) then return end
+    -- GetMapRectOnMap returns the zone's rect on the given map: left, right, top,
+    -- bottom, each 0-1. A zone compared against its own continent is what we want.
+    local left, right, top, bottom = call(api.GetMapRectOnMap, mapID, parent)
+    if not (readable(left, "number") and readable(right, "number")
+        and readable(top, "number") and readable(bottom, "number")) then return end
+    -- A degenerate rect means the client has no geometry for this pair; a centre taken
+    -- from it would put every such zone at the same spot.
+    if right <= left or bottom <= top then return end
+    return (left + right) / 2, (top + bottom) / 2, parent
+end
+addon.zoneCentre = zoneCentre
+
+-- Distance between two zones in continent units, and whether they share a continent.
+-- Returns nil, reason when it cannot be worked out.
+function addon.zoneDistance(fromMap, toMap)
+    if readable(fromMap, "number") and readable(toMap, "number") and fromMap == toMap then
+        return 0, "same"
+    end
+    local fx, fy, fromContinent = zoneCentre(fromMap)
+    local tx, ty, toContinent = zoneCentre(toMap)
+    if not (fx and tx) then return nil, "unknown" end
+    if fromContinent ~= toContinent then return nil, "continent" end
+    local dx, dy = tx - fx, ty - fy
+    return math.sqrt(dx * dx + dy * dy), "same"
+end
+
+-- Where the player is now, as a map id. nil in loading screens and instances the client
+-- will not name.
+local function currentMap()
+    local api = C_Map
+    if type(api) ~= "table" or type(api.GetBestMapForUnit) ~= "function" then return end
+    local id = call(api.GetBestMapForUnit, "player")
+    return readable(id, "number") and id > 0 and id or nil
+end
+addon.currentMap = currentMap
+
+-- These two thresholds are the only judgement calls in the file, and they are about
+-- wording rather than about data: "near" has to mean something a player would agree
+-- with. A quarter of a continent across is a neighbouring-zone sort of distance.
+local NEAR = 0.18
+local FAR = 0.45
+
+-- How far a guide is from the player right now.
+--   here      - the zone you are standing in
+--   near      - next door, or close to it
+--   far       - the same continent, a real ride away
+--   continent - another continent entirely
+--   unknown   - the client would not say, so nothing is claimed
+-- Also returns the raw distance, for ranking, and a short phrase for the UI.
+function addon.guideProximity(guide)
+    if type(guide) ~= "table" then return "unknown" end
+    local here = currentMap()
+    if not here then return "unknown" end
+    if guide.map == here then return "here", 0, "You are here" end
+    local distance, reason = addon.zoneDistance(here, guide.map)
+    if reason == "continent" then return "continent", nil, "Another continent" end
+    if not distance then return "unknown" end
+    if distance <= NEAR then return "near", distance, "Near you" end
+    if distance <= FAR then return "far", distance, "Across the continent" end
+    return "continent", distance, "The far side of the continent"
+end
+
+-- Ordering key for "closest first": a number that sorts the way a player expects, with
+-- unknowns last rather than first.
+function addon.proximityRank(guide)
+    local state, distance = addon.guideProximity(guide)
+    if state == "here" then return 0 end
+    if distance then return distance end
+    if state == "continent" then return 10 end
+    return 100
+end
+
+----------------------------------------------------------------- how long it takes
+
+-- The length of a session on this farm, from the player's own runs. Nothing else is
+-- honest: a route's point count says how many stops it has, not how many minutes it
+-- takes, and the two are not related in any way worth filtering on.
+--   minutes - the typical run, from this player's history
+--   basis   - "measured" or "unmeasured"
+--   runs    - how many runs that rests on
+function addon.sessionLength(guide)
+    local id = type(guide) == "table" and guide.id or guide
+    local stats = addon.runStatistics and addon.runStatistics(id)
+    if not stats or not stats.runs or stats.runs < 1 or not stats.seconds or stats.seconds <= 0 then
+        return nil, "unmeasured", 0
+    end
+    -- The mean across saved runs, which is what the player actually did, in minutes.
+    return stats.seconds / stats.runs / 60, "measured", stats.runs
+end
+
+-- Whether a farm fits the time the player says they have. A farm they have never run
+-- cannot be excluded on a duration nobody measured, so it is kept and marked unmeasured:
+-- hiding it would be a filter pretending to know something.
+function addon.fitsSession(guide, minutes)
+    if not readable(minutes, "number") or minutes <= 0 then return true, "any" end
+    local typical, basis = addon.sessionLength(guide)
+    if not typical then return true, "unmeasured" end
+    -- A farm whose typical run is longer than the window is still worth starting if it
+    -- can be cut short, which gathering routes can be and a dungeon cannot.
+    if guide.groupSize and typical > minutes * 1.1 then return false, "too long" end
+    if typical > minutes * 1.5 then return false, "too long" end
+    return true, basis
+end
+
+-- A phrase for the detail pane: what this farm has actually taken you.
+function addon.sessionLabel(guide)
+    local typical, basis, runs = addon.sessionLength(guide)
+    if basis ~= "measured" then return nil end
+    local text = ("Your runs here average %d min"):format(math.max(1, math.floor(typical + 0.5)))
+    if runs == 1 then return text:gsub("Your runs here average", "Your one run here took") end
+    return ("%s over %d runs"):format(text, runs)
+end
+
+----------------------------------------------------------------- the filter
+
+-- The session-length choices offered in the window. "any" is the default, so the filter
+-- is opt-in and nothing is hidden until the player asks for it.
+addon.sessionChoices = {
+    { key = "any", label = "Any length", minutes = nil },
+    { key = "short", label = "Up to 30 min", minutes = 30 },
+    { key = "medium", label = "Up to 60 min", minutes = 60 },
+    { key = "long", label = "An hour or more", minutes = nil, atLeast = 60 },
+}
+
+function addon.sessionChoice(key)
+    for _, choice in ipairs(addon.sessionChoices) do
+        if choice.key == key then return choice end
+    end
+    return addon.sessionChoices[1]
+end
+
+-- Does this guide belong in the list, given the time and travel the player asked for?
+-- Both default to off; neither ever hides a farm on data that was not measured.
+function addon.travelAllows(guide, context)
+    context = context or {}
+    local choice = addon.sessionChoice(context.sessionLength)
+    if choice.atLeast then
+        local typical, basis = addon.sessionLength(guide)
+        -- "An hour or more" is a request for the long farms; an unmeasured one might be
+        -- either, so it stays in rather than being dropped on a guess.
+        if basis == "measured" and typical < choice.atLeast * 0.75 then return false end
+    elseif choice.minutes then
+        if not addon.fitsSession(guide, choice.minutes) then return false end
+    end
+    if context.nearbyOnly then
+        local state = addon.guideProximity(guide)
+        -- Unknown proximity is not "far away": in an instance or a loading screen the
+        -- client names no zone, and emptying the list there would look like a bug.
+        if state == "far" or state == "continent" then return false end
+    end
+    return true
+end

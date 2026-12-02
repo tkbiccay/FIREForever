@@ -1,0 +1,156 @@
+local _, ns = ...
+
+-- Bonnes affaires de l'hôtel des ventes, calculées à partir des prix relevés (Data/Prices.lua).
+-- Rien n'est stocké : la liste se recalcule à chaque affichage, et comme les prix HV ne font
+-- jamais partie d'un export ni du partage automatique (Data/Share.lua), les bonnes affaires
+-- restent privées d'office. Deux sortes :
+--   "vendor" : l'annonce la moins chère est SOUS le prix de rachat du marchand. Acheter puis
+--     revendre au PNJ rapporte à coup sûr, sans commission ni attente ;
+--   "below"  : l'annonce la moins chère laisse un vrai trou sous la 2e annonce. On revend
+--     juste sous cette 2e annonce (1 pc de moins), commission déduite : c'est le prix auquel
+--     on vendrait vraiment, pas un cours théorique. Spéculatif (l'HV bouge), d'où le tri à part.
+-- Module pur sauf List (qui lit la base) : Find se teste hors du jeu.
+local Deals = {}
+ns.Deals = Deals
+
+-- Gain minimal par objet : sous 1 pa, la liste se remplirait d'affaires à 3 pc qui ne
+-- valent pas le trajet jusqu'à l'HV.
+Deals.MIN_GAIN = 100
+-- Peu d'offre : avec 2 unités ou moins en vente, le prix de revente repose sur une seule
+-- autre annonce. On le signale sans filtrer : c'est au joueur de juger le risque.
+Deals.THIN = 2
+-- Écart au cours, mesures minimales et âge maximal : les seuils de l'onglet HV
+-- (Data/Market.lua), pour qu'une « affaire » et une flèche « cours bas » disent la même chose.
+-- 24 h : au-delà, l'annonce la moins chère a probablement été achetée.
+local function band() return ns.Market.TREND_BAND end
+
+-- Prix de revente d'une affaire « below » et sa nature, ou nil. Pourquoi la 2e annonce plutôt
+-- que la moyenne lissée : la moyenne suit les baisses avec retard, et chaque cours qui
+-- s'effondrait sortait en « affaire » alors que toutes les annonces étaient au nouveau prix.
+--   "next" : 2e annonce − 1 pc. Si elle dépasse de loin la moyenne connue, c'est un vendeur
+--     gourmand qu'on ne peut pas viser : on plafonne à la moyenne (le plus prudent des deux).
+--     Ce plafond accepte une moyenne d'UNE mesure : il ne peut que baisser le gain, donc une
+--     moyenne jeune ne crée jamais de fausse affaire. Exiger TREND_MIN mesures laissait passer
+--     une 2e annonce à 100 po contre un cours de 31 po (+80 po annoncés sur une seule mesure) ;
+--   "avg"  : pas de 2e annonce connue (une seule annonce, ou entrée d'avant le champ l2).
+--     Repli sur la moyenne, mais seulement si la médiane des plus bas (p) reste au-dessus du
+--     plus bas : p == lo, c'est encore un cours en baisse, pas une annonce isolée.
+local function resale(e)
+    local Market = ns.Market
+    local avg = e.a and (e.an or 0) >= Market.TREND_MIN and e.a or nil
+    if e.l2 then
+        local sell = e.l2 - 1
+        if e.a and e.l2 > e.a * (1 + band()) then sell = math.min(sell, e.a) end
+        return sell, "next"
+    end
+    if avg and e.p and e.p > e.lo then return avg, "avg" end
+end
+
+-- Affaire d'UN objet, ou nil. Séparée de Find pour que List puisse ne réévaluer que les
+-- objets dont le prix a changé (voir plus bas).
+local function evaluate(itemID, e, vendorOf, mine, now)
+    local buy = e.lo
+    if not (buy and buy > 0 and e.t and now - e.t <= ns.Market.CHECK_AGE and not mine[itemID]) then
+        return nil
+    end
+    local vendor = vendorOf(itemID) or 0
+    local deal
+    if vendor - buy >= Deals.MIN_GAIN then
+        deal = { kind = "vendor", ref = vendor, gain = vendor - buy }
+    else
+        local sell, refKind = resale(e)
+        -- Trou d'au moins TREND_BAND sous le prix de revente : une annonce à peine
+        -- moins chère que la suivante ne vaut pas l'achat (commission, risque).
+        if sell and buy <= sell * (1 - band()) then
+            local gain = math.floor(sell * (1 - ns.Value.AH_CUT) - buy)
+            if gain >= Deals.MIN_GAIN then
+                deal = { kind = "below", ref = sell, refKind = refKind, l2 = e.l2, gain = gain }
+            end
+        end
+    end
+    if deal then deal.itemID, deal.buy, deal.t, deal.n = itemID, buy, e.t, e.n end
+    return deal
+end
+
+-- Gain sûr d'abord (revente marchand), puis le plus gros gain : à gain égal, la certitude
+-- passe devant l'estimation.
+local function byKindThenGain(a, b)
+    if a.kind ~= b.kind then return a.kind == "vendor" end
+    if a.gain ~= b.gain then return a.gain > b.gain end
+    return a.itemID < b.itemID
+end
+
+-- { [itemID] = affaire } → liste triée.
+local function sorted(map)
+    local out = {}
+    for _, d in pairs(map) do out[#out + 1] = d end
+    table.sort(out, byKindThenGain)
+    return out
+end
+
+-- prices : { [itemID] = entrée de Prices } ; vendorOf(itemID) → prix de rachat (cuivre) ;
+-- mine : { [itemID] = true } pour les objets que TU vends (ta propre annonce serait sinon
+-- « l'affaire » la moins chère) ; now : date. Renvoie la liste triée par gain décroissant :
+-- { itemID, kind, buy, ref, refKind, l2, gain, t, n }, et la table { [itemID] = affaire }.
+function Deals.Find(prices, vendorOf, mine, now)
+    local map = {}
+    for itemID, e in pairs(prices) do map[itemID] = evaluate(itemID, e, vendorOf, mine, now) end
+    return sorted(map), map
+end
+
+-- Liste du jeu en cours : prix de la base, prix marchand du client, tes annonces actives.
+-- Calcul INCRÉMENTAL : Find parcourt tous les prix HV (des dizaines de milliers après un
+-- scan) ; on ne le refait en entier que si tes annonces changent ou d'heure en heure
+-- (péremption CHECK_AGE de 24 h, prix marchand chargés en retard). Entre les deux, seuls
+-- les objets dont le prix a été écrit (Prices.TakeChanged) sont réévalués : naviguer à
+-- l'HV ne touche que quelques dizaines d'objets, inutile de tout reprendre.
+local map, list, fullKey = {}, {}, nil
+
+function Deals.List(now)
+    now = now or time()
+    local mine, owned = {}, {}
+    for _, e in ipairs(ns.Trade.List("owned")) do
+        if e.itemID then mine[e.itemID] = true; owned[#owned + 1] = e.itemID end
+    end
+    local key = math.floor(now / 3600) .. "|" .. table.concat(owned, ",")
+    local changed = ns.Prices.TakeChanged()
+    if key ~= fullKey then
+        list, map = Deals.Find(ns.Store.db.prices, ns.Value.VendorPrice, mine, now)
+        fullKey = key
+    elseif next(changed) then
+        local prices, vendorOf = ns.Store.db.prices, ns.Value.VendorPrice
+        for itemID in pairs(changed) do
+            local e = prices[itemID]
+            map[itemID] = e and evaluate(itemID, e, vendorOf, mine, now) or nil
+        end
+        list = sorted(map)
+    end
+    return list
+end
+
+function Deals.Get(itemID) return map[itemID] end
+
+-- Clés de la liste filtrées : recherche (nom replié, comme les autres onglets), sorte
+-- d'affaire, type, qualité et gain minimal (filters.gain.min, en cuivre).
+function Deals.Search(filters)
+    local Index = ns.Index
+    local want = filters.text and filters.text ~= "" and ns.Utils.Fold(filters.text) or nil
+    local minGain = filters.gain and filters.gain.min or 0
+    local keys = {}
+    for _, d in ipairs(Deals.List()) do
+        local meta = ns.Trade.Meta(d.itemID)
+        if d.gain >= minGain and Index.Allows(filters.kind, d.kind) and Index.Allows(filters.quality, meta.q)
+            and Index.TypeAllowed(filters.class, meta)
+            and (not want or (meta.n and ns.Utils.Fold(meta.n):find(want, 1, true))) then
+            keys[#keys + 1] = d.itemID
+        end
+    end
+    return keys
+end
+
+-- Métas des objets de la liste en cours, pour le menu Type (Index:ItemClasses).
+function Deals.Metas()
+    local metas = {}
+    for _, d in ipairs(Deals.List()) do metas[d.itemID] = ns.Trade.Meta(d.itemID) end
+    return metas
+end

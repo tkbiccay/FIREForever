@@ -1,0 +1,272 @@
+local _, addon = ...
+
+-- Why a guide's gold per hour is what it is. The window showed a single modelled number
+-- with the workings buried in a paragraph of source notes; this breaks it into the parts
+-- a player can judge: what drives the figure, how much of it rests on one rare drop,
+-- which market the prices came from and how old they are.
+
+-- A drop under this many an hour carries real variance: a figure that leans on one is a
+-- lottery ticket rather than an expectation.
+local RARE_PER_HOUR = 1.5
+-- A single drop above this share of the total effectively is the estimate.
+local DOMINANT_SHARE = 0.6
+
+local function finite(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+-- Seconds since a price was read, or nil when the source does not timestamp it.
+function addon.priceAge(price, now)
+    if type(price) ~= "table" then return nil end
+    if finite(price.ageDays) and price.ageDays>=0 then return price.ageDays*86400 end
+    local updated = price.updated
+    if type(updated) == "string" then
+        local y,m,d = updated:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+        updated = y and addon.safeCall(time, {year=tonumber(y),month=tonumber(m),day=tonumber(d),hour=0})
+    end
+    if not finite(updated) then return nil end
+    now = finite(now) and now or (time and time()) or nil
+    if not finite(now) then return nil end
+    local age = now - updated
+    return age >= 0 and age or nil
+end
+
+function addon.priceDayPrecision(price)
+    return type(price)=="table" and (price.ageDays~=nil
+        or (type(price.updated)=="string" and price.updated:match("^%d%d%d%d%-%d%d%-%d%d$")~=nil))
+end
+
+-- "2 hours ago", "today", "3 days ago". Deliberately coarse: a price is fresh or it isn't.
+function addon.describeAge(seconds,dayPrecision)
+    if not finite(seconds) then return nil end
+    if dayPrecision then
+        local days=math.floor(seconds/86400)
+        return days==0 and "today (day precision)" or ("%d day(s) ago (day precision)"):format(days)
+    end
+    if seconds < 3600 then return "within the hour" end
+    if seconds < 7200 then return "an hour ago" end
+    if seconds < 86400 then return ("%d hours ago"):format(math.floor(seconds / 3600)) end
+    local days = math.floor(seconds / 86400)
+    if days == 1 then return "yesterday" end
+    return ("%d days ago"):format(days)
+end
+
+-- The parts behind a guide's typical gold per hour, largest first.
+-- Each contributor carries what the player needs to judge it: how many an hour, what that
+-- is worth, its share of the total, whether the price is after the auction cut, and how
+-- many sell a day WHEN that figure came from the same market as the price.
+function addon.explainEstimate(guide, prices)
+    prices = prices or {}
+    local estimate = addon.getGuideEstimate(guide, prices)
+    local out = {
+        typical = estimate.typical, low = estimate.low, high = estimate.high,
+        unpriced = estimate.unpriced, contributors = {},
+    }
+    local total = finite(estimate.typical) and estimate.typical or 0
+
+    for _, target in ipairs(estimate.targets or {}) do
+        local price, quantity = target.price, target.quantity
+        local perHour = quantity and quantity[2] or 0
+        if price and finite(price.net) and perHour > 0 then
+            local gold = perHour * price.net
+            out.contributors[#out.contributors + 1] = {
+                id = target.id, name = target.name,
+                unitsPerHour = perHour, goldPerHour = gold,
+                share = total > 0 and gold / total or 0,
+                afterCut = addon.auctionSources[price.source] == true,
+                source = price.source, market = price.market,
+                -- Only shown when it describes the same market as the price.
+                sold = price.soldComparable and price.sold or nil,
+                age = addon.priceAge(price),
+                dayPrecision = addon.priceDayPrecision(price),
+                rare = perHour < RARE_PER_HOUR,
+            }
+        end
+    end
+    -- A dungeon's value is a single pooled figure rather than per-item drops.
+    if estimate.value then
+        out.contributors[#out.contributors + 1] = {
+            name = "Dungeon loot", goldPerHour = estimate.value[2],
+            share = total > 0 and estimate.value[2] / total or 0,
+            afterCut = true, pooled = true,
+        }
+    end
+    if estimate.planning and (estimate.expenses or 0)>0 then
+        out.contributors[#out.contributors+1]={name="Planning expenses",goldPerHour=-estimate.expenses,
+            share=total>0 and -estimate.expenses/total or 0,pooled=true,afterCut=true}
+    end
+    table.sort(out.contributors, function(a, b)
+        if a.goldPerHour ~= b.goldPerHour then return a.goldPerHour > b.goldPerHour end
+        return (a.name or "") < (b.name or "")
+    end)
+
+    -- An estimate carried by one rare drop should say so rather than read as a average.
+    local first = out.contributors[1]
+    if first and first.share >= DOMINANT_SHARE and first.rare then
+        out.dominated = first
+    end
+
+    -- Where the prices came from, and the oldest of them, so the player can judge the lot.
+    local market, mixed, oldest
+    for _, c in ipairs(out.contributors) do
+        if c.market then
+            if market and market ~= c.market
+                and not (addon.marketMatchesPlayer(market) and addon.marketMatchesPlayer(c.market)) then
+                mixed = true
+            else market = c.market end
+        end
+        if finite(c.age) and (not oldest or c.age > oldest) then
+            oldest = c.age
+            out.dayPrecision=c.dayPrecision
+        elseif finite(c.age) and c.age==oldest and c.dayPrecision then out.dayPrecision=true end
+    end
+    out.market, out.mixedMarkets, out.oldestAge = market, mixed or false, oldest
+
+    -- Dungeons divide their loot, and the player should see the assumption.
+    if guide.groupSize then
+        out.group = { size = guide.groupSize, split = true }
+    end
+    return out
+end
+
+-- Expected output beside market demand: "13 per farm hour · 113 sold per market day".
+-- Nil when the two figures do not describe the same market, because comparing them then
+-- would be meaningless.
+function addon.describeSellability(contributor)
+    if type(contributor) ~= "table" then return nil end
+    if not finite(contributor.unitsPerHour) or contributor.unitsPerHour <= 0 then return nil end
+    if not finite(contributor.sold) then return nil end
+    return ("%.3g per farm hour  ·  %.3g sold per market day"):format(
+        contributor.unitsPerHour, contributor.sold)
+end
+
+-- The crowding badge reads from a recorded spawn count, not from live competition, so it
+-- should say what it actually knows. "Contested" claimed more than the data supports.
+function addon.crowdingBadge(level)
+    if level == "contested" then return "Few recorded spawns" end
+    -- Not "Moderate": that word is already the guide's difficulty, shown beside it.
+    if level == "busy" then return "Limited recorded spawns" end
+    return nil
+end
+
+-- A one-line readiness status, paired with the colour the list already uses, so the state
+-- is readable rather than inferred from a tint.
+function addon.readinessStatus(eligible, detail)
+    if eligible then return "Ready" end
+    local blockers = detail and detail.blockers
+    local first = blockers and blockers[1]
+    if not first then return "Not ready" end
+    if first.state == "unknown" then return ("Cannot check %s"):format(first.label) end
+    if first.gap and first.gap > 0 then
+        -- A level gap is best read as distance; a skill is best read as its target.
+        if first.kind == "level" or (first.label or "") == "Level" then
+            return first.gap == 1 and "1 level away" or ("%d levels away"):format(first.gap)
+        end
+        if finite(first.wanted) then
+            return ("Needs %s %d"):format(first.label, first.wanted)
+        end
+    end
+    return ("Needs %s"):format(first.label)
+end
+
+------------------------------------------------------------------ shortlist and compare
+
+local function favourites()
+    GoldTrailDB.favourites = GoldTrailDB.favourites or {}
+    return GoldTrailDB.favourites
+end
+
+function addon.isFavourite(guideID)
+    return favourites()[guideID] == true
+end
+
+function addon.toggleFavourite(guideID)
+    if type(guideID) ~= "string" or guideID == "" then return false end
+    local list = favourites()
+    list[guideID] = not list[guideID] or nil
+    return list[guideID] == true
+end
+
+-- The shortlist, as guides, in catalogue order so it reads the same every time.
+function addon.getFavourites()
+    local list, out = favourites(), {}
+    for _, guide in ipairs(addon.guides) do
+        if list[guide.id] then out[#out + 1] = guide end
+    end
+    return out
+end
+
+-- Two or three farms side by side on the things a player actually chooses between:
+-- whether they can run it, what it should pay, how easily it sells, and what it has
+-- actually paid them.
+function addon.compareFarms(guides, prices)
+    prices = prices or {}
+    local rows = {}
+    for _, guide in ipairs(guides or {}) do
+        local _, _, eligible, almost, detail = addon.getRequirements(guide)
+        local explained = addon.explainEstimate(guide, prices)
+        -- Expected selling volume: only the drops whose sales data matches their price.
+        local volume, comparable = 0, false
+        for _, c in ipairs(explained.contributors) do
+            if c.sold then volume = volume + c.sold comparable = true end
+        end
+        local stats = addon.runStatistics and addon.runStatistics(guide.id) or nil
+        rows[#rows + 1] = {
+            guide = guide,
+            readiness = addon.readinessStatus and addon.readinessStatus(eligible, detail) or nil,
+            eligible = eligible, almost = almost,
+            typical = explained.typical, low = explained.low, high = explained.high,
+            dominated = explained.dominated ~= nil,
+            sellVolume = comparable and volume or nil,
+            yourRate = stats and stats.goldPerHour or nil,
+            yourMedian = stats and stats.median or nil,
+            yourRuns = stats and stats.runs or 0,
+        }
+    end
+    -- Best estimated return first, but a farm the player cannot run never leads.
+    table.sort(rows, function(a, b)
+        if a.eligible ~= b.eligible then return a.eligible == true end
+        return (a.typical or -math.huge) > (b.typical or -math.huge)
+    end)
+    return rows
+end
+
+------------------------------------------------------------------ somewhere else to go
+
+-- When a spot is camped, the useful answer is another farm the player can run right now,
+-- not a list of everything. Prefers the same zone, then the same profession.
+function addon.alternativeGuides(guide, limit)
+    limit = limit or 2
+    if not guide then return {} end
+    local sameZone, sameProfession = {}, {}
+    for _, other in ipairs(addon.guides) do
+        if other.id ~= guide.id then
+            local _, _, eligible = addon.getRequirements(other)
+            if eligible then
+                if other.zone == guide.zone then
+                    sameZone[#sameZone + 1] = other
+                elseif guide.profession and other.profession == guide.profession then
+                    sameProfession[#sameProfession + 1] = other
+                end
+            end
+        end
+    end
+    local function byValue(list)
+        table.sort(list, function(a, b)
+            local ea = addon.getGuideEstimate(a, {}).typical or -math.huge
+            local eb = addon.getGuideEstimate(b, {}).typical or -math.huge
+            if ea ~= eb then return ea > eb end
+            return a.title < b.title
+        end)
+    end
+    byValue(sameZone)
+    byValue(sameProfession)
+    local out = {}
+    for _, list in ipairs({ sameZone, sameProfession }) do
+        for _, other in ipairs(list) do
+            if #out >= limit then return out end
+            out[#out + 1] = other
+        end
+    end
+    return out
+end

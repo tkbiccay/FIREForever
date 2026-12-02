@@ -1,0 +1,233 @@
+local _, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+-- Junk at vendors: a small strip under the merchant window with the value of the grey
+-- items in your bags and a Sell junk button.
+--
+-- Off by default (Settings > Interface), because many players already run an addon for
+-- this and two of them fighting over the same bag slots helps nobody. It never sells by
+-- itself: the button is the only thing that sells, and it only sells Poor quality items
+-- with a vendor price. Each slot is checked again just before it is sold, so an item
+-- moved or swapped in the meantime is left alone. Items on the mail panel's Never mail
+-- list are kept too: that list is where you mark things you want to hold on to.
+
+local palette = addon.brand.palette
+local strip, selling
+local SELL_SPACING = 0.15
+
+local function enabled()
+    return type(GoldTrailDB) == "table" and type(GoldTrailDB.settings) == "table"
+        and GoldTrailDB.settings.junkAtVendor == true
+end
+
+-- One bag slot, read through C_Container where the client has it (a table) and the old
+-- global otherwise (several returns).
+local function slotInfo(bag, slot)
+    local api = C_Container
+    if api and type(api.GetContainerItemInfo) == "function" then
+        local info = call(api.GetContainerItemInfo, bag, slot)
+        if type(info) ~= "table" then return end
+        return info.itemID, info.quality, info.stackCount, info.isLocked, info.hasNoValue
+    end
+    local getInfo = rawget(_G, "GetContainerItemInfo")
+    if type(getInfo) ~= "function" then return end
+    local ok, _, count, locked, quality, _, _, _, _, noValue, id = pcall(getInfo, bag, slot)
+    if ok then return id, quality, count, locked, noValue end
+end
+
+local function vendorPrice(id)
+    local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local price = select(11, call(getInfo, id))
+    return readable(price, "number") and price > 0 and price or nil
+end
+
+local function isJunk(id, quality, noValue)
+    return readable(id, "number") and quality == 0 and not noValue and vendorPrice(id) ~= nil
+end
+
+local function kept(id)
+    return addon.isProtected ~= nil and addon.isProtected(id) == true
+end
+
+-- Every grey stack you carry, with its vendor value.
+function addon.junkInBags()
+    local list, total, items, keep = {}, 0, 0, 0
+    local api = C_Container
+    local numSlots = api and api.GetContainerNumSlots or rawget(_G, "GetContainerNumSlots")
+    for _, bag in ipairs(addon.carriedBags()) do
+        local slots = call(numSlots, bag)
+        for slot = 1, readable(slots, "number") and slots or 0 do
+            local id, quality, count, _, noValue = slotInfo(bag, slot)
+            if isJunk(id, quality, noValue) and kept(id) then
+                keep = keep + 1
+            elseif isJunk(id, quality, noValue) then
+                count = readable(count, "number") and count or 1
+                local value = vendorPrice(id) * count
+                list[#list + 1] = { bag = bag, slot = slot, id = id, count = count, value = value }
+                total, items = total + value, items + count
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.value > b.value end)
+    return list, total, items, keep
+end
+
+local function merchantOpen()
+    local frame = rawget(_G, "MerchantFrame")
+    return frame and frame:IsShown()
+end
+
+local function render()
+    if not strip then return end
+    if not enabled() or not merchantOpen() then strip:Hide(); return end
+    local list, total, items, keep = addon.junkInBags()
+    strip.list, strip.total, strip.keep = list, total, keep
+    if selling then
+        strip.label:SetText(("Selling junk... %d left"):format(#selling.queue))
+    elseif #list == 0 then
+        strip.label:SetText("No junk in your bags")
+    else
+        strip.label:SetText(("Junk: %s  ·  %s"):format(addon.plural(items, "item"), addon.shortMoney(total)))
+    end
+    if not selling and keep > 0 then
+        strip.label:SetText(strip.label:GetText() .. ("  ·  %d kept"):format(keep))
+    end
+    strip.sell:SetEnabled(#list > 0 and not selling)
+    strip.sell:SetAlpha((#list > 0 and not selling) and 1 or 0.45)
+    strip:Show()
+end
+
+local function finishSelling(sold, value, skipped)
+    selling = nil
+    if sold > 0 then
+        addon.say(("Sold %s of junk for %s.%s"):format(addon.plural(sold, "stack"), addon.shortMoney(value),
+            sold > 12 and " The vendor's buyback only keeps the last 12." or ""))
+    end
+    if skipped > 0 then
+        addon.say(("%s left alone because it moved or changed while selling."):format(addon.plural(skipped, "stack")))
+    end
+    render()
+end
+
+-- Sold one slot at a time with a short gap, so the server keeps up and the merchant
+-- closing stops the run cleanly.
+local function sellNext()
+    if not selling then return end
+    if not merchantOpen() then finishSelling(selling.sold, selling.value, selling.skipped); return end
+    local entry = table.remove(selling.queue, 1)
+    if not entry then finishSelling(selling.sold, selling.value, selling.skipped); return end
+    local id, quality, _, locked, noValue = slotInfo(entry.bag, entry.slot)
+    local use = C_Container and C_Container.UseContainerItem or rawget(_G, "UseContainerItem")
+    if id == entry.id and not locked and isJunk(id, quality, noValue) and not kept(id) and type(use) == "function"
+        and pcall(use, entry.bag, entry.slot) then
+        selling.sold, selling.value = selling.sold + 1, selling.value + entry.value
+    else
+        selling.skipped = selling.skipped + 1
+    end
+    render()
+    if C_Timer and C_Timer.After then C_Timer.After(SELL_SPACING, sellNext) else sellNext() end
+end
+
+function addon.sellJunk()
+    if selling or not merchantOpen() then return false end
+    local list = addon.junkInBags()
+    if #list == 0 then addon.say("No junk in your bags."); return false end
+    selling = { queue = list, sold = 0, value = 0, skipped = 0 }
+    sellNext()
+    return true
+end
+
+local function ensureStrip()
+    if strip then return strip end
+    local host = rawget(_G, "MerchantFrame")
+    if not host then return end
+    strip = CreateFrame("Frame", "GoldTrailJunkStrip", host)
+    strip:SetSize(300, 38)
+    strip:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 0, -4)
+    local edge = strip:CreateTexture(nil, "BACKGROUND", nil, -1)
+    edge:SetAllPoints(); edge:SetColorTexture(unpack(palette.edge))
+    local bg = strip:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    bg:SetColorTexture(unpack(palette.detail))
+    local icon = strip:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(18, 18); icon:SetPoint("LEFT", 10, 0); icon:SetTexture(addon.brand.mark)
+    strip.label = strip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    strip.label:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    strip.label:SetPoint("RIGHT", -112, 0)
+    strip.label:SetJustifyH("LEFT"); strip.label:SetWordWrap(false)
+    strip.label:SetTextColor(unpack(palette.text))
+
+    local sell = CreateFrame("Button", nil, strip)
+    sell:SetSize(96, 26); sell:SetPoint("RIGHT", -6, 0)
+    local sellEdge = sell:CreateTexture(nil, "BACKGROUND", nil, -1)
+    sellEdge:SetAllPoints(); sellEdge:SetColorTexture(unpack(palette.accent))
+    local sellBg = sell:CreateTexture(nil, "BACKGROUND")
+    sellBg:SetPoint("TOPLEFT", 1, -1); sellBg:SetPoint("BOTTOMRIGHT", -1, 1)
+    sellBg:SetColorTexture(unpack(palette.accent))
+    local caption = sell:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    pcall(caption.SetFont, caption, "Interface\\AddOns\\GoldTrail\\Media\\Lato-SemiBold.ttf", 13, "")
+    caption:SetShadowOffset(0, 0)
+    caption:SetPoint("CENTER"); caption:SetTextColor(unpack(palette.accentText))
+    sell:SetFontString(caption)
+    sell:SetText("Sell junk")
+    sell:SetScript("OnMouseDown", function() sellBg:SetColorTexture(unpack(palette.pressed)) end)
+    sell:SetScript("OnMouseUp", function() sellBg:SetColorTexture(unpack(palette.accent)) end)
+    sell:SetScript("OnClick", function() addon.sellJunk() end)
+    strip.sell = sell
+
+    -- Hover on the strip or the button lists what would be sold.
+    local function tip(owner)
+        if not GameTooltip or not pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_RIGHT") then return end
+        GameTooltip:SetText("Sell junk")
+        local list = strip.list or {}
+        if #list == 0 then
+            GameTooltip:AddLine("No grey items with a vendor price in your bags.", 1, 1, 1, true)
+        else
+            GameTooltip:AddLine("Sells every grey (Poor) item in your bags, reagent bag included. Nothing else is touched.", 1, 1, 1, true)
+            for index = 1, math.min(8, #list) do
+                local entry = list[index]
+                local getName = C_Item and C_Item.GetItemNameByID or GetItemInfo
+                local name = call(getName, entry.id)
+                GameTooltip:AddDoubleLine(("%s x%d"):format(readable(name, "string") and name or ("Item " .. entry.id), entry.count),
+                    addon.shortMoney(entry.value), 0.62, 0.62, 0.62, 0.9, 0.87, 0.8)
+            end
+            if #list > 8 then GameTooltip:AddLine(("%s more"):format(addon.plural(#list - 8, "stack")), 0.6, 0.6, 0.6) end
+            if #list > 12 then GameTooltip:AddLine("The vendor's buyback only keeps the last 12 items sold.", 1, 0.78, 0.35, true) end
+        end
+        if (strip.keep or 0) > 0 then
+            GameTooltip:AddLine(("%s on your Never mail list %s kept. Remove an item from that list on the mailbox's + Filters panel to sell it."):format(
+                addon.plural(strip.keep, "grey stack"), strip.keep == 1 and "is" or "are"), 0.9, 0.87, 0.8, true)
+        else
+            GameTooltip:AddLine("To keep a grey item, add it to the Never mail list on the mailbox's + Filters panel.", 0.55, 0.6, 0.55, true)
+        end
+        GameTooltip:AddLine("Turn this off in GoldTrail Settings > Interface.", 0.55, 0.6, 0.55, true)
+        GameTooltip:Show()
+    end
+    strip:EnableMouse(true)
+    strip:SetScript("OnEnter", tip)
+    strip:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    sell:SetScript("OnEnter", tip)
+    sell:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    strip:Hide()
+    return strip
+end
+
+local events = CreateFrame("Frame")
+for _, event in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED" }) do
+    pcall(events.RegisterEvent, events, event)
+end
+events:SetScript("OnEvent", function(_, event)
+    if event == "MERCHANT_SHOW" then
+        if enabled() and ensureStrip() then render() end
+    elseif event == "MERCHANT_CLOSED" then
+        if strip then strip:Hide() end
+    elseif strip and strip:IsShown() then
+        render()
+    end
+end)
+
+-- From the settings page: turning the option on while a merchant is open shows the strip.
+function addon.refreshJunkStrip()
+    if enabled() and merchantOpen() then ensureStrip() end
+    render()
+end

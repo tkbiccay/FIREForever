@@ -1,0 +1,838 @@
+-- Auction house prices (0.24.0): while the auction house is open, the Companion reads every listing once (a "full scan") and
+-- keeps, per item (and per random suffix, "of the Bear", where an item has one), the lowest and the median buyout per unit,
+-- how many auctions there are and how many items they hold, with the realm, the auction house (Alliance, Horde or a neutral
+-- goblin one), the time and the game build. Never who sells or bids: the addon doesn't keep the seller, owner or bidder
+-- fields the game returns, and nothing here stores a name or a character GUID.
+--
+-- How it reads the auction house, whichever the client has (checked when a scan starts, never assumed):
+--   1. C_AuctionHouse.ReplicateItems: the modern client's full scan (the WoW Forever client has it: its only auction UI is
+--      Blizzard_AuctionHouseUI). REPLICATE_ITEM_LIST_UPDATE, then GetNumReplicateItems / GetReplicateItemInfo(0..n-1).
+--   2. QueryAuctionItems(..., getAll = true): the old Classic full scan, when CanSendAuctionQuery says a full scan is allowed.
+--      AUCTION_ITEM_LIST_UPDATE, then GetNumAuctionItems("list") / GetAuctionItemInfo("list", 1..n).
+--   3. C_AuctionHouse.SendBrowseQuery with an empty search: only the lowest price and the total quantity per item (no median,
+--      no auction count), page by page, as fast as the game's throttle allows.
+-- A full scan is allowed once every 15 minutes (the game's rule in Classic); the addon waits that long between its own scans
+-- whichever way it reads. Never in combat; reading the results is spread over several frames with a progress bar.
+--
+-- Saved in ForeverDB_DB.auctions (or ForeverDB_DB.ahPrivate when "Share prices with ForeverDB" is off, so the Uploader and the
+-- site's send page never see it): ["<realm>|<A|H|N>"] = {
+--   r = realm, f = "A" | "H" | "N", t = scan time, b = "1.60.1.70205" (client build), m = "replicate" | "getall" | "browse",
+--   n = auctions read, i = { ["<itemID>"] = "min,median,quantity,auctions", ["<itemID>:<suffix>"] = ... (the same, for one suffix) },
+--   d = { ["YYYY-MM-DD" (UTC)] = { ["<itemID>"] = "min,median,maximum quantity,maximum auctions,scans" } } }
+-- Prices are copper per item. A median of 0 means unknown (a browse scan, or only bids). The newest scan per realm and auction
+-- house is kept, with a daily summary of the last 14 days; at most 8 auction houses.
+local _, ns = ...
+local L = ns.L or function(s) return s end      -- the player's language (Locales\Locale.lua)
+local N_ = ns.N_ or function(s) return s end    -- a text drawn later: L when it's drawn
+
+local SHARED, PRIVATE = "auctions", "ahPrivate"
+local FULL_EVERY = 15 * 60       -- seconds between full scans
+local KEEP_DAYS = 14             -- daily summaries kept
+local MAX_STORES = 8             -- realm and auction house pairs kept
+local MAX_ITEMS = 30000          -- item keys per scan
+local CHUNK = 400                -- auctions read per frame
+local SETTLE = 1.5               -- seconds without new results before reading (results arrive in parts)
+local TIMEOUT = 45               -- seconds to wait for the auction house to answer
+local FACTION_NAMES = { A = N_("Alliance"), H = N_("Horde"), N = N_("neutral") }   -- (in words only: L where it's said)
+-- Goblin auction houses (enUS sub-zone names): a fallback when the auctioneer's own faction can't be read
+local NEUTRAL_PLACES = { ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = true }
+
+local issecret = issecretvalue or function() return false end
+local function isfn(f) return type(f) == "function" end
+local function pass(ok, ...) if ok then return ... end end
+local function try(f, ...)
+  if not isfn(f) then return nil end
+  return pass(pcall(f, ...))
+end
+local function say(msg) if ns.say then ns.say(msg) end end
+local function now() return time() end
+-- The UTC day, "2026-10-01" (Bots.lua's arithmetic: no dependence on date's "!" or the PC's time zone)
+local function today(t)
+  if ns.botToday then return ns.botToday(t or now()) end
+  return (date("!%Y-%m-%d", t or now()):gsub("^!", ""))
+end
+local function num(v)
+  if v == nil or issecret(v) then return nil end
+  v = tonumber(v)
+  if not v or v ~= v or v < 0 then return nil end
+  return v
+end
+
+local function itemName(itemID)
+  local name = ns.GetItemInfo and try(ns.GetItemInfo, itemID)
+  if type(name) ~= "string" or issecret(name) then name = nil end
+  return name or (ns.names and ns.names[itemID]) or (ns.soldNames and ns.soldNames[itemID]) or L("item %s"):format(tostring(itemID))
+end
+
+local function DB()
+  local d = ForeverDB_DB
+  if type(d) ~= "table" then return nil end
+  for k, v in pairs({ ahAutoScan = true, ahButton = true, ahTooltip = true, ahShare = true }) do
+    if d[k] == nil then d[k] = v end
+  end
+  return d
+end
+-- Where the scans live: the shared section, or the private one while sharing is off
+local function storeKey(d) return d.ahShare == false and PRIVATE or SHARED end
+local function stores()
+  local d = DB()
+  if not d then return {} end
+  local k = storeKey(d)
+  if type(d[k]) ~= "table" then d[k] = {} end
+  return d[k]
+end
+ns.ahStores = stores
+
+-- Per-character profession shopping list. It is local SavedVariables data and is never part of price sharing.
+local function shoppingStore()
+  local d = DB()
+  if not d then return {} end
+  if type(d.ahShopping) ~= "table" then d.ahShopping = {} end
+  local key = (ns.charKey and ns.charKey()) or "?"
+  if type(d.ahShopping[key]) ~= "table" then d.ahShopping[key] = {} end
+  return d.ahShopping[key]
+end
+
+function ns.ahShopAdd(itemID, quantity)
+  itemID, quantity = num(itemID), num(quantity)
+  if not itemID or itemID < 1 or itemID % 1 ~= 0 or not quantity or quantity < 1 then return false end
+  if not DB() then return false end
+  local list = shoppingStore()
+  list[itemID] = math.min(99999, (tonumber(list[itemID]) or 0) + math.floor(quantity))
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+  return true
+end
+
+-- Set a minimum target without counting the same full profession route twice when the user adds it again.
+function ns.ahShopEnsure(itemID, quantity)
+  itemID, quantity = num(itemID), num(quantity)
+  if not itemID or itemID < 1 or itemID % 1 ~= 0 or not quantity or quantity < 1 then return false end
+  if not DB() then return false end
+  local list = shoppingStore()
+  list[itemID] = math.min(99999, math.max(tonumber(list[itemID]) or 0, math.floor(quantity)))
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+  return true
+end
+
+function ns.ahShopItems()
+  local out = {}
+  for id, quantity in pairs(shoppingStore()) do
+    id, quantity = tonumber(id), tonumber(quantity)
+    if id and id > 0 and quantity and quantity > 0 then
+      local have = tonumber(try(GetItemCount, id)) or 0
+      out[#out + 1] = { id = id, name = itemName(id), quantity = math.floor(quantity), have = math.floor(have) }
+    end
+  end
+  table.sort(out, function(a, b) return a.name < b.name end)
+  return out
+end
+
+function ns.ahShopRemove(itemID)
+  local list = shoppingStore()
+  list[tonumber(itemID)] = nil
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+end
+
+function ns.ahShopClear()
+  local d = DB()
+  if d and type(d.ahShopping) == "table" then d.ahShopping[(ns.charKey and ns.charKey()) or "?"] = {} end
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+end
+
+-- Switching sharing moves what's been scanned, so the other place is empty (and gone from the saved file)
+function ns.ahShareChanged()
+  local d = DB()
+  if not d then return end
+  local to = storeKey(d)
+  local from = to == SHARED and PRIVATE or SHARED
+  if type(d[from]) == "table" then
+    if type(d[to]) ~= "table" then d[to] = {} end
+    for k, v in pairs(d[from]) do
+      local old = d[to][k]
+      if type(old) ~= "table" or (tonumber(old.t) or 0) < (tonumber(v.t) or 0) then d[to][k] = v end
+    end
+  end
+  d[from] = nil
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+end
+
+-- ---------------------------------------------------------------- money and time, in words
+local function money(c, plain)
+  c = math.floor((tonumber(c) or 0) + 0.5)
+  if c <= 0 then return plain and "0c" or "|cffeda55f0c|r" end
+  local g, s, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local out = {}
+  local G, S, C = plain and "g" or "|cffffd700g|r", plain and "s" or "|cffc7c7cfs|r", plain and "c" or "|cffeda55fc|r"
+  if g > 0 then out[#out + 1] = g .. G end
+  if s > 0 then out[#out + 1] = s .. S end
+  if cp > 0 and g < 100 then out[#out + 1] = cp .. C end
+  return table.concat(out, " ")
+end
+ns.ahMoney = money
+
+local function ago(t)
+  local s = now() - (tonumber(t) or 0)
+  if s < 90 then return L("just now") end
+  if s < 3600 then return L("%d min ago"):format(math.floor(s / 60 + 0.5)) end
+  if s < 2 * 86400 then return L("%d h ago"):format(math.floor(s / 3600 + 0.5)) end
+  return L("%d days ago"):format(math.floor(s / 86400 + 0.5))
+end
+ns.ahAgo = ago
+
+-- ---------------------------------------------------------------- where we are
+local function realmName()
+  -- (0.77.1, Compat.lua) the realm's name, from the server number table when the game gives none (since 25 Nov 2026); a server
+  -- the table hasn't got yet: "Realm<number>", which the site maps to the realm (backend/auctions.py server_realm). Never nil:
+  -- the scanner refused to start for everyone with "The game didn't say which realm this is yet" (a player's report, 26 Nov).
+  return ns.realmDisplayKnown() or (ns.realmDisplay())
+end
+
+local function playerFaction()
+  local f = try(UnitFactionGroup, "player")
+  if issecret(f) then return nil end
+  return f == "Alliance" and "A" or f == "Horde" and "H" or nil
+end
+
+-- The auction house you're at: the auctioneer's faction (a goblin auctioneer has none: the neutral auction house), else
+-- the place, else your own side
+local function ahFaction()
+  local f = try(UnitFactionGroup, "npc")
+  if f ~= nil and not issecret(f) then
+    if f == "Alliance" then return "A" elseif f == "Horde" then return "H" elseif f == "Neutral" then return "N" end
+  end
+  local npc = try(UnitExists, "npc")
+  if npc == true and f == nil then return "N" end
+  local sub = try(GetSubZoneText)
+  if type(sub) == "string" and not issecret(sub) and NEUTRAL_PLACES[sub] then return "N" end
+  return playerFaction() or "N"
+end
+
+local function buildString()
+  local version, build = try(GetBuildInfo)
+  if type(version) ~= "string" or issecret(version) then return "" end
+  local b = tostring(build or "")
+  return (b ~= "" and not version:find(b, 1, true)) and (version .. "." .. b) or version
+end
+
+-- ---------------------------------------------------------------- which way the client reads the auction house
+local function api()
+  local C = type(C_AuctionHouse) == "table" and C_AuctionHouse or nil
+  local A = {}
+  if C and isfn(C.ReplicateItems) and isfn(C.GetNumReplicateItems) and isfn(C.GetReplicateItemInfo) then
+    A.replicate = true
+  end
+  if isfn(QueryAuctionItems) and isfn(GetNumAuctionItems) and isfn(GetAuctionItemInfo) then A.getall = true end
+  if C and isfn(C.SendBrowseQuery) and isfn(C.GetBrowseResults) then A.browse = true end
+  A.mode = A.replicate and "replicate" or A.getall and "getall" or A.browse and "browse" or nil
+  return A
+end
+ns.ahApi = api
+
+-- ---------------------------------------------------------------- the scan
+local S = { phase = "idle", done = 0, total = 0, open = false }   -- this session only
+ns.ahState = S
+local driver = CreateFrame("Frame")
+ns.ahDriver = driver             -- (the tests drive its OnUpdate)
+local agg, keys                 -- itemKey -> { units = { {unit price, count}, ... }, qty, n }
+local listeners = {}             -- progress bars and buttons to update
+
+local function notify()
+  for _, fn in ipairs(listeners) do pcall(fn) end
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+end
+function ns.ahOnProgress(fn) listeners[#listeners + 1] = fn end
+
+local function inCombat() return try(InCombatLockdown) == true or try(UnitAffectingCombat, "player") == true end
+
+-- Seconds until the next full scan is allowed (0 = now)
+function ns.ahWait()
+  local d = DB()
+  local last = d and tonumber(d.ahLastFull) or 0
+  return math.max(0, last + FULL_EVERY - now())
+end
+
+-- itemID and suffix from an item link: item:<id>:<enchant>:<gem1>:<gem2>:<gem3>:<gem4>:<suffix>:...
+local function suffixOf(link)
+  if type(link) ~= "string" or issecret(link) then return 0 end
+  local s = link:match("item:%-?%d+:[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d+)")
+  s = tonumber(s) or 0
+  return (s >= -100000 and s <= 100000) and s or 0
+end
+
+local function add(itemID, count, buyout, suffix)
+  itemID, count, buyout = num(itemID), num(count), num(buyout)
+  if not itemID or itemID < 1 or itemID > 10000000 or itemID % 1 ~= 0 or not count or count < 1 then return end
+  count = math.min(math.floor(count), 10000)
+  local function into(k)
+    local a = agg[k]
+    if not a then
+      if keys >= MAX_ITEMS then return end
+      keys = keys + 1
+      a = { units = {}, qty = 0, n = 0 }
+      agg[k] = a
+    end
+    a.qty, a.n = a.qty + count, a.n + 1
+    if buyout and buyout > 0 then a.units[#a.units + 1] = { buyout / count, count } end
+  end
+  into(tostring(math.floor(itemID)))
+  if suffix and suffix ~= 0 then into(math.floor(itemID) .. ":" .. suffix) end
+end
+
+-- the lowest and the median price per item (each item in a stack counts once), from the buyouts
+local function summarise(a)
+  local u = a.units
+  if #u == 0 then return 0, 0 end
+  table.sort(u, function(x, y) return x[1] < y[1] end)
+  local total = 0
+  for _, p in ipairs(u) do total = total + p[2] end
+  local half, run, med = total / 2, 0, u[#u][1]
+  for _, p in ipairs(u) do
+    run = run + p[2]
+    if run >= half then med = p[1]; break end
+  end
+  return math.max(1, math.floor(u[1][1] + 0.5)), math.max(1, math.floor(med + 0.5))
+end
+
+local function parse(s)
+  if type(s) ~= "string" then return nil end
+  local a, b, c, d, e = s:match("^(%d+),(%d+),(%d+),(%d+),?(%d*)$")
+  if not a then return nil end
+  return tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(e)
+end
+ns.ahParse = parse
+
+local function prune(all)
+  local oldest = today(now() - KEEP_DAYS * 86400)
+  for _, st in pairs(all) do
+    if type(st) == "table" and type(st.d) == "table" then
+      for day in pairs(st.d) do if type(day) ~= "string" or day < oldest then st.d[day] = nil end end
+    end
+  end
+  local list = {}
+  for k, st in pairs(all) do list[#list + 1] = { k, type(st) == "table" and tonumber(st.t) or 0 } end
+  if #list > MAX_STORES then
+    table.sort(list, function(x, y) return x[2] > y[2] end)
+    for i = MAX_STORES + 1, #list do all[list[i][1]] = nil end
+  end
+end
+ns.ahPrune = function() prune(stores()) end
+
+local function finish()
+  local realm, fac = S.realm, S.faction
+  local items, count = {}, 0
+  for k, a in pairs(agg) do
+    local lo, med = summarise(a)
+    if S.mode == "browse" then lo, med = a.min or lo, 0 end
+    -- Prices can reach the client's gold cap in copper (10,000,000,000), which
+    -- does not fit string.format's %d conversion on this client.
+    items[k] = ("%.0f,%.0f,%.0f,%.0f"):format(lo, med, a.qty, S.mode == "browse" and 0 or a.n)
+    if not k:find(":", 1, true) then count = count + 1 end
+  end
+  local all = stores()
+  local key = realm .. "|" .. fac
+  local st = type(all[key]) == "table" and all[key] or {}
+  local t = now()
+  st.r, st.f, st.t, st.b, st.m, st.n, st.i = realm, fac, t, buildString(), S.mode, S.total, items
+  -- the day's summary: the lowest price of the day, the median averaged over the day's scans, the most listed
+  st.d = type(st.d) == "table" and st.d or {}
+  local day = today(t)
+  local dd = type(st.d[day]) == "table" and st.d[day] or {}
+  for k, v in pairs(items) do
+    if not k:find(":", 1, true) then
+      local lo, med, qty, n = parse(v)
+      local olo, omed, oqty, on, scans = parse(dd[k])
+      if olo then
+        scans = scans or 1
+        local nlo = (lo > 0 and olo > 0) and math.min(lo, olo) or math.max(lo, olo)
+        local nmed = (med > 0 and omed > 0) and math.floor((omed * scans + med) / (scans + 1) + 0.5) or math.max(med, omed)
+        dd[k] = ("%.0f,%.0f,%.0f,%.0f,%.0f"):format(nlo, nmed, math.max(qty, oqty), math.max(n, on), scans + 1)
+      else
+        dd[k] = ("%.0f,%.0f,%.0f,%.0f,1"):format(lo, med, qty, n)
+      end
+    end
+  end
+  st.d[day] = dd
+  all[key] = st
+  prune(all)
+  agg = nil
+  S.phase, S.items, S.finished = "done", count, t
+  S.msg = L("Scanned %d auctions: prices for %d items."):format(S.total, count)
+  local d = DB()
+  if d then d.ahView = key end
+  if not (ns.quiet and ns.quiet()) then say(L("auction house scanned: %d items (%d auctions) at the %s auction house on %s."):format(count, S.total, L(FACTION_NAMES[fac]), realm)) end   -- the AH button shows the same
+  if d and d.ahShare ~= false and not d.ahShareNoted and not (ns.collectOnly and ns.collectOnly()) then   -- (not in data collection only mode: later)
+    d.ahShareNoted = true
+    if ns.ahShareNote then pcall(ns.ahShareNote) end
+  end
+  notify()
+end
+
+local function fail(msg)
+  agg = nil
+  S.phase, S.msg = "failed", msg
+  driver:SetScript("OnUpdate", nil)
+  notify()
+end
+
+-- reading the results, a chunk per frame
+local function readChunk()
+  local C = C_AuctionHouse
+  local stop = math.min(S.total, S.done + CHUNK)
+  for i = S.done, stop - 1 do
+    if S.mode == "replicate" then
+      -- name, texture, count, quality, usable, level, levelType, minBid, minIncrement, buyout, bid, (highBidder, bidder,
+      -- owner, ownerFullName: never kept), saleStatus, itemID
+      local ok, _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = pcall(C.GetReplicateItemInfo, i)
+      if ok then
+        local link = isfn(C.GetReplicateItemLink) and try(C.GetReplicateItemLink, i)
+        add(itemID, count, buyout, suffixOf(link))
+      end
+    else   -- getall: 1-based
+      local ok, _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = pcall(GetAuctionItemInfo, "list", i + 1)
+      if ok then add(itemID, count, buyout, suffixOf(try(GetAuctionItemLink, "list", i + 1))) end
+    end
+  end
+  S.done = stop
+end
+
+local elapsed = 0
+local function onUpdate(_, dt)
+  elapsed = elapsed + (tonumber(dt) or 0)
+  if not S.open then return fail(L("The auction house closed before the scan finished. Open it again to scan (after the 15-minute wait).")) end
+  if inCombat() then S.msg = L("Paused: you're in combat."); return end
+  if S.phase == "waiting" then
+    if S.lastUpdate and elapsed - S.lastUpdate >= SETTLE then
+      local n
+      if S.mode == "replicate" then n = try(C_AuctionHouse.GetNumReplicateItems)
+      else local batch, total = try(GetNumAuctionItems, "list"); n = total or batch end
+      n = num(n) or 0
+      if n == 0 then return fail(L("The auction house sent no auctions. It may be empty, or the game didn't allow a full scan yet.")) end
+      S.phase, S.total, S.done, S.msg = "reading", math.floor(n), 0, nil
+      notify()
+    elseif elapsed - S.started > TIMEOUT then
+      return fail(L("The auction house didn't answer. Try again after the 15-minute wait."))
+    end
+  elseif S.phase == "reading" then
+    readChunk()
+    if S.done >= S.total then
+      driver:SetScript("OnUpdate", nil)
+      return finish()
+    end
+    notify()
+  elseif S.phase == "browsing" then
+    if S.lastUpdate and elapsed - S.lastUpdate >= SETTLE then
+      local C = C_AuctionHouse
+      if isfn(C.HasFullBrowseResults) and try(C.HasFullBrowseResults) == false and isfn(C.RequestMoreBrowseResults) then
+        if not isfn(C.IsThrottledMessageSystemReady) or try(C.IsThrottledMessageSystemReady) ~= false then
+          S.lastUpdate = nil
+          S.asked = elapsed
+          try(C.RequestMoreBrowseResults)
+        end
+      else
+        driver:SetScript("OnUpdate", nil)
+        S.total = S.done
+        return finish()
+      end
+    elseif S.asked and elapsed - S.asked > TIMEOUT then
+      driver:SetScript("OnUpdate", nil)
+      S.total = S.done
+      if S.done > 0 then return finish() end
+      return fail(L("The auction house didn't answer the search."))
+    end
+  end
+end
+
+-- browse results: the lowest price and total quantity per item
+local function readBrowse(results)
+  if type(results) ~= "table" then return end
+  for _, r in ipairs(results) do
+    local key = type(r) == "table" and r.itemKey
+    local id, qty, price = key and num(key.itemID), num(r.totalQuantity), num(r.minPrice)
+    if id and qty and qty > 0 then
+      local suffix = num(key.itemSuffix) or 0
+      add(id, qty, nil, 0)
+      local base = agg[tostring(math.floor(id))]
+      if base then base.n = 0 end
+      if base and price and price > 0 then base.min = math.min(base.min or price, math.floor(price + 0.5)) end
+      if suffix ~= 0 then
+        local v = agg[math.floor(id) .. ":" .. suffix]
+        if not v and keys < MAX_ITEMS then keys = keys + 1; v = { units = {}, qty = 0, n = 0 }; agg[math.floor(id) .. ":" .. suffix] = v end
+        if v then v.qty = v.qty + qty; if price and price > 0 then v.min = math.min(v.min or price, math.floor(price + 0.5)) end end
+      end
+      S.done = S.done + 1
+    end
+  end
+end
+
+-- Can a scan start now? (ok, why not)
+function ns.ahCanScan()
+  if S.phase == "waiting" or S.phase == "reading" or S.phase == "browsing" then return false, L("A scan is running.") end
+  if not S.open then return false, L("Open the auction house first (talk to an auctioneer).") end
+  if inCombat() then return false, L("Not in combat: finish the fight first.") end
+  local A = api()
+  if not A.mode then return false, L("This game client has no way for addons to read the auction house.") end
+  local wait = ns.ahWait()
+  if wait > 0 then return false, L("The game allows a full scan every 15 minutes: the next in %d min."):format(math.ceil(wait / 60)) end
+  if A.mode == "getall" and isfn(CanSendAuctionQuery) then
+    local _, all = try(CanSendAuctionQuery)
+    if all == false then return false, L("The auction house isn't ready for a full scan yet: try again in a minute.") end
+  end
+  if not realmName() then return false, L("The game didn't say which realm this is yet.") end
+  return true
+end
+
+-- Start a scan (why: "button", "auto", "command"). Returns ok, message.
+function ns.ahScan(why)
+  local ok, err = ns.ahCanScan()
+  if not ok then
+    if why ~= "auto" then S.msg = err; notify() end
+    return false, err
+  end
+  local d = DB()
+  local A = api()
+  agg, keys = {}, 0
+  elapsed = 0
+  S.mode, S.realm, S.faction = A.mode, realmName(), S.faction or ahFaction()
+  S.phase, S.done, S.total, S.started, S.lastUpdate, S.asked, S.msg = "waiting", 0, 0, 0, nil, nil, L("Asking the auction house for every listing...")
+  d.ahLastFull = now()
+  local sent
+  if A.mode == "replicate" then
+    sent = pcall(C_AuctionHouse.ReplicateItems)
+  elseif A.mode == "getall" then
+    -- name, minLevel, maxLevel, page, usable, quality, getAll
+    sent = pcall(QueryAuctionItems, "", nil, nil, 0, false, 0, true)
+  else
+    S.phase = "browsing"
+    S.asked = 0
+    sent = pcall(C_AuctionHouse.SendBrowseQuery, { searchString = "", sorts = {}, filters = {}, itemClassFilters = {} })
+  end
+  if not sent then
+    d.ahLastFull = nil
+    fail(L("The game refused the scan. Try again in a minute."))
+    return false, S.msg
+  end
+  driver:SetScript("OnUpdate", onUpdate)
+  notify()
+  return true
+end
+
+-- ---------------------------------------------------------------- looking prices up
+-- The scans for this realm, the one to show first (yours, then neutral, then the other side's)
+function ns.ahRealmStores(realm)
+  realm = realm or realmName()
+  local out = {}
+  for k, st in pairs(stores()) do
+    if type(st) == "table" and st.r == realm and type(st.i) == "table" then out[#out + 1] = { key = k, st = st } end
+  end
+  local mine = playerFaction()
+  local rank = function(x) return x.st.f == mine and 0 or x.st.f == "N" and 1 or 2 end
+  table.sort(out, function(a, b) return rank(a) < rank(b) or (rank(a) == rank(b) and a.key < b.key) end)
+  return out
+end
+
+-- "<realm>|<A|H|N>" of the auction house you're at (or your own side's when none is open): Market.lua keys your own auctions and
+-- ledger by it
+function ns.ahHouseKey()
+  local r = realmName()
+  if not r then return nil end
+  return r .. "|" .. (S.open and S.faction or playerFaction() or "N")
+end
+
+-- The price of an item here: { min, med, qty, n, t, f, realm } or nil
+function ns.ahPrice(id, key)
+  id = tonumber(id)
+  if not id then return nil end
+  local list = ns.ahRealmStores()
+  local pick = list[1]
+  if key then for _, x in ipairs(list) do if x.key == key then pick = x end end end
+  local function from(x)
+    local lo, med, qty, n = parse(x.st.i[tostring(id)])
+    if lo then return { min = lo, med = med, qty = qty, n = n, t = x.st.t, f = x.st.f, realm = x.st.r, key = x.key } end
+  end
+  if key then return pick and from(pick) or nil end
+  for _, x in ipairs(list) do
+    local p = from(x)
+    if p then return p end
+  end
+end
+
+-- "AH: 12s 50c, 14 listed, 2 h ago" for item tooltips
+function ns.ahTooltipLine(id)
+  local d = DB()
+  if not d or d.ahTooltip == false then return nil end
+  local p = ns.ahPrice(id)
+  if not p then return nil end
+  local where = p.f ~= playerFaction() and (" (" .. L(FACTION_NAMES[p.f]) .. ")") or ""
+  if p.min <= 0 then return L("AH%s: %d listed, bids only, %s"):format(where, p.qty, ago(p.t)) end
+  return L("AH%s: %s, %d listed, %s"):format(where, money(p.min), p.qty, ago(p.t))
+end
+
+-- What's in your bags is worth at the auction house (items that aren't soulbound and have a price): total, rows
+function ns.ahBagWorth()
+  local GetNum = C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
+  local GetInfo = C_Container and C_Container.GetContainerItemInfo
+  local GetLink = C_Container and C_Container.GetContainerItemLink or GetContainerItemLink
+  local counts = {}
+  for bag = 0, tonumber(NUM_BAG_SLOTS) or 4 do
+    local slots = num(try(GetNum, bag)) or 0
+    for slot = 1, slots do
+      local id, n, bound
+      local info = isfn(GetInfo) and try(GetInfo, bag, slot)
+      if type(info) == "table" then
+        id, n, bound = num(info.itemID), num(info.stackCount) or 1, info.isBound == true
+      else
+        local link = try(GetLink, bag, slot)
+        id = type(link) == "string" and not issecret(link) and tonumber(link:match("item:(%d+)")) or nil
+        n = 1
+      end
+      if id and not bound then counts[id] = (counts[id] or 0) + n end
+    end
+  end
+  local total, rows, priced = 0, {}, 0
+  for id, n in pairs(counts) do
+    local p = ns.ahPrice(id)
+    local unit = p and (p.med > 0 and p.med or p.min) or 0
+    if unit > 0 then
+      priced = priced + 1
+      total = total + unit * n
+      rows[#rows + 1] = { id = id, n = n, unit = unit, value = unit * n, p = p }
+    end
+  end
+  table.sort(rows, function(a, b) return a.value > b.value end)
+  return total, rows, priced
+end
+
+-- Your scanned prices whose item name has this text (all of them when empty), the most listed first
+function ns.ahSearch(text, key, limit)
+  text = (text or ""):lower()
+  local list = ns.ahRealmStores()
+  local pick = list[1]
+  for _, x in ipairs(list) do if x.key == key then pick = x end end
+  if not pick then return {}, nil end
+  local out = {}
+  local nameOf = function(id)
+    local n = ns.GetItemInfo and try(ns.GetItemInfo, id)
+    return (type(n) == "string" and not issecret(n) and n) or (ns.names and ns.names[id]) or (ns.soldNames and ns.soldNames[id]) or nil
+  end
+  for k, v in pairs(pick.st.i) do
+    local id = tonumber(k)
+    if id then
+      local name = nameOf(id)
+      if text == "" or (name and name:lower():find(text, 1, true)) or k == text then
+        local lo, med, qty, n = parse(v)
+        out[#out + 1] = { id = id, name = name or L("item %s"):format(tostring(id)), min = lo, med = med, qty = qty, n = n }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.qty > b.qty or (a.qty == b.qty and a.name < b.name) end)
+  local total = #out
+  for i = #out, (limit or 50) + 1, -1 do out[i] = nil end
+  return out, pick, total
+end
+
+-- A line for the page: the last scan here, or why there's none
+function ns.ahStatus()
+  local A = api()
+  local lines = {}
+  local list = ns.ahRealmStores()
+  local d = DB() or {}
+  local pick = list[1]
+  for _, x in ipairs(list) do if x.key == d.ahView then pick = x end end
+  if pick then
+    local items = 0
+    for k in pairs(pick.st.i) do if not k:find(":", 1, true) then items = items + 1 end end
+    lines[#lines + 1] = L("|cffffffffLast scan:|r %s at the %s auction house on %s: %d items from %d auctions%s."):format(ago(pick.st.t),
+      FACTION_NAMES[pick.st.f] and L(FACTION_NAMES[pick.st.f]) or "?", pick.st.r, items, tonumber(pick.st.n) or 0, pick.st.m == "browse" and L(" (lowest prices only)") or "")
+  else
+    lines[#lines + 1] = L("No scan on this realm yet. Open the auction house: the addon scans it by itself (or press Scan prices).")
+  end
+  if S.phase == "waiting" or S.phase == "browsing" then
+    lines[#lines + 1] = "|cffffd100" .. L("Scanning: waiting for the auction house...") .. "|r"
+  elseif S.phase == "reading" then
+    lines[#lines + 1] = "|cffffd100" .. L("Scanning: %d of %d auctions read."):format(S.done, S.total) .. "|r"
+  elseif S.msg and S.phase ~= "idle" then
+    lines[#lines + 1] = (S.phase == "failed" and "|cffff6b6b" or "|cff3ddc84") .. S.msg .. "|r"
+  elseif S.msg then
+    lines[#lines + 1] = "|cffffb347" .. S.msg .. "|r"
+  end
+  if not A.mode then
+    lines[#lines + 1] = "|cffff6b6b" .. L("This game client doesn't let addons read the auction house.") .. "|r"
+  elseif S.open then
+    local wait = ns.ahWait()
+    lines[#lines + 1] = wait > 0 and L("The auction house is open. Next full scan allowed in %d min."):format(math.ceil(wait / 60))
+      or L("The auction house is open: you can scan now.")
+  end
+  return table.concat(lines, "\n"), pick
+end
+
+-- Which auction house the page shows: cycle through this realm's
+function ns.ahNextView()
+  local list = ns.ahRealmStores()
+  local d = DB()
+  if #list == 0 or not d then return end
+  local at = 0
+  for i, x in ipairs(list) do if x.key == d.ahView then at = i end end
+  d.ahView = list[at % #list + 1].key
+  if ns.refreshPage then pcall(ns.refreshPage, "auctions") end
+end
+
+-- The one-time note about sharing (the first scan with sharing on)
+function ns.ahShareNote()
+  if not ns.confirm then return end
+  ns.confirm(L("Auction prices are shared with ForeverDB.net when you send the addon's data (the Uploader, or foreverdb.net/send): the price and how many are listed of each item, the realm, which auction house and when. Never names: the addon doesn't read who sells or bids.\n\nThey make foreverdb.net/auction-house and the profession guides' costs. You can switch sharing off on the Auction house page."),
+    L("OK, share them"), function() end, L("Keep them on this PC"), function()
+      if ns.settingSetKey then ns.settingSetKey("ahShare", false) else local d = DB(); if d then d.ahShare = false; ns.ahShareChanged() end end
+    end)
+end
+
+-- ---------------------------------------------------------------- the button on Blizzard's auction house window
+local ahButton
+local function frameOfAH() return rawget(_G, "AuctionHouseFrame") or rawget(_G, "AuctionFrame") end
+
+-- Search one shopping-list item through the visible Blizzard Auction House. This is a normal query, not a full scan,
+-- and it is only issued from the player's Search button click.
+function ns.ahSearchLive(itemID)
+  itemID = num(itemID)
+  if not itemID or itemID < 1 then return false, L("That item could not be searched.") end
+  if not S.open then return false, L("Open the auction house first (talk to an auctioneer).") end
+  if inCombat() then return false, L("Not in combat: finish the fight first.") end
+  local frame = rawget(_G, "AuctionHouseFrame")
+  if not (frame and isfn(frame.IsShown) and try(frame.IsShown, frame)) then frame = rawget(_G, "AuctionFrame") end
+  if not frame or not isfn(frame.IsShown) or not try(frame.IsShown, frame) then
+    return false, L("Open the auction house first (talk to an auctioneer).")
+  end
+  local name = itemName(itemID)
+
+  -- Modern AuctionHouseFrame: use Blizzard's own search bar so results and display mode stay in sync.
+  local search = frame.SearchBar
+  if search and isfn(search.SetSearchText) and isfn(search.StartSearch) then
+    local ok, err = pcall(function()
+      search:SetSearchText(name)
+      search:StartSearch()
+    end)
+    if ok then return true end
+    return false, L("The auction house search failed: %s"):format(tostring(err))
+  end
+
+  -- Classic's older AuctionFrame uses the browse edit box and Blizzard search button.
+  local edit = rawget(_G, "BrowseName")
+  local searchButton = rawget(_G, "BrowseSearchButton")
+  if edit and isfn(edit.SetText) and searchButton and isfn(searchButton.Click) then
+    local ok, err = pcall(function()
+      if rawget(_G, "AuctionFrameTab1") and isfn(AuctionFrameTab1.Click) then AuctionFrameTab1:Click() end
+      edit:SetText(name)
+      searchButton:Click()
+    end)
+    if ok then return true end
+    return false, L("The auction house search failed: %s"):format(tostring(err))
+  end
+  return false, L("This game client does not expose its auction search box to the addon.")
+end
+
+local function updateButton()
+  if not ahButton then return end
+  local d = DB()
+  ahButton:SetShown(S.open and d and d.ahButton ~= false)
+  local busy = S.phase == "waiting" or S.phase == "reading" or S.phase == "browsing"
+  ahButton:SetText(busy and (S.total > 0 and ("%d%%"):format(math.floor(S.done * 100 / math.max(1, S.total))) or L("Scanning...")) or L("Scan prices"))
+  if ahButton.bar then
+    ahButton.bar:SetShown(busy)
+    if busy then ahButton.bar:SetValue(S.total > 0 and S.done / S.total or 0) end
+  end
+end
+ns.ahUpdateButton = updateButton
+ns.ahOnProgress(updateButton)
+local function makeButton()
+  local parent = frameOfAH()
+  if ahButton or type(parent) ~= "table" or not isfn(parent.CreateTexture) then return end
+  -- our own plain button on top of Blizzard's frame (no secure template, no hooks): it only calls our scan
+  local b = CreateFrame("Button", "ForeverDBAuctionScanButton", parent, "UIPanelButtonTemplate")
+  b:SetSize(124, 22)
+  b:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -30, -1)
+  b:SetFrameLevel((tonumber(parent:GetFrameLevel()) or 1) + 10)
+  b:SetText(L("Scan prices"))
+  b:SetScript("OnClick", function()
+    local ok, err = ns.ahScan("button")
+    if not ok and err then say(err) end
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText(L("ForeverDB: scan prices"), 1, 1, 1)
+    GameTooltip:AddLine(L("Reads every auction once (allowed every 15 minutes) for prices on your tooltips and the Auction house page of the ForeverDB window. Never who sells."), nil, nil, nil, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  local bar = CreateFrame("StatusBar", nil, b)
+  bar:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 2, -1)
+  bar:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", -2, -1)
+  bar:SetHeight(4)
+  bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+  bar:SetStatusBarColor(0.94, 0.76, 0.35)
+  bar:SetMinMaxValues(0, 1)
+  bar:Hide()
+  b.bar = bar
+  ahButton = b
+end
+
+-- ---------------------------------------------------------------- events
+local function opened()
+  if S.open then return end
+  S.open = true
+  S.faction = ahFaction()
+  S.msg = nil
+  if S.phase == "done" or S.phase == "failed" then S.phase = "idle" end
+  if not (ns.collectHolds and ns.collectHolds("ahButton")) then pcall(makeButton) end   -- (0.41.0: nothing on Blizzard's window in data collection only mode)
+  updateButton()
+  local d = DB()
+  if d and d.ahAutoScan ~= false and ns.ahWait() == 0 then
+    -- a moment for Blizzard's own window to send its first search
+    if C_Timer and isfn(C_Timer.After) then C_Timer.After(2, function() if S.open then ns.ahScan("auto") end end)
+    else ns.ahScan("auto") end
+  end
+  notify()
+end
+local function closed()
+  if not S.open then return end
+  S.open = false
+  S.faction = nil
+  if S.phase == "waiting" or S.phase == "reading" or S.phase == "browsing" then
+    fail(L("The auction house closed before the scan finished. Open it again to scan (after the 15-minute wait)."))
+  end
+  updateButton()
+  notify()
+end
+ns.ahOpened, ns.ahClosed = opened, closed
+
+local AUCTIONEER = 21   -- Enum.PlayerInteractionType.Auctioneer
+local events = CreateFrame("Frame")
+for _, ev in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "AUCTION_ITEM_LIST_UPDATE",
+  "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+  "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "PLAYER_REGEN_DISABLED" }) do
+  pcall(events.RegisterEvent, events, ev)
+end
+events:SetScript("OnEvent", function(_, event, arg1)
+  if event == "AUCTION_HOUSE_SHOW" then
+    opened()
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    closed()
+  elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+    local t = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Auctioneer or AUCTIONEER
+    if arg1 == t then opened() end
+  elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+    local t = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Auctioneer or AUCTIONEER
+    if arg1 == t then closed() end
+  elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
+    if S.phase == "waiting" and S.mode == "replicate" then S.lastUpdate = elapsed end
+  elseif event == "AUCTION_ITEM_LIST_UPDATE" then
+    if S.phase == "waiting" and S.mode == "getall" then S.lastUpdate = elapsed end
+  elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+    if S.phase == "browsing" then
+      if event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then readBrowse(arg1)
+      else agg, keys, S.done = {}, 0, 0; readBrowse(try(C_AuctionHouse.GetBrowseResults)) end
+      S.lastUpdate = elapsed
+      notify()
+    end
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    if S.phase == "reading" then S.msg = L("Paused: you're in combat.") end
+  end
+end)

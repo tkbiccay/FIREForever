@@ -1,0 +1,60 @@
+local _, ns = ...
+
+-- Indicateurs de l'onglet HV, purs (testables hors du jeu) : où vendre un objet, si le cours
+-- est haut ou bas, et si ton annonce est sur-cotée ou sous-cotée.
+local Market = {}
+ns.Market = Market
+
+-- Écart à la moyenne au-delà duquel le cours est « haut » (bon moment pour vendre) ou « bas »
+-- (garder, ou acheter). 15 % : sous ce seuil, c'est le bruit normal d'un HV.
+Market.TREND_BAND = 0.15
+-- Mesures minimales de la moyenne (une par heure au plus, Data/Prices.lua) avant d'oser
+-- parler de tendance : sur une ou deux mesures, « la moyenne » n'est que le prix d'hier.
+Market.TREND_MIN = 3
+-- Au-delà, le plus bas vu ne dit plus rien de la concurrence actuelle : on invite à revérifier
+-- plutôt que d'afficher « le moins cher » sur un cours d'avant-hier.
+Market.CHECK_AGE = 24 * 3600
+-- Écart sous le prix de référence au-delà duquel une annonce est « sous-cotée ». 5 % : en
+-- deçà, c'est la petite sous-enchère d'usage (1 pc sous le voisin), pas un manque à gagner.
+Market.UNDER_BAND = 0.05
+
+-- Cours actuel comparé à sa moyenne : "high", "low", "normal", ou nil (pas assez de mesures).
+function Market.Trend(entry)
+    if not entry or not entry.a or entry.a <= 0 or (entry.an or 0) < Market.TREND_MIN then return nil end
+    local ratio = entry.p / entry.a
+    if ratio >= 1 + Market.TREND_BAND then return "high" end
+    if ratio <= 1 - Market.TREND_BAND then return "low" end
+    return "normal"
+end
+
+-- Ton prix unitaire face au marché :
+--   "over" (+ écart en cuivre) : sur-coté, quelqu'un vend moins cher que toi ;
+--   "under" (+ écart) : sous-coté, tu es le moins cher mais bien sous le prix de référence p
+--     (médiane des plus basses) : tu pourrais vendre plus cher sans perdre ta place ;
+--   "lowest" : le moins cher, au cours ;
+--   "stale" (cours trop vieux pour juger), "unknown" (jamais vu), "bid" (enchère sans achat
+--     immédiat : pas de prix à comparer).
+-- Le plus bas vu peut être ta propre annonce : à égalité, tu restes le moins cher. La
+-- sous-cote se mesure donc contre p et non contre lo : lo, c'est souvent toi.
+function Market.Compare(unit, entry, now)
+    if not unit or unit <= 0 then return "bid" end
+    if not entry or not entry.lo then return "unknown" end
+    if now - entry.t > Market.CHECK_AGE then return "stale" end
+    if unit > entry.lo then return "over", unit - entry.lo end
+    if unit < entry.p * (1 - Market.UNDER_BAND) then return "under", entry.p - unit end
+    return "lowest"
+end
+
+-- Où vendre un objet du sac, prix unitaire net (ce qui arrive dans ta poche) :
+--   { kind = "ah" | "vendor" | "none", net, gain?, bound?, noPrice? }
+-- gain = avance du meilleur choix sur l'autre. Un objet lié ne passe pas à l'HV ; sans prix
+-- HV frais (Value.AhNet), seul le marchand est sûr. "none" : invendable (aucune valeur).
+function Market.Advice(itemID, vendorUnit, bound, now)
+    vendorUnit = vendorUnit or 0
+    local ahNet = not bound and ns.Value.AhNet(itemID, now) or nil
+    if not ahNet then
+        return { kind = vendorUnit > 0 and "vendor" or "none", net = vendorUnit, bound = bound, noPrice = not bound }
+    end
+    if ahNet > vendorUnit then return { kind = "ah", net = ahNet, gain = ahNet - vendorUnit } end
+    return { kind = "vendor", net = vendorUnit, gain = vendorUnit - ahNet }
+end

@@ -1,0 +1,125 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Prix de référence de l'hôtel des ventes, par item :
+--   { p = prix unitaire (cuivre), t = date, lo = plus bas vu, a = moyenne lissée,
+--     an = nombre de mesures de la moyenne, ta = date de sa dernière mise à jour,
+--     n = unités en vente au dernier relevé, nt = date de ce relevé,
+--     l2 = 2e annonce la moins chère au dernier scan complet }.
+-- Pas d'historique : une moyenne lissée suffit pour dire si le cours est haut ou bas, et
+-- la sauvegarde reste petite même après un scan complet. lo, a, an, ta, n, nt sont FACULTATIFS :
+-- les prix déjà connus (p, t seuls) se chargent tels quels et se complètent au fil des scans.
+local Prices = {}
+ns.Prices = Prices
+
+-- Nombre d'annonces les plus basses retenues pour le prix de référence.
+Prices.LOW_COUNT = 3
+
+-- Médiane des prix les plus bas (au plus LOW_COUNT, déjà triés ou non). Un seul prix
+-- plancher se manipule facilement (une annonce à 1 pc) ; la médiane des 3 plus basses
+-- reste proche du prix auquel l'item se vend vraiment.
+function Prices.LowMedian(list)
+    local n = #list
+    if n == 0 then return nil end
+    table.sort(list)
+    local k = math.min(n, Prices.LOW_COUNT)
+    if k % 2 == 1 then return list[(k + 1) / 2] end
+    return (list[k / 2] + list[k / 2 + 1]) / 2
+end
+
+-- Insère un prix dans une liste qui garde seulement les LOW_COUNT plus bas. Cela évite
+-- de mémoriser des milliers d'annonces par item pendant un scan complet.
+function Prices.KeepLowest(list, price)
+    if #list < Prices.LOW_COUNT then
+        list[#list + 1] = price
+        return
+    end
+    local maxI = 1
+    for i = 2, #list do
+        if list[i] > list[maxI] then maxI = i end
+    end
+    if price < list[maxI] then list[maxI] = price end
+end
+
+-- Âge au-delà duquel un prix HV est périmé : le marché a pu bouger. Affiché grisé dans la
+-- fiche (information), mais ignoré par les calculs de valeur, qui retombent sur le prix
+-- marchand : un prix d'il y a trois semaines ne doit plus gonfler l'or/heure d'un mob.
+Prices.STALE_DAYS = 7
+
+function Prices.IsFresh(t, now)
+    return t ~= nil and now - t < Prices.STALE_DAYS * 86400
+end
+
+-- Moyenne lissée (U.Ema) : chaque mesure pèse AVG_ALPHA. Au plus une mesure par
+-- AVG_EVERY : la capture passive voit le même item à chaque recherche, et ces dizaines de
+-- lectures en quelques minutes écraseraient la moyenne sur le cours de l'instant.
+Prices.AVG_ALPHA = 0.2
+Prices.AVG_EVERY = 3600
+Prices.AVG_CAP = 99 -- an n'a besoin que de dire « assez de mesures » : inutile de compter au-delà
+
+-- lowest : plus bas prix unitaire vu (sous-cote de tes annonces). Absent, on garde le
+-- précédent. On COMPLÈTE l'entrée existante au lieu de la remplacer : la moyenne et son
+-- historique survivent à chaque nouveau prix.
+-- second : 2e annonce la moins chère, prix de revente réaliste des bonnes affaires. Trois
+-- valeurs parce que deux sources écrivent ici : le scan complet sait s'il y a une 2e annonce
+-- (un nombre) ou non (false : la concurrence a disparu, l'ancienne valeur mentirait) ; la
+-- capture passive ne voit que le plus bas (nil : on ne sait pas, on garde la valeur du scan).
+-- Objets dont le prix a été écrit depuis la dernière lecture : les bonnes affaires
+-- (Data/Deals.lua) ne réévaluent que ceux-là au lieu de tout reprendre.
+local changed = {}
+
+-- Rend l'ensemble et repart d'un ensemble vide (un seul lecteur : Deals.List).
+function Prices.TakeChanged()
+    local out = changed
+    changed = {}
+    return out
+end
+
+function Prices.Set(itemID, price, now, lowest, second)
+    if not price or price <= 0 then return end
+    changed[itemID] = true
+    local prices = ns.Store.db.prices
+    local entry = prices[itemID] or {}
+    prices[itemID] = entry
+    entry.p, entry.t = math.floor(price + 0.5), now
+    if lowest and lowest > 0 then entry.lo = math.floor(lowest + 0.5) end
+    if second then
+        entry.l2 = math.floor(second + 0.5)
+    elseif second == false then
+        entry.l2 = nil
+    end
+    if not entry.ta or now - entry.ta >= Prices.AVG_EVERY then
+        entry.a = math.floor(U.Ema(entry.a, entry.p, Prices.AVG_ALPHA) + 0.5)
+        entry.an = math.min(Prices.AVG_CAP, (entry.an or 0) + 1)
+        entry.ta = now
+    end
+end
+
+-- Quantité en vente (n = 0 : aucune annonce au dernier relevé, une information à part
+-- entière). On ne crée pas d'entrée : une quantité sans prix (enchères seules) n'aiderait
+-- ni le tri ni la valeur d'un objet, et toute entrée doit garder son prix p.
+function Prices.SetQuantity(itemID, n, now)
+    local entry = ns.Store.db.prices[itemID]
+    if entry and n then entry.n, entry.nt, changed[itemID] = n, now, true end
+end
+
+-- Après un achat (Tracker/AuctionBuy.lua) : l'annonce la moins chère est partie. lowest et
+-- second = annonces restantes (nil : il n'en reste pas), bought = unités retirées du stock.
+-- Le cours (p, a) n'est pas touché : un achat ne dit rien du prix habituel.
+function Prices.SetListings(itemID, lowest, second, bought)
+    local entry = ns.Store.db.prices[itemID]
+    if not entry then return end
+    changed[itemID] = true
+    entry.lo = lowest and math.floor(lowest + 0.5) or nil
+    entry.l2 = second and math.floor(second + 0.5) or nil
+    if entry.n then entry.n = math.max(0, entry.n - (bought or 0)) end
+end
+
+function Prices.Entry(itemID)
+    return ns.Store.db.prices[itemID]
+end
+
+function Prices.Get(itemID)
+    local entry = ns.Store.db.prices[itemID]
+    if entry then return entry.p, entry.t end
+end

@@ -1,0 +1,914 @@
+-- The auction house as your stock exchange (0.76.0): your own auctions, a profit and loss ledger and a wishlist, all private to
+-- you. Nothing here is part of the anonymous price sharing: the ForeverDB Uploader sends it with your account key, only when
+-- you linked the Uploader, and the site shows it on your profile (foreverdb.net/me).
+--
+--   * Own auctions: while the auction house is open the game is asked for your own auctions (C_AuctionHouse.QueryOwnedAuctions,
+--     then GetNumOwnedAuctions / GetOwnedAuctionInfo; the old GetOwnerAuctionItems / GetAuctionItemInfo("owner") when that's all
+--     the client has). Every field is checked when it's read, never assumed: an auction ID the client doesn't give is saved as 0.
+--       ForeverDB_DB.myAuctions["<realm>|<A|H|N>"] = { t = epoch, list = { { id, item, q, buyout, bid, left, status }, ... } }
+--     buyout and bid are copper for the stack; left is seconds (timeLeftSeconds) or a band 1-4 (short to very long);
+--     status is the game's number (0 for up, 1 for sold) or 0 when the client has none.
+--   * Ledger: when the mailbox is open, the auction house's mail is read: invoices (GetInboxInvoiceInfo: what you sold or won, the
+--     price, the deposit and the house's cut) and the "expired", "cancelled" and "outbid" mails. The other player's name (the
+--     buyer, the seller, the outbidder) is never read into anything that is kept.
+--       ForeverDB_DB.myLedger = { { t, type = sale|buy|expired|cancelled|outbid, item, name, q, price, deposit, cut, house }, ... }
+--     Mail has no ID, so a mail seen twice is told by what it says and when it was sent (within 30 seconds), and only as many
+--     rows are added as the mailbox holds more than the ledger has. 90 days and at most 2000 rows are kept.
+--   * Wishlist: ForeverDB_DB.wishlist[itemID] = { q = how many, max = copper per item or 0, t = added, src = "site" when it came
+--     from foreverdb.net and wasn't changed here, synced = true once the site's file listed it }. Removing one here leaves
+--     ForeverDB_DB.wishGone[itemID] = time until the site has dropped it too, and changing one's count or price leaves
+--     ForeverDB_DB.wishEdited[itemID] = time until the site's file shows the same (the Uploader reads both: the site then replaces
+--     its list, since an upload without "replace" only adds items). The Uploader writes Data\Personal.lua
+--     (ns.personalWishlist = { updated, items = { { item, q, max, house }, ... } }); the game reads it at login or /reload.
+--     A code from foreverdb.net ("FW1:" + base64 of "item:q:max,item:q:max", max in copper per item; backend/market_me.py) can be pasted on the page.
+--   * Prices on tooltips: Data\Market.lua (tools/build_addon_market.py, from foreverdb.net/api/ah/prices) holds Blizzard's market
+--     price per region and, when the site has it, per house, and shows it on item tooltips next to your own scan.
+local _, ns = ...
+local L = ns.L or function(s) return s end      -- the player's language (Locales\Locale.lua)
+local N_ = ns.N_ or function(s) return s end    -- a text drawn later: L when it's drawn
+
+local M = {}
+ns.market = M
+
+local KEEP_SECONDS = 90 * 86400
+local MAX_LEDGER, MAX_OWN, MAX_HOUSES, MAX_WISH = 2000, 250, 8, 300
+local MAIL_LIFE = 30      -- days an auction house mail waits in the mailbox
+local SAME_MAIL = 30      -- seconds apart: the same mail seen again
+
+local issecret = issecretvalue or function() return false end
+local function isfn(f) return type(f) == "function" end
+local function pass(ok, ...) if ok then return ... end end
+local function try(f, ...)
+  if not isfn(f) then return nil end
+  return pass(pcall(f, ...))
+end
+local function now() return time() end
+local function num(v)
+  if v == nil or issecret(v) then return nil end
+  v = tonumber(v)
+  if not v or v ~= v or v < 0 then return nil end
+  return v
+end
+local function int(v, default)
+  v = num(v)
+  if not v then return default end
+  return math.floor(v + 0.5)
+end
+local function str(v, max)
+  if type(v) ~= "string" or issecret(v) then return nil end
+  v = v:gsub("[%c|]", "")
+  if max and #v > max then v = v:sub(1, max) end
+  return v ~= "" and v or nil
+end
+local function say(msg) if ns.say then ns.say(msg) end end
+local function note(msg) if ns.note then ns.note(msg) end end
+
+local function DB()
+  local d = ForeverDB_DB
+  if type(d) ~= "table" then return nil end
+  return d
+end
+local function setting(key, default)
+  local v = ns.settingGet and ns.settingGet(key)
+  if v == nil then return default end
+  return v
+end
+local function table_(d, key)
+  if type(d[key]) ~= "table" then d[key] = {} end
+  return d[key]
+end
+
+local function itemOfLink(link)
+  if type(link) ~= "string" or issecret(link) then return nil end
+  return int(link:match("item:(%d+)"))
+end
+
+-- ---------------------------------------------------------------- item names and ids
+-- A name the game or our own data knows; a name seen on an auction or a mail is remembered (ForeverDB_DB.mkNames, small)
+local function nameOf(id)
+  id = tonumber(id)
+  if not id or id <= 0 then return nil end
+  local n = ns.GetItemInfo and try(ns.GetItemInfo, id)
+  if type(n) ~= "string" or issecret(n) then n = nil end
+  if not n and isfn(GetItemInfo) then
+    n = try(GetItemInfo, id)
+    if type(n) ~= "string" or issecret(n) then n = nil end
+  end
+  return n or (ns.names and ns.names[id]) or (ns.soldNames and ns.soldNames[id])
+end
+M.nameOf = nameOf
+
+local byName     -- [lower-case name] = item id, or false when two items share the name (lazily from ns.names)
+local function reverseNames()
+  if byName then return byName end
+  byName = {}
+  for id, n in pairs(ns.names or {}) do
+    if type(n) == "string" then
+      local k = n:lower()
+      if byName[k] == nil then byName[k] = id elseif byName[k] ~= id then byName[k] = false end
+    end
+  end
+  return byName
+end
+
+local function rememberName(name, id)
+  local d = DB()
+  name = str(name, 60)
+  id = int(id)
+  if not (d and name and id and id > 0) then return end
+  local t = table_(d, "mkNames")
+  local k = name:lower()
+  if t[k] == nil then
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    if n >= 400 then return end
+  end
+  t[k] = id
+end
+
+-- The item id for a name seen on a mail: what we've seen on your own auctions, then the game, then our own list when only
+-- one item has that name. 0 when it's not certain: the site matches the name.
+function M.resolveItem(name)
+  name = str(name, 80)
+  if not name then return 0 end
+  local d = DB()
+  local k = name:lower()
+  local seen = d and type(d.mkNames) == "table" and d.mkNames[k]
+  if seen then return seen end
+  local inst = (C_Item and isfn(C_Item.GetItemInfoInstant) and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  local id = isfn(inst) and int(try(inst, name))
+  if id and id > 0 then return id end
+  local r = reverseNames()[k]
+  if r then return r end
+  return 0
+end
+
+-- ---------------------------------------------------------------- where: the house
+local function realmName()
+  return ns.realmDisplayKnown() or (ns.realmDisplay())   -- (0.77.1, Compat.lua; the same house key as Auctions.lua)
+end
+local function playerSide()
+  local f = try(UnitFactionGroup, "player")
+  if issecret(f) then return nil end
+  return f == "Alliance" and "A" or f == "Horde" and "H" or nil
+end
+
+-- "<realm>|<A|H|N>" of the auction house you're at (Auctions.lua knows from the auctioneer), else your side's
+function M.houseKey()
+  local k = ns.ahHouseKey and try(ns.ahHouseKey)
+  if type(k) == "string" and k ~= "" then return k end
+  local r = realmName()
+  if not r then return nil end
+  return r .. "|" .. (playerSide() or "N")
+end
+
+-- The side a mail's sender names ("Alliance Auction House", "Blackwater Auction House"), else nil. The sender is read for this
+-- and thrown away.
+local function houseOfSender(sender)
+  if type(sender) ~= "string" or issecret(sender) then return nil end
+  local s = sender:lower()
+  if s:find("alliance", 1, true) then return "A" end
+  if s:find("horde", 1, true) then return "H" end
+  if s:find("blackwater", 1, true) or s:find("goblin", 1, true) or s:find("neutral", 1, true) then return "N" end
+  return nil
+end
+
+-- the region word of the site's lists
+function M.region()
+  local r = int(try(GetCurrentRegion))
+  if r == 1 then return "us" elseif r == 3 then return "eu" end
+  local p = try(GetCVar, "portal")
+  if type(p) == "string" and not issecret(p) then
+    p = p:lower()
+    if p == "us" or p == "eu" then return p end
+  end
+  return nil
+end
+
+-- "normal", "pvp", "rp", "rppvp" from the Live data when it knows the realm, else from the realm's name ("Name (PvP)")
+function M.ruleset()
+  local live = type(ns.live) == "table" and ns.live
+  local rs = live and (live.ruleset or (type(live.realm) == "table" and live.realm.ruleset))
+  if type(rs) == "string" then return rs end
+  local r = realmName()
+  if not r then return nil end
+  local l = r:lower()
+  if l:find("rp[%s%-_]*pvp") then return "rppvp" end
+  if l:find("%f[%a]rp%f[%A]") then return "rp" end
+  if l:find("pvp", 1, true) then return "pvp" end
+  if l:find("normal", 1, true) or l:find("pve", 1, true) then return "normal" end
+  return nil
+end
+
+-- ---------------------------------------------------------------- 1. own auctions
+-- One auction as the contract has it, whichever shape the client gives. nil when it has no item.
+local function ownRow(info, link)
+  if type(info) ~= "table" or issecret(info) then return nil end
+  local key = type(info.itemKey) == "table" and info.itemKey or nil
+  local item = (key and int(key.itemID)) or int(info.itemID) or itemOfLink(info.itemLink or info.hyperlink or link)
+  if not item or item <= 0 then return nil end
+  local left = int(info.timeLeftSeconds)
+  if not left then
+    local band = int(info.timeLeft)
+    if band then
+      -- the modern bands run 0-3 (Enum.AuctionHouseTimeLeftBand); the old API's 1-4 is the same four steps
+      if not info.oneBased and band <= 3 and type(Enum) == "table" and type(Enum.AuctionHouseTimeLeftBand) == "table" then band = band + 1 end
+      left = math.max(1, math.min(4, band))
+    end
+  end
+  local name = str(info.itemName) or nameOf(item)
+  if name then rememberName(name, item) end
+  return {
+    id = int(info.auctionID, 0) or 0,
+    item = item,
+    q = math.max(1, int(info.quantity, nil) or int(info.count, nil) or 1),
+    buyout = int(info.buyoutAmount, nil) or int(info.buyout, nil) or int(info.buyoutPrice, 0),
+    bid = int(info.bidAmount, nil) or int(info.bid, 0),
+    left = left or 0,
+    status = int(info.status, nil) or int(info.saleStatus, 0),
+  }
+end
+
+-- What the client says about your auctions now: a list of rows, or nil when it can't be read at all
+function M.readOwned()
+  local out = {}
+  local C = type(C_AuctionHouse) == "table" and C_AuctionHouse or nil
+  if C and isfn(C.GetNumOwnedAuctions) and isfn(C.GetOwnedAuctionInfo) then
+    local n = int(try(C.GetNumOwnedAuctions), 0)
+    for i = 1, math.min(n, MAX_OWN) do
+      local r = ownRow(try(C.GetOwnedAuctionInfo, i))
+      if r then out[#out + 1] = r end
+    end
+    return out, "owned"
+  end
+  if C and isfn(C.GetOwnedAuctions) then
+    local list = try(C.GetOwnedAuctions)
+    if type(list) == "table" then
+      for i = 1, math.min(#list, MAX_OWN) do
+        local r = ownRow(list[i])
+        if r then out[#out + 1] = r end
+      end
+      return out, "list"
+    end
+  end
+  if isfn(GetNumAuctionItems) and isfn(GetAuctionItemInfo) then
+    local n = int(try(GetNumAuctionItems, "owner"), 0)
+    for i = 1, math.min(n, MAX_OWN) do
+      -- name, texture, count, quality, canUse, level, levelColHeader, minBid, minIncrement, buyoutPrice, bidAmount, highBidder, bidderFullName, owner, ownerFullName, saleStatus, itemId
+      local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount, _, _, _, _, saleStatus, itemId = try(GetAuctionItemInfo, "owner", i)
+      local link = isfn(GetAuctionItemLink) and try(GetAuctionItemLink, "owner", i) or nil
+      local r = ownRow({ itemID = itemId, itemName = name, itemLink = link, quantity = count, buyoutPrice = buyout,
+        bid = (bidAmount and bidAmount > 0) and bidAmount or minBid, saleStatus = saleStatus,
+        timeLeft = isfn(GetAuctionItemTimeLeft) and try(GetAuctionItemTimeLeft, "owner", i) or nil, oneBased = true })
+      if r then out[#out + 1] = r end
+    end
+    return out, "legacy"
+  end
+  return nil
+end
+
+-- The region of this account ("us" or "eu"): the Uploader needs it to say which auction houses these are
+local function stampRegion(d)
+  local rg = M.region()
+  if rg then d.mkRegion = rg end
+end
+
+-- Saves them for this auction house. A list the client says isn't complete yet never replaces a longer one.
+function M.recordOwned(why)
+  local d = DB()
+  if not d or setting("mkOwn", true) == false then return false end
+  local key = M.houseKey()
+  if not key then return false end
+  local list = M.readOwned()
+  if not list then return false end
+  local C = type(C_AuctionHouse) == "table" and C_AuctionHouse or nil
+  local full = C and isfn(C.HasFullOwnedAuctionResults) and try(C.HasFullOwnedAuctionResults)
+  local all = table_(d, "myAuctions")
+  local old = all[key]
+  if full == false and old and type(old.list) == "table" and #list < #old.list then return false end
+  all[key] = { t = now(), list = list }
+  stampRegion(d)
+  -- at most MAX_HOUSES houses: the oldest go
+  local n, oldest, oldestT = 0, nil, nil
+  for k, v in pairs(all) do
+    n = n + 1
+    local t = type(v) == "table" and tonumber(v.t) or 0
+    if not oldestT or t < oldestT then oldest, oldestT = k, t end
+  end
+  if n > MAX_HOUSES and oldest then all[oldest] = nil end
+  M.lastOwn = { why = why, key = key, n = #list }
+  if ns.refreshPage then pcall(ns.refreshPage, "market") end
+  return true
+end
+
+-- Asks the game for your auctions (the answer comes as an event, and recordOwned reads it)
+function M.queryOwned()
+  if setting("mkOwn", true) == false then return false end
+  local C = type(C_AuctionHouse) == "table" and C_AuctionHouse or nil
+  if C and isfn(C.QueryOwnedAuctions) then
+    local ok = pcall(C.QueryOwnedAuctions, {})
+    return ok
+  end
+  if isfn(GetOwnerAuctionItems) then return pcall(GetOwnerAuctionItems) end
+  return false
+end
+
+-- Your auctions for a house key, newest read: { t, list } or nil
+function M.owned(key)
+  local d = DB()
+  local all = d and type(d.myAuctions) == "table" and d.myAuctions
+  return all and all[key or M.houseKey() or ""] or nil
+end
+
+-- ---------------------------------------------------------------- 2. ledger
+local function pattern(fmtText, fallback)
+  local s = type(fmtText) == "string" and fmtText ~= "" and fmtText or fallback
+  s = s:gsub("%%1%$s", "\001"):gsub("%%s", "\001")
+  s = s:gsub("[%^%$%(%)%.%[%]%*%+%-%?%%]", "%%%0")
+  s = s:gsub("\001", "(.+)")
+  return "^" .. s .. "$"
+end
+-- the subjects of the auction house's mail (the game's own global strings; English when a client doesn't have them)
+local function subjects()
+  return {
+    { "expired", pattern(rawget(_G, "AUCTION_EXPIRED_MAIL_SUBJECT"), "Auction expired: %s") },
+    { "cancelled", pattern(rawget(_G, "AUCTION_REMOVED_MAIL_SUBJECT"), "Auction cancelled: %s") },
+    { "outbid", pattern(rawget(_G, "AUCTION_OUTBID_MAIL_SUBJECT"), "Outbid on %s") },
+  }
+end
+local function classify(subject)
+  if type(subject) ~= "string" or issecret(subject) then return nil end
+  for _, s in ipairs(subjects()) do
+    local name = subject:match(s[2])
+    if name then return s[1], name end
+  end
+end
+M.classifySubject = classify
+
+local function sameRow(a, b)
+  return a.type == b.type and a.item == b.item and a.q == b.q and a.price == b.price and a.deposit == b.deposit and a.cut == b.cut
+    and a.house == b.house and a.name == b.name and math.abs(a.t - b.t) <= SAME_MAIL
+end
+
+-- Adds the rows the ledger doesn't have yet: each row already there answers for one mail seen now. Returns how many were added.
+function M.addLedger(rows)
+  local d = DB()
+  if not d then return 0 end
+  local led = table_(d, "myLedger")
+  local used, added = {}, 0
+  for _, r in ipairs(rows) do
+    local hit
+    for i, e in ipairs(led) do
+      if not used[i] and type(e) == "table" and sameRow(e, r) then hit = i; break end
+    end
+    if hit then used[hit] = true
+    else
+      led[#led + 1] = r
+      used[#led] = true
+      added = added + 1
+    end
+  end
+  -- 90 days, at most MAX_LEDGER rows (the oldest go), oldest first
+  local cut = now() - KEEP_SECONDS
+  local kept = {}
+  for _, e in ipairs(led) do if type(e) == "table" and (tonumber(e.t) or 0) >= cut then kept[#kept + 1] = e end end
+  table.sort(kept, function(a, b) return (a.t or 0) < (b.t or 0) end)
+  while #kept > MAX_LEDGER do table.remove(kept, 1) end
+  d.myLedger = kept
+  return added
+end
+
+-- One mail's rows (or nil when it isn't the auction house's). Reads the invoice, never keeps the other player's name.
+local function mailRow(i, fallbackHouse)
+  local _, _, sender, subject, money, _, daysLeft = try(GetInboxHeaderInfo, i)
+  local side = houseOfSender(sender)
+  sender = nil
+  local sent = now() - math.max(0, MAIL_LIFE - (num(daysLeft) or MAIL_LIFE)) * 86400
+  sent = math.floor(math.min(now(), sent))
+  local realm = realmName()
+  local house = realm and (realm .. "|" .. (side or (fallbackHouse and fallbackHouse:match("|(%u)$")) or playerSide() or "N")) or nil
+  local itype, iname, _, bid, buyout, deposit, consignment, moneyDelay, _, _, count
+  if isfn(GetInboxInvoiceInfo) then
+    -- invoiceType, itemName, playerName (not kept), bid, buyout, deposit, consignment, moneyDelay, etaHour, etaMin, count
+    itype, iname, _, bid, buyout, deposit, consignment, moneyDelay, _, _, count = try(GetInboxInvoiceInfo, i)
+  end
+  if itype == "seller" or itype == "buyer" then
+    local name = str(iname, 80)
+    if not name then return nil end
+    local price = (num(bid) and num(bid) > 0) and num(bid) or num(buyout) or 0
+    local item = 0
+    if itype == "buyer" and isfn(GetInboxItemLink) then item = itemOfLink(try(GetInboxItemLink, i, 1)) or 0 end
+    if item == 0 then item = M.resolveItem(name) end
+    if item > 0 then rememberName(name, item) end
+    return { t = sent, type = itype == "seller" and "sale" or "buy", item = item, name = name, q = math.max(1, int(count, 1)),
+      price = int(price, 0), deposit = int(deposit, 0), cut = int(consignment, 0), house = house }
+  end
+  if itype then return nil end          -- a temporary invoice (the money is still on its way): the real one comes later
+  local kind, name = classify(subject)
+  if not kind then return nil end
+  name = str(name, 80)
+  if not name then return nil end
+  local item, q = 0, 1
+  if isfn(GetInboxItemLink) then item = itemOfLink(try(GetInboxItemLink, i, 1)) or 0 end
+  if isfn(GetInboxItem) then
+    local _, _, _, cnt = try(GetInboxItem, i, 1)
+    q = math.max(1, int(cnt, 1))
+  end
+  if item == 0 then item = M.resolveItem(name) end
+  return { t = sent, type = kind, item = item, name = name, q = q, price = kind == "outbid" and int(money, 0) or 0,
+    deposit = 0, cut = 0, house = house }
+end
+
+-- Reads the whole inbox. Returns how many rows were new.
+function M.readMail(why)
+  local d = DB()
+  if not d or setting("mkLedger", true) == false then return 0 end
+  if not isfn(GetInboxNumItems) or not isfn(GetInboxHeaderInfo) then return 0 end
+  local n = int(try(GetInboxNumItems), 0)
+  local rows = {}
+  local fallback = M.houseKey()
+  for i = 1, math.min(n, 100) do
+    local ok, r = pcall(mailRow, i, fallback)
+    if ok and r then rows[#rows + 1] = r end
+  end
+  local added = M.addLedger(rows)
+  stampRegion(d)
+  M.lastMail = { why = why, seen = #rows, added = added }
+  if added > 0 and ns.refreshPage then pcall(ns.refreshPage, "market") end
+  return added
+end
+
+-- Totals of the ledger since a time (nil: all): { sales, sold, bought, cuts, deposits, expired, net, count }
+function M.ledgerTotals(since)
+  local d = DB()
+  local out = { sales = 0, sold = 0, bought = 0, cuts = 0, deposits = 0, expired = 0, cancelled = 0, buys = 0, net = 0, count = 0 }
+  for _, e in ipairs(d and type(d.myLedger) == "table" and d.myLedger or {}) do
+    if type(e) == "table" and (not since or (tonumber(e.t) or 0) >= since) then
+      out.count = out.count + 1
+      if e.type == "sale" then
+        out.sales = out.sales + 1
+        out.sold = out.sold + (e.price or 0)
+        out.cuts = out.cuts + (e.cut or 0)
+        out.deposits = out.deposits + (e.deposit or 0)
+      elseif e.type == "buy" then
+        out.buys = out.buys + 1
+        out.bought = out.bought + (e.price or 0)
+      elseif e.type == "expired" then out.expired = out.expired + 1
+      elseif e.type == "cancelled" then out.cancelled = out.cancelled + 1 end
+    end
+  end
+  -- what a sale brings in: the price less the house's cut (the deposit comes back when it sells)
+  out.net = out.sold - out.cuts - out.bought
+  return out
+end
+
+-- ---------------------------------------------------------------- 3. wishlist
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64IDX = {}
+for i = 1, #B64 do B64IDX[B64:sub(i, i)] = i - 1 end
+
+function M.b64decode(s)
+  s = tostring(s or ""):gsub("%s", ""):gsub("%-", "+"):gsub("_", "/")
+  local out, bits, nb = {}, 0, 0
+  for ch in s:gmatch(".") do
+    if ch == "=" then break end
+    local v = B64IDX[ch]
+    if not v then return nil end
+    bits, nb = bits * 64 + v, nb + 6
+    if nb >= 8 then
+      nb = nb - 8
+      local p = 2 ^ nb
+      local byte = math.floor(bits / p)
+      bits = bits - byte * p
+      out[#out + 1] = string.char(byte)
+    end
+  end
+  return table.concat(out)
+end
+
+function M.b64encode(s)
+  local out = {}
+  for i = 1, #s, 3 do
+    local a, b, c = s:byte(i, i + 2)
+    local n = a * 65536 + (b or 0) * 256 + (c or 0)
+    local c1, c2, c3, c4 = math.floor(n / 262144) % 64, math.floor(n / 4096) % 64, math.floor(n / 64) % 64, n % 64
+    out[#out + 1] = B64:sub(c1 + 1, c1 + 1) .. B64:sub(c2 + 1, c2 + 1) .. (b and B64:sub(c3 + 1, c3 + 1) or "=") .. (c and B64:sub(c4 + 1, c4 + 1) or "=")
+  end
+  return table.concat(out)
+end
+
+-- "FW1:" + base64("item:q:max,item:q:max,...") (backend/market_me.py; "fdbw1:" too) -> { { item, q, max }, ... } or nil and why.
+-- Max is copper per item (0: none).
+function M.parseCode(text)
+  text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  text = text:gsub("%s", "")
+  local body = text:match("^[Ff][Ww]1:(.+)$") or text:match("^[Ff][Dd][Bb][Ww]1:(.+)$")
+  if not body then return nil, L("That isn't a ForeverDB wishlist code: it starts with FW1:") end
+  local plain = M.b64decode(body)
+  if not plain or plain == "" then return nil, L("The code can't be read: copy all of it again from foreverdb.net.") end
+  local out, seen = {}, {}
+  for part in plain:gmatch("[^,]+") do
+    local a, b, c = part:match("^(%d+):?(%d*):?(%d*)$")
+    local item, q, max = int(a), int(b ~= "" and b or nil, 1), int(c ~= "" and c or nil, 0)
+    if not item or item < 1 or item > 9999999 then return nil, L("The code can't be read: copy all of it again from foreverdb.net.") end
+    if not seen[item] and #out < MAX_WISH then
+      seen[item] = true
+      out[#out + 1] = { item = item, q = math.max(1, math.min(9999, q or 1)), max = math.max(0, max or 0) }
+    end
+  end
+  if #out == 0 then return nil, L("There is nothing in that code.") end
+  return out
+end
+
+function M.makeCode()
+  local parts = {}
+  for _, w in ipairs(M.wishList()) do parts[#parts + 1] = ("%d:%d:%d"):format(w.item, w.q, w.max) end
+  if #parts == 0 then return "" end
+  return "FW1:" .. M.b64encode(table.concat(parts, ","))
+end
+
+-- An item id from what a player typed or dropped: a link, "item:1234" or just the number
+function M.itemFrom(text)
+  if type(text) ~= "string" or issecret(text) then return nil end
+  local id = text:match("item:(%d+)")
+  if not id then id = text:match("^%s*(%d+)%s*$") end
+  id = int(id)
+  if id and id > 0 and id <= 9999999 then return id end
+end
+
+local function wl()
+  local d = DB()
+  if not d then return nil end
+  return table_(d, "wishlist")
+end
+
+local function count(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n
+end
+
+-- Adds an item (or changes its count and price). max is copper per item. Returns true, or false and why.
+function M.wishAdd(item, q, max, fromSite)
+  local w = wl()
+  item = tonumber(item)
+  if not w then return false, L("The addon's saved data isn't ready yet.") end
+  if not item or item < 1 or item % 1 ~= 0 then return false, L("That isn't an item.") end
+  q = math.max(1, math.min(9999, int(q, 1)))
+  max = math.max(0, int(max, 0))
+  if not w[item] and count(w) >= MAX_WISH then return false, L("The wishlist is full (%d items)."):format(MAX_WISH) end
+  local old = w[item]
+  w[item] = { q = q, max = max, t = old and old.t or now(), src = fromSite and "site" or nil, synced = old and old.synced or nil }
+  -- an item changed here (its count or price): the Uploader makes the site take it (wishEdited), until the site's file shows it
+  if old and not fromSite and (old.q ~= q or old.max ~= max) then table_(DB(), "wishEdited")[item] = now() end
+  local gone = DB().wishGone
+  if type(gone) == "table" then gone[item] = nil end
+  local name = nameOf(item)
+  if name then rememberName(name, item) end
+  if ns.refreshPage then pcall(ns.refreshPage, "market") end
+  return true
+end
+
+function M.wishRemove(item)
+  local w = wl()
+  item = tonumber(item)
+  if not w or not item or not w[item] then return false end
+  w[item] = nil
+  local d = DB()
+  table_(d, "wishGone")[item] = now()
+  if ns.refreshPage then pcall(ns.refreshPage, "market") end
+  return true
+end
+
+function M.wishHas(item)
+  local w = wl()
+  return w and w[tonumber(item) or 0] or nil
+end
+
+-- Sorted by name: { item, name, q, max, src }
+function M.wishList()
+  local out = {}
+  for item, e in pairs(wl() or {}) do
+    if type(e) == "table" and tonumber(item) then
+      out[#out + 1] = { item = tonumber(item), name = nameOf(item) or L("item %d"):format(item), q = int(e.q, 1), max = int(e.max, 0), src = e.src }
+    end
+  end
+  table.sort(out, function(a, b) return a.name:lower() < b.name:lower() or (a.name:lower() == b.name:lower() and a.item < b.item) end)
+  return out
+end
+
+-- The pasted code: adds what it names. Returns how many items were added or changed, or nil and why.
+function M.importCode(text)
+  local list, why = M.parseCode(text)
+  if not list then return nil, why end
+  local n = 0
+  for _, e in ipairs(list) do
+    if M.wishAdd(e.item, e.q, e.max) then n = n + 1 end
+  end
+  return n
+end
+
+-- The items the Uploader wrote (Data\Personal.lua): new ones are added (marked as from the site), ones from the site that you
+-- didn't change here follow the site, ones you removed here stay removed until the site has dropped them too. Returns how many
+-- were added.
+function M.mergePersonal()
+  local d = DB()
+  local p = ns.personalWishlist
+  if not d or type(p) ~= "table" or type(p.items) ~= "table" then return 0 end
+  local w, gone = wl(), table_(d, "wishGone")
+  local onSite, added = {}, 0
+  for _, e in ipairs(p.items) do
+    local item = type(e) == "table" and int(e.item)
+    if item and item > 0 then
+      onSite[item] = true
+      local edited = type(d.wishEdited) == "table" and d.wishEdited[item]
+      if edited and w[item] and int(w[item].q, 1) == int(e.q, 1) and int(w[item].max, 0) == int(e.max, 0) then d.wishEdited[item] = nil end
+      if not gone[item] then
+        local have = w[item]
+        if have then have.synced = true end        -- the site has it too
+        if not have then
+          if count(w) < MAX_WISH then
+            w[item] = { q = math.max(1, math.min(9999, int(e.q, 1))), max = math.max(0, int(e.max, 0)), t = now(), src = "site", synced = true }
+            added = added + 1
+          end
+        elseif have.src == "site" then
+          have.q, have.max = math.max(1, math.min(9999, int(e.q, 1))), math.max(0, int(e.max, 0))
+        end
+      end
+    end
+  end
+  -- a removal the site has caught up with is forgotten (only when the file is a fresh one: it says when it was written)
+  if p.updated then
+    for item in pairs(gone) do if not onSite[item] then gone[item] = nil end end
+    if type(d.wishEdited) == "table" then
+      for item in pairs(d.wishEdited) do if not w[item] then d.wishEdited[item] = nil end end
+    end
+    -- the site dropped an item it had given us (or had from here and we saw it there): it goes here too
+    for item, have in pairs(w) do
+      if type(have) == "table" and not onSite[item] and (have.src == "site" or have.synced) then w[item] = nil end
+    end
+  end
+  if added > 0 then
+    note(added == 1 and L("1 item from your foreverdb.net wishlist is on your wishlist here.") or L("%d items from your foreverdb.net wishlist are on your wishlist here."):format(added))
+  end
+  return added
+end
+
+-- ---------------------------------------------------------------- 4. prices on tooltips (Data\Market.lua)
+-- ns.ahMarket = { v = 1, regions = { eu = { at = "iso", t = epoch, items = ";id,price,houses,units;...",
+--   houses = { ["normal|A"] = ";id,market,lowest,perDay,units;..." } } } } : copper. houses is there when the site gives prices per
+-- house; the region's own row is the median over its houses. A missing number is 0. The strings are searched, not unpacked:
+-- 20,000 items would be a lot of tables.
+local function rowIn(text, id)
+  if type(text) ~= "string" or text == "" then return nil end
+  local from = text:find(";" .. id .. ",", 1, true)
+  if not from then
+    if text:sub(1, #tostring(id) + 1) == id .. "," then from = 0 else return nil end
+  end
+  local row = text:match("^;?([^;]*)", from + 1)
+  if not row then return nil end
+  local out = {}
+  for v in row:gmatch("[^,]+") do out[#out + 1] = tonumber(v) or 0 end
+  table.remove(out, 1)   -- the item id
+  return out
+end
+
+-- { market, lowest, perDay, units, houses, where = "house"|"region", region, at } for an item on this player's own house, else region
+function M.price(id, region, house)
+  id = tonumber(id)
+  local data = ns.ahMarket
+  if not id or type(data) ~= "table" or type(data.regions) ~= "table" then return nil end
+  region = region or M.region()
+  local r = region and data.regions[region]
+  if type(r) ~= "table" then return nil end
+  if type(r.houses) == "table" then
+    local hk = house
+    if not hk then
+      local rs = M.ruleset()
+      local key = M.houseKey()
+      local side = key and key:match("|(%u)$")
+      hk = rs and side and (rs .. "|" .. side) or nil
+    end
+    local row = hk and rowIn(r.houses[hk], id)
+    if row then return { market = row[1] or 0, lowest = row[2] or 0, perDay = row[3] or 0, units = row[4] or 0, where = "house", region = region, house = hk, at = r.at } end
+  end
+  local row = rowIn(r.items, id)
+  if row then return { market = row[1] or 0, houses = row[2] or 0, units = row[3] or 0, where = "region", region = region, at = r.at } end
+end
+
+local function money(c)
+  if ns.ahMoney then return ns.ahMoney(c) end
+  c = math.floor((tonumber(c) or 0) + 0.5)
+  return ("%dg %ds %dc"):format(math.floor(c / 10000), math.floor(c / 100) % 100, c % 100)
+end
+M.money = money
+
+-- Lines for an item's tooltip: { text, r, g, b }: on your wishlist, and Blizzard's market price
+function M.tooltipLines(id)
+  local out = {}
+  id = tonumber(id)
+  if not id then return out end
+  if setting("mkWishTip", true) then
+    local w = M.wishHas(id)
+    if w then
+      out[#out + 1] = { (w.max and w.max > 0) and L("On your wishlist: %d wanted, up to %s each"):format(int(w.q, 1), money(w.max)) or L("On your wishlist: %d wanted"):format(int(w.q, 1)), 0.4, 0.9, 0.55 }
+    end
+  end
+  if setting("mkTooltip", true) then
+    local p = M.price(id)
+    if p and p.market > 0 then
+      local rg = (p.region or ""):upper()
+      local bits = { L("Market price (%s): %s"):format(rg, money(p.market)) }
+      if p.lowest and p.lowest > 0 then bits[#bits + 1] = L("lowest %s"):format(money(p.lowest)) end
+      if p.perDay and p.perDay > 0 then bits[#bits + 1] = L("%s sold a day"):format(p.perDay % 1 == 0 and tostring(p.perDay) or ("%.1f"):format(p.perDay)) end
+      if p.units and p.units > 0 then bits[#bits + 1] = L("%d listed"):format(p.units) end
+      out[#out + 1] = { table.concat(bits, ", "), 1, 0.82, 0.4 }
+    end
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------- the auction house window: a wishlist panel
+local panel, panelBtn
+local function frameOfAH() return rawget(_G, "AuctionHouseFrame") or rawget(_G, "AuctionFrame") end
+
+function M.panelRows()
+  local rows = {}
+  for _, w in ipairs(M.wishList()) do
+    local scan = ns.ahPrice and try(ns.ahPrice, w.item)
+    local now_ = scan and scan.min and scan.min > 0 and scan.min or nil
+    local cheap = now_ and (w.max <= 0 or now_ <= w.max)
+    rows[#rows + 1] = { item = w.item, name = w.name, q = w.q, max = w.max, now = now_, cheap = cheap and true or false }
+  end
+  -- the ones at or under your price first
+  table.sort(rows, function(a, b)
+    if a.cheap ~= b.cheap then return a.cheap end
+    return a.name:lower() < b.name:lower()
+  end)
+  return rows
+end
+
+local function drawPanel()
+  if not panel then return end
+  local rows = M.panelRows()
+  for i = 1, 8 do
+    local row = panel.rows[i]
+    local r = rows[i]
+    if r then
+      local color = r.cheap and "|cff3ddc84" or "|cffffffff"
+      row.text:SetText(color .. r.name .. "|r  x" .. r.q .. ((r.max > 0) and ("  " .. L("max %s"):format(money(r.max))) or "") ..
+        (r.now and ("  " .. L("scan: %s"):format(money(r.now))) or ""))
+      row.item = r.item
+      row.btn:SetScript("OnClick", function()
+        if ns.ahSearchLive then
+          local ok, err = ns.ahSearchLive(r.item)
+          if not ok and err then say(err) end
+        end
+      end)
+      row:Show()
+    else
+      row:Hide()
+    end
+  end
+  panel.more:SetText(#rows > 8 and L("and %d more on the ForeverDB window's Wishlist page"):format(#rows - 8) or (#rows == 0 and L("Nothing on your wishlist yet.") or ""))
+end
+M.drawPanel = drawPanel
+
+local function makePanel()
+  local parent = frameOfAH()
+  if panelBtn or type(parent) ~= "table" or not isfn(parent.CreateTexture) or not isfn(CreateFrame) then return end
+  local b = CreateFrame("Button", "ForeverDBWishlistButton", parent, "UIPanelButtonTemplate")
+  b:SetSize(96, 22)
+  b:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -162, -1)
+  b:SetFrameLevel((tonumber(parent:GetFrameLevel()) or 1) + 10)
+  b:SetText(L("Wishlist"))
+  b:SetScript("OnClick", function()
+    if panel and panel:IsShown() then panel:Hide() else if panel then drawPanel(); panel:Show() end end
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText(L("ForeverDB: your wishlist"), 1, 1, 1)
+    GameTooltip:AddLine(L("The items you want, with a Search button for each. Green: at or under your price in your last scan."), nil, nil, nil, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  panelBtn = b
+  local f = CreateFrame("Frame", "ForeverDBWishlistPanel", parent, "BackdropTemplate")
+  f:SetSize(380, 12 + 8 * 24 + 40)
+  f:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -162, -26)
+  f:SetFrameStrata("DIALOG")
+  if isfn(f.SetBackdrop) then
+    f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    f:SetBackdropColor(0.04, 0.06, 0.12, 0.97)
+    f:SetBackdropBorderColor(0.94, 0.76, 0.35, 0.55)
+  end
+  f.rows = {}
+  for i = 1, 8 do
+    local row = CreateFrame("Frame", nil, f)
+    row:SetSize(360, 22)
+    row:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -8 - (i - 1) * 24)
+    row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    row.text:SetPoint("LEFT", 0, 0)
+    row.text:SetWidth(280)
+    row.text:SetJustifyH("LEFT")
+    row.btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.btn:SetSize(64, 20)
+    row.btn:SetPoint("RIGHT", 0, 0)
+    row.btn:SetText(L("Search"))
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function(self)
+      if self.item then
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. self.item)
+        GameTooltip:Show()
+      end
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.rows[i] = row
+  end
+  f.more = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  f.more:SetPoint("BOTTOMLEFT", 10, 10)
+  f.more:SetWidth(360)
+  f.more:SetJustifyH("LEFT")
+  f:Hide()
+  panel = f
+end
+
+-- ---------------------------------------------------------------- events
+function M.onAuctionHouseShow()
+  if not (ns.collectHolds and ns.collectHolds("ahButton")) then pcall(makePanel) end
+  if panel and panel:IsShown() then drawPanel() end
+  if C_Timer and isfn(C_Timer.After) then C_Timer.After(1, M.queryOwned) else M.queryOwned() end
+end
+
+function M.onAuctionHouseClosed()
+  if panel then panel:Hide() end
+end
+
+-- after you post or cancel: ask again after a moment (the answer is an event)
+function M.afterChange(why)
+  if C_Timer and isfn(C_Timer.After) then C_Timer.After(1.5, M.queryOwned) else M.queryOwned() end
+  M.lastChange = why
+end
+
+function M.onMail(event)
+  M.readMail(event)
+end
+
+function M.onLogin()
+  local d0 = DB()
+  if d0 then stampRegion(d0) end
+  -- the Uploader's file: read once the saved data is there
+  pcall(M.mergePersonal)
+  local d = DB()
+  if d and type(d.myLedger) == "table" then
+    -- 90 days (the ledger is also trimmed whenever it grows)
+    local cut, kept = now() - KEEP_SECONDS, {}
+    for _, e in ipairs(d.myLedger) do if type(e) == "table" and (tonumber(e.t) or 0) >= cut then kept[#kept + 1] = e end end
+    d.myLedger = kept
+  end
+end
+
+-- Hooks the game's own item click, so shift-clicking an item in your bags fills the page's item box while it has the cursor
+function M.hookItemClicks(editBox)
+  if M.hooked or not isfn(hooksecurefunc) then return end
+  local ok = pcall(hooksecurefunc, "HandleModifiedItemClick", function(link)
+    local box = M.itemBox
+    if box and isfn(box.HasFocus) and box:HasFocus() and type(link) == "string" then box:SetText(link) end
+  end)
+  M.hooked = ok
+end
+
+if type(CreateFrame) ~= "function" then return end   -- (loaded without the game: a stub test)
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE",
+  "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "MAIL_SHOW", "MAIL_INBOX_UPDATE" }) do
+  pcall(ev.RegisterEvent, ev, e)   -- (an event this client doesn't have is skipped)
+end
+ev:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_LOGIN" then M.onLogin()
+  elseif event == "AUCTION_HOUSE_SHOW" then M.onAuctionHouseShow()
+  elseif event == "AUCTION_HOUSE_CLOSED" then M.onAuctionHouseClosed()
+  elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then M.recordOwned(event)
+  elseif event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_CANCELED" then M.afterChange(event)
+  elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then M.afterChange(event)
+  elseif event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then M.onMail(event) end
+end)
+
+-- ---------------------------------------------------------------- settings
+if ns.addSettingsSection then
+  ns.addSettingsSection({ id = "market", title = N_("Auction wishlist and ledger"), short = N_("Wishlist & ledger"),
+    intro = N_("Your own auctions, what you sold and bought (from the auction house's mail) and a wishlist. Private: only the ForeverDB Uploader sends them, with your account, for your profile on foreverdb.net. Never the other player's name."),
+    items = {
+      { key = "mkOwn", kind = "check", default = true, page = "market", label = N_("Remember my own auctions"),
+        help = N_("When you open the auction house, your auctions (item, count, prices, time left) are saved for your foreverdb.net profile.") },
+      { key = "mkLedger", kind = "check", default = true, page = "market", label = N_("Keep a profit and loss ledger from my mail"),
+        help = N_("When you open the mailbox, the auction house's sold, won, expired and cancelled mails are saved: item, price, deposit and cut. Never who bought or sold.") },
+      { key = "mkTooltip", kind = "check", default = true, page = "market", label = N_("Blizzard's market price on item tooltips"),
+        help = N_("The market price of the auction houses in your region, from the data pack. Not the same as your own scan's line.") },
+      { key = "mkWishTip", kind = "check", default = true, page = "market", label = N_("Show \"on your wishlist\" on item tooltips"),
+        help = N_("Tooltips of items on your wishlist say how many you want and your price.") },
+      { key = "mkButtons", kind = "buttons", buttons = {
+        { N_("Open the wishlist"), function() if ns.openWindow then ns.openWindow("market") end end, 160 } } },
+    } }, ns.settingDefs and ns.settingDefs.ahShare and "auctions" or "sharing")
+end

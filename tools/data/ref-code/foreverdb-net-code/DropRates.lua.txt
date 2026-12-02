@@ -1,0 +1,142 @@
+-- How often a quest's item objective drops (owner, 27 Nov 2026: "the drop rate data, can we add that in the quest details or a
+-- tooltip?"). The best known chance per creature, best data first: what ForeverDB players measured (Data\QuestRates.lua), other
+-- players' counts (Data\LootCommunity.lua: Drop Tables contributors, CC BY-SA 4.0, only for creatures we have too few kills of),
+-- then Classic's chance (Data\QuestClassic.lua qcItem, labelled). Shown next to the objective in the quest guide and the Leveling
+-- window and in the tooltip of the objective or the quest item. Nothing is written to chat.
+local _, ns = ...
+local L = ns.L or function(s) return s end
+local DR = {}
+ns.dropRates = DR
+
+local KIND_RANK = { measured = 1, community = 2, classic = 3 }
+local MAX_ROWS = 3
+
+local function npcName(id) local Q = ns.qh; return Q and Q.npcName and (Q.npcName(id)) or tostring(id) end
+local function refName(k, id) local Q = ns.qh; return Q and Q.refName and Q.refName({ k = k, id = id }) or tostring(id) end
+
+-- { { kind = "measured"|"community"|"classic", name, pct, n (corpses), k, id } } best first, each creature once
+function DR.list(item)
+  item = tonumber(item)
+  local out = {}
+  if not item then return out end
+  local seen = {}
+  local function add(row)
+    local key = (row.name or ""):lower()
+    if key == "" or seen[key] then return end
+    seen[key] = true
+    out[#out + 1] = row
+  end
+  for id, h, c in ((ns.qrItem and ns.qrItem[item]) or ""):gmatch("n(%d+):(%d+):(%d+)") do
+    add({ kind = "measured", k = "n", id = tonumber(id), name = npcName(tonumber(id)), pct = (tonumber(h) or 0) / 100, n = tonumber(c) or 0 })
+  end
+  for name, h, c in ((ns.lcItem and ns.lcItem[item]) or ""):gmatch("([^~;]+)~(%d+)~(%d+)") do
+    add({ kind = "community", name = name, pct = (tonumber(h) or 0) / 100, n = tonumber(c) or 0 })
+  end
+  for k, id, pct in ((ns.qcItem and ns.qcItem[item]) or ""):gmatch("(%a)(%d+):([%d%.]+)") do
+    id = tonumber(id)
+    if tonumber(pct) and tonumber(pct) > 0 then add({ kind = "classic", k = k, id = id, name = refName(k, id), pct = tonumber(pct), n = 0 }) end
+  end
+  -- (stable: the best kind first, then the chance; a source's own order breaks ties)
+  for i, r in ipairs(out) do r.order = i end
+  table.sort(out, function(a, b)
+    if a.kind ~= b.kind then return KIND_RANK[a.kind] < KIND_RANK[b.kind] end
+    if a.pct ~= b.pct then return a.pct > b.pct end
+    return a.order < b.order
+  end)
+  return out
+end
+
+-- about how many kills for `need` of the item at `pct` percent (nil when unknown)
+function DR.kills(need, pct)
+  need, pct = tonumber(need) or 0, tonumber(pct) or 0
+  if need <= 0 or pct <= 0 then return nil end
+  return math.ceil(need / (pct / 100) - 1e-9)
+end
+
+local function label(row)
+  if row.kind == "community" then return L(" (other players' count)") end
+  if row.kind == "classic" then return L(" (Classic data)") end
+  return ""
+end
+
+-- "Wolf Fang: 35% from Prairie Wolf, about 29 kills for 10" (nil without any chance); need: how many it still needs;
+-- itemName false: without the name ("35% from Prairie Wolf, about 29 kills for 10": a line under the objective's own name)
+function DR.line(item, itemName, need)
+  local rows = DR.list(item)
+  local r = rows[1]
+  if not r then return nil end
+  local text = (itemName == false and L("%s%% from %s"):format(ns.fmtPct(r.pct), r.name)
+    or L("%s: %s%% from %s"):format(itemName or (ns.qh and ns.qh.itemName and ns.qh.itemName(item)) or "?", ns.fmtPct(r.pct), r.name)) .. label(r)
+  local k = DR.kills(need, r.pct)
+  if k and (tonumber(need) or 0) > 0 then text = text .. (k == 1 and L(", about %d kill for %d") or L(", about %d kills for %d")):format(k, need) end
+  return text
+end
+
+-- tooltip lines { text, r, g, b }: up to three sources with who counted them, then the expected kills
+function DR.tipLines(item, need)
+  local rows = DR.list(item)
+  if #rows == 0 then return nil end
+  local lines = { { L("Drop chances"), 0.94, 0.76, 0.35 } }
+  for i = 1, math.min(#rows, MAX_ROWS) do
+    local r = rows[i]
+    local how
+    if r.kind == "measured" then how = L("measured by ForeverDB players over %d looted corpses"):format(r.n)
+    elseif r.kind == "community" then how = L("other players' count: %d corpses (Drop Tables contributors, CC BY-SA 4.0)"):format(r.n)
+    else how = L("Classic data: may differ in Forever") end
+    local c = r.kind == "measured" and { 0.24, 0.86, 0.52 } or r.kind == "community" and { 0.75, 0.75, 0.55 } or { 0.72, 0.72, 0.72 }
+    lines[#lines + 1] = { ("%s%%  %s  (%s)"):format(ns.fmtPct(r.pct), r.name, how), c[1], c[2], c[3] }
+  end
+  local k = DR.kills(need, rows[1].pct)
+  if k and (tonumber(need) or 0) > 0 then
+    lines[#lines + 1] = { (k == 1 and L("About %d kill for %d at %s%% (%s)") or L("About %d kills for %d at %s%% (%s)")):format(k, need, ns.fmtPct(rows[1].pct), rows[1].name), 1, 1, 1 }
+  end
+  return lines
+end
+
+-- Shows tipLines on a tooltip (any frame's OnEnter): true when it drew something
+function DR.showTip(owner, item, need, title)
+  local lines = DR.tipLines(item, need)
+  if not lines then return false end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  if title then GameTooltip:SetText(title, 1, 1, 1) end
+  for i, l in ipairs(lines) do
+    if title or i > 1 then GameTooltip:AddLine(l[1], l[2], l[3], l[4], true) else GameTooltip:SetText(l[1], l[2], l[3], l[4]) end
+  end
+  GameTooltip:Show()
+  return true
+end
+
+-- The item objective of a quest in your log that a log objective line or an item is: { item, need, name } or nil
+function DR.objectiveOf(qid, lo, index)
+  local Q = ns.qh
+  if not (Q and Q.quest and qid) then return nil end
+  local q = Q.quest(qid)
+  if not q then return nil end
+  local ok, o = pcall(Q.matchObjective, q, lo or {}, index)
+  if not (ok and o and o.k == "i" and o.id) then return nil end
+  local need = tonumber(lo and lo.need) and (tonumber(lo.need) - (tonumber(lo.have) or 0)) or tonumber(o.count)
+  return { item = o.id, need = need and need > 0 and need or nil, name = Q.itemName(o.id) }
+end
+
+-- The quest item's own tooltip: when it is an item objective of a quest in your log (the others already get "Drops from" lines)
+if ns.tooltipLine then
+  ns.tooltipLine("item", function(id)
+    local db = ForeverDB_DB
+    local Q = ns.qh
+    if not (db and db.tipDrops and Q and Q.log) then return nil end
+    for _, e in ipairs(Q.log()) do
+      if not e.complete then
+        for i, lo in ipairs(e.objectives or {}) do
+          if not lo.done and lo.type == "item" then
+            local o = DR.objectiveOf(e.id, lo, i)
+            if o and o.item == tonumber(id) then
+              local lines = DR.tipLines(o.item, o.need)
+              if lines then return lines end
+            end
+          end
+        end
+      end
+    end
+    return nil
+  end)
+end

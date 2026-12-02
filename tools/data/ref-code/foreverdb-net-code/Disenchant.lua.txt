@@ -1,0 +1,156 @@
+-- Disenchant capture (0.40.0; a player asked for disenchant odds, 21 Oct 2026): what disenchanting each item gave you, for
+-- ForeverDB's disenchant tables (every item's page and the Enchanting guide). Saved as ForeverDB_DB.disenchants:
+--   { [item id] = { n = times disenchanted, r = { [material id] = { k = times it came, q = how many in all, lo = fewest at once,
+--     hi = most at once } }, seen = time } }
+-- Which item: the one you click while Disenchant waits for its target (the bag hooks), else the one Disenchant names as it
+-- starts (UNIT_SPELLCAST_SENT gives the item's name: looked for in your bags). The loot window that opens within a few
+-- seconds of a successful Disenchant is its result. No names, no places. Off with "Items you disenchant" in Settings.
+-- (0.79.0) Each disenchant is also noted as anonymous game facts (Observations.lua through ns.obs.add, setting obsOn: the
+-- item's number and the materials' numbers and counts, nothing else): E:<item>:0:0 once per disenchant and E:<item>:<material>:<count>
+-- per material, so every install counts, not only those that upload (backend/obs.py, tools/build_disenchant.py).
+local _, ns = ...
+local L = ns.L or function(s) return s end      -- the player's language (Locales\Locale.lua)
+local secret = issecretvalue or function() return false end
+local DISENCHANT = 13262
+local MAX_ITEMS, WINDOW = 3000, 4
+local picked, castItem, doneAt, broken
+local X = {}
+ns.disenchant = X
+
+local function on() return ForeverDB_DB and ForeverDB_DB.disenchantCapture and not broken end
+local function fail(err)
+  broken = true
+  if ns.diagnostics then ns.diagnostics.fail("disenchantCapture", err, true) end
+  if ns.say then ns.say(L("disenchant capture hit a problem in this client and is off until you /reload. (%s)"):format(tostring(err))) end
+end
+
+local deName
+local function isDisenchant(spellID)
+  if spellID == nil or secret(spellID) then return false end
+  if spellID == DISENCHANT then return true end
+  deName = deName or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(DISENCHANT)) or (GetSpellInfo and GetSpellInfo(DISENCHANT))
+  local n = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
+  if not n and GetSpellInfo then n = GetSpellInfo(spellID) end
+  return deName ~= nil and n == deName   -- another rank or id of the same spell
+end
+
+local function bagItem(bag, slot)
+  local id
+  if C_Container and C_Container.GetContainerItemID then id = C_Container.GetContainerItemID(bag, slot)
+  elseif GetContainerItemID then id = GetContainerItemID(bag, slot) end
+  return type(id) == "number" and not secret(id) and id or nil
+end
+
+-- (0.79.0) Only weapons and armor can be disenchanted: four of the records players uploaded before this were crates and a scroll
+-- (a click mixed up with another item), which would have been counted as results. Without the item info call: as it was.
+local function validItem(id)
+  if not id then return nil end
+  local info = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+  if not info then return id end
+  local ok, _, _, _, _, _, classID = pcall(info, id)
+  if ok and type(classID) == "number" and not secret(classID) and classID ~= 2 and classID ~= 4 then return nil end
+  return id
+end
+
+-- the item clicked while a spell waits for its target
+local function onUse(bag, slot)
+  if on() and SpellIsTargeting and SpellIsTargeting() then picked = bagItem(bag, slot) end
+end
+if C_Container and C_Container.UseContainerItem then hooksecurefunc(C_Container, "UseContainerItem", onUse) end
+if UseContainerItem then hooksecurefunc("UseContainerItem", onUse) end
+
+-- the item in your bags by its name (the name UNIT_SPELLCAST_SENT gives)
+local function byName(name)
+  if type(name) ~= "string" or name == "" or secret(name) then return nil end
+  local slots = C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
+  if not slots then return nil end
+  for bag = 0, 4 do
+    for slot = 1, slots(bag) or 0 do
+      local id = bagItem(bag, slot)
+      local n = id and ((C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetItemInfo and GetItemInfo(id)))
+      if n == name then return id end
+    end
+  end
+end
+
+local function share(item, slots)
+  if not (ns.obs and ns.obs.add) then return end
+  local seen, order = {}, {}
+  for _, s in ipairs(slots) do
+    if not seen[s.id] then seen[s.id] = 0; order[#order + 1] = s.id end
+    seen[s.id] = seen[s.id] + s.n
+  end
+  ns.obs.add("E", item, 0, 0)
+  for _, id in ipairs(order) do ns.obs.add("E", item, id, math.min(20, seen[id])) end
+end
+
+local function record(item, slots)
+  local db = ForeverDB_DB
+  db.disenchants = db.disenchants or {}
+  local e = db.disenchants[item]
+  if not e then
+    local n = 0
+    for _ in pairs(db.disenchants) do n = n + 1 end
+    if n >= MAX_ITEMS then return end
+    e = { n = 0, r = {} }
+    db.disenchants[item] = e
+  end
+  e.n, e.seen = e.n + 1, time()
+  for _, s in ipairs(slots) do
+    local r = e.r[s.id] or { k = 0, q = 0 }
+    r.k, r.q = r.k + 1, r.q + s.n
+    r.lo, r.hi = math.min(r.lo or s.n, s.n), math.max(r.hi or s.n, s.n)
+    e.r[s.id] = r
+  end
+end
+
+-- How many items you've disenchanted so far (the Diagnostics page counts them too)
+function X.count()
+  local n = 0
+  for _ in pairs((ForeverDB_DB and ForeverDB_DB.disenchants) or {}) do n = n + 1 end
+  return n
+end
+
+if not CreateFrame then return end   -- (loaded outside the game: the tests' plain Lua)
+local f = CreateFrame("Frame")
+for _, ev in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED" }) do
+  local ok = f.RegisterUnitEvent and pcall(f.RegisterUnitEvent, f, ev, "player")
+  if not ok then pcall(f.RegisterEvent, f, ev) end
+end
+f:SetScript("OnEvent", function(_, ev, unit, a, b, c)
+  if unit ~= "player" or not on() then return end
+  local ok, err = pcall(function()
+    if ev == "UNIT_SPELLCAST_SENT" then   -- unit, target, castGUID, spellID
+      if isDisenchant(c) then castItem, doneAt = validItem(byName(a) or picked), nil end   -- (0.79.0: the game's own name first)
+      picked = nil
+    elseif ev == "UNIT_SPELLCAST_SUCCEEDED" then   -- unit, castGUID, spellID
+      if isDisenchant(b) and castItem then doneAt = GetTime() end
+    elseif isDisenchant(b) then   -- failed or interrupted: nothing to record
+      castItem, doneAt = nil, nil
+    end
+  end)
+  if not ok then fail(err) end
+end)
+
+-- the loot window right after a successful Disenchant (after the loot capture: order 5)
+if ns.onLootReady then
+  ns.onLootReady(function(_, again)
+    if again or not (on() and doneAt and castItem) then return end
+    if GetTime() - doneAt > WINDOW then castItem, doneAt = nil, nil; return end
+    local ok, err = pcall(function()
+      local slots = {}
+      for slot = 1, GetNumLootItems() do
+        local link = GetLootSlotLink(slot)
+        local id = link and not secret(link) and tonumber(link:match("item:(%d+)"))
+        local _, _, q = GetLootSlotInfo(slot)
+        if id then slots[#slots + 1] = { id = id, n = (type(q) == "number" and not secret(q) and q > 0) and q or 1 } end
+      end
+      if #slots > 0 then
+        record(castItem, slots)
+        share(castItem, slots)
+      end
+    end)
+    castItem, doneAt = nil, nil
+    if not ok then fail(err) end
+  end, 5)
+end

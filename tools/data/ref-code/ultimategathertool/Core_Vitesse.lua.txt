@@ -1,0 +1,241 @@
+-- UltimateGatherTool : vitesse de déplacement et temps de récolte des estimations (lot « respawn », 0.8.1, écrit ici).
+-- L'auteur (verbatim) : « Vitesse de course suivant la classe du joueur niveau sort formés de druide et monture etc temps
+-- de récolte 3 a 5 secondes ».
+--
+-- Une seule vitesse pour tous les temps estimés (temps pour monter un métier, rythmes par heure, fin de tour, changement
+-- de zone, circuits combinés, lanceur, « trajet » des listes de zones sans estimation de Shortest Path Forever / Polestar) :
+--   * MESURÉE : toutes les ns.SPEED.every s, quand tu bouges dehors hors combat (pas à la nage, pas en taxi), la 2e valeur
+--     de GetUnitSpeed("player") (API officielle : la vitesse maximale dans ton état du moment : monture, forme de voyage
+--     ou de félin du druide, aspect, bonus) ; médiane des ns.SPEED.keep dernières mesures, par personnage
+--     (UltimateGatherToolDB.chars[clé].speed = { s = { … } }) ; valeur secrète ou illisible ignorée (ns.Clean) ;
+--   * ESTIMÉE tant qu'il y a moins de ns.SPEED.minSamples mesures : la course (7 m/s) et le meilleur de ce que tu as dehors
+--     (API officielle seulement : C_MountJournal s'il existe, sinon les sorts connus, IsSpellKnown / IsPlayerSpell) :
+--       monture (niveau 40) +60 % = 11,2 m/s ; monture épique (niveau 60 : Destrier 23214, Destrier de l'effroi 23161,
+--       les montures de classe épiques ; une autre monture épique n'est pas reconnue [S], la mesure corrige) +100 % =
+--       14 m/s ; Cheval de guerre 13819 / Palefroi corrompu 5784 (niveau 40) +60 % ; Forme de voyage 783 du druide
+--       (niveau 30) +40 % = 9,8 m/s ; Loup fantôme 2645 du chaman (niveau 20) +40 % ; Aspect du guépard 5118 du
+--       chasseur +30 % = 9,1 m/s. Valeurs de Classic, à vérifier sur Forever [S].
+-- Temps de récolte : ns.GATHER_TIME = 4 s par nœud récolté (l'auteur : 3 à 5 s), compté seulement pour les nœuds qu'on
+-- s'attend à récolter (part active) ; monter / descendre de selle pas compté.
+local _, ns = ...
+
+local floor = math.floor
+
+local SP = {
+    base = 7,             -- m/s (yards du jeu) : course à pied
+    every = 3,            -- s entre deux mesures
+    keep = 50,            -- mesures gardées (médiane)
+    minSamples = 10,      -- en dessous : estimée
+    min = 2, max = 60,    -- mesure hors de ces bornes : ignorée
+    -- { sort, niveau requis, facteur, libellé } : le meilleur connu, dehors.
+    spells = {
+        { 23214, 60, 2.0, "Destrier" }, { 23161, 60, 2.0, "Destrier de l'effroi" },
+        { 13819, 40, 1.6, "Cheval de guerre" }, { 5784, 40, 1.6, "Palefroi corrompu" },
+        { 783, 30, 1.4, "forme de voyage" }, { 2645, 20, 1.4, "loup fantôme" }, { 5118, 1, 1.3, "aspect du guépard" },
+    },
+    mount = { 40, 1.6, "monture" },          -- une monture de la collection (C_MountJournal) au niveau 40
+}
+ns.SPEED = SP
+ns.GATHER_TIME = 4
+
+local estCache, estAt = nil, -1e9
+
+local function Record()
+    local chars = ns.Chars()
+    if not chars then return nil end
+    local key = ns.RealCharKey()
+    if not key then return nil end
+    local rec = chars[key]
+    if type(rec) ~= "table" or rec.oublie then return nil end   -- fiche écrite à la connexion (ns.CharsSave)
+    if type(rec.speed) ~= "table" or type(rec.speed.s) ~= "table" then rec.speed = { s = {} } end
+    return rec.speed
+end
+
+-- Lot « fluctuation » (0.8.14) : la médiane commune (Core/Util.lua), plus une copie ici.
+local function Median(list) return ns.Median(list) end
+
+local function Known(id)
+    if ns.Call(_G.IsSpellKnown, id) == true then return true end
+    return ns.Call(_G.IsPlayerSpell, id) == true
+end
+
+-- Une monture de la collection (C_MountJournal, s'il existe) ?
+local function HasMount()
+    local MJ = _G.C_MountJournal
+    if type(MJ) ~= "table" or type(MJ.GetMountIDs) ~= "function" or type(MJ.GetMountInfoByID) ~= "function" then
+        return false
+    end
+    local ids = ns.Call(MJ.GetMountIDs)
+    if type(ids) ~= "table" then return false end
+    for _, id in ipairs(ids) do
+        local r = { ns.Call(MJ.GetMountInfoByID, id) }
+        if r[11] == true then return true end
+    end
+    return false
+end
+
+--- Vitesse estimée (sans mesure) : m/s et ce qui la donne (« course », « monture », « forme de voyage »…).
+function ns.TravelSpeedEstimate()
+    if estCache and ns.Now() - estAt < 60 then return estCache[1], estCache[2] end
+    local level = tonumber(ns.Call(_G.UnitLevel, "player")) or 1
+    local best, how = 1, "course"
+    for _, s in ipairs(SP.spells) do
+        if level >= s[2] and s[3] > best and Known(s[1]) then best, how = s[3], s[4] end
+    end
+    if level >= SP.mount[1] and SP.mount[2] > best and HasMount() then best, how = SP.mount[2], SP.mount[3] end
+    estCache, estAt = { SP.base * best, how }, ns.Now()
+    return SP.base * best, how
+end
+
+--- Vitesse des estimations : m/s, "mesurée" | "estimée", détail (nombre de mesures, ou ce qui donne l'estimation).
+function ns.TravelSpeed()
+    local rec = Record()
+    local list = rec and rec.s or {}
+    if #list >= SP.minSamples then
+        local m = Median(list)
+        if m then return m, "mesurée", #list end
+    end
+    local v, how = ns.TravelSpeedEstimate()
+    return v, "estimée", how
+end
+
+--- Ancien nom (lot « zones2 », Noeuds/Combine.lua) : la même vitesse, une seule valeur.
+function ns.NodeSpeed() return (ns.TravelSpeed()) end
+
+--------------------------------------------------------------------------------
+-- Lot « guidage3 » : un seul temps de trajet et un seul temps de tour (mêmes entrées = mêmes secondes partout)
+--------------------------------------------------------------------------------
+-- Valeurs par défaut, une seule table : ns.SPEED.base (course, 7 m/s) quand la vitesse est illisible, ns.GATHER_TIME
+-- (4 s par nœud récolté), ns.NAV.arrive (25 m, arrivée : Core/Navigation.lua).
+
+-- Vitesse d'un calcul : ctx.speed (déjà lue par l'appelant, pour un même calcul), sinon ns.TravelSpeed() ; jamais 0.
+local function SpeedOf(ctx)
+    local v = type(ctx) == "table" and ctx.speed or nil
+    if not (type(v) == "number" and v > 0) then v = ns.TravelSpeed() end
+    if not (type(v) == "number" and v > 0) then v = SP.base end
+    return v
+end
+ns.TravelSpeedOf = SpeedOf
+
+-- Raisons d'attente du guidage : on ne remplace pas son temps par la ligne droite (l'appelant redemande).
+local WAIT = { image = true, loading = true, combat = true }
+ns.TRAVEL_WAIT = WAIT
+
+-- Point -> carte, x, y : nil = ta position.
+local function PointOf(p)
+    if p == nil then
+        local m, x, y = ns.PlayerPosition()
+        return m, x, y
+    end
+    if type(p) == "table" then return p.map, p.x, p.y end
+    return nil
+end
+
+--- Secondes de trajet.
+---   ns.TravelSeconds(yards [, ctx]) -> secondes, "vol" : une distance déjà mesurée, à ta vitesse ;
+---   ns.TravelSeconds(from, to [, ctx]) -> secondes, nil (temps du guidage en service : Shortest Path Forever, Polestar)
+---     | secondes, "vol", raison (ligne droite à ta vitesse : guidage sans estimation, sans trajet connu, en erreur)
+---     | nil, raison (« image », « loading », « combat » : redemander ; « position », « continent », « inconnue »…).
+---     from, to : { map, x, y } ; from nil = ta position. ctx = { speed, line = true (ligne droite seulement),
+---     line = false (guidage seulement) }.
+---   Ancien appel ns.TravelSeconds(map, x, y) (Dépeçage) = ns.TravelEstimate(map, x, y).
+function ns.TravelSeconds(from, to, ctx)
+    if type(from) == "number" and type(to) == "number" then return ns.TravelEstimate(from, to, ctx) end
+    if type(from) == "number" then
+        if from < 0 then return nil, "inconnue" end
+        return from / SpeedOf(to), "vol"
+    end
+    ctx = type(ctx) == "table" and ctx or {}
+    local fm, fx, fy = PointOf(from)
+    local tm, tx, ty = PointOf(to)
+    if not (tm and tx and ty) then return nil, "inconnue" end
+    local why
+    if ctx.line ~= true then
+        if not ns.NavHasEstimate or not ns.NavHasEstimate() then
+            why = "absent"
+        elseif not fm then
+            why = "position"
+        else
+            local secs, r = ns.NavEstimate(fm, fx, fy, tm, tx, ty)
+            if secs then return secs, nil end
+            why = r or "inconnu"
+            if WAIT[why] then return nil, why end
+        end
+        if ctx.line == false then return nil, why end
+    end
+    if not fm then return nil, "position" end
+    local c1, ax, ay = ns.MapToWorld(fm, fx, fy)
+    local c2, bx, by = ns.MapToWorld(tm, tx, ty)
+    if not (c1 and c2) then return nil, why or "inconnue" end
+    if c1 ~= c2 then return nil, why or "continent" end
+    return ns.Dist(ax, ay, bx, by) / SpeedOf(ctx), "vol", why
+end
+
+--- Secondes de trajet de ta position à un point de carte (voir ns.TravelSeconds).
+function ns.TravelEstimate(map, x, y, ctx)
+    return ns.TravelSeconds(nil, { map = map, x = x, y = y }, ctx)
+end
+
+--- Temps d'un tour : longueur (yards) à ta vitesse + ns.GATHER_TIME par nœud récolté attendu. ctx = { speed }.
+function ns.LapSeconds(length, nodes, ctx)
+    return (tonumber(length) or 0) / SpeedOf(ctx) + (tonumber(ns.GATHER_TIME) or 0) * (tonumber(nodes) or 0)
+end
+
+--- « vitesse 11,2 m/s mesurée » / « vitesse 9,8 m/s estimée (forme de voyage) ».
+function ns.TravelSpeedText()
+    local v, kind, detail = ns.TravelSpeed()
+    local text = ("vitesse %s m/s %s"):format(ns.Number(v, 1), kind)
+    if kind == "estimée" and type(detail) == "string" then text = text .. " (" .. detail .. ")" end
+    return text
+end
+
+--- « vitesse 11,2 m/s mesurée, récolte 4 s par nœud » (le « ? » des temps).
+function ns.TimeBasisText()
+    return ("%s, récolte %d s par nœud"):format(ns.TravelSpeedText(), ns.GATHER_TIME)
+end
+
+--- Une mesure (appelée toutes les SP.every s) : seulement en mouvement, dehors, hors combat, pas à la nage ni en taxi.
+--- Rend la vitesse gardée, ou nil.
+function ns.TravelSpeedSample()
+    local cur, run = ns.Call(_G.GetUnitSpeed, "player")
+    if type(cur) ~= "number" or cur <= 0 or type(run) ~= "number" then return nil end
+    if run < SP.min or run > SP.max then return nil end
+    if ns.Call(_G.IsIndoors) == true or ns.Call(_G.IsSwimming) == true or ns.Call(_G.UnitOnTaxi, "player") == true then
+        return nil
+    end
+    if ns.InCombat() then return nil end
+    local rec = Record()
+    if not rec then return nil end
+    rec.s[#rec.s + 1] = floor(run * 100 + 0.5) / 100
+    while #rec.s > SP.keep do table.remove(rec.s, 1) end
+    rec.t = time and time() or nil
+    return run
+end
+
+--- Oublie les mesures de ce personnage et l'estimation gardée (tests, /ugt vitesse oublier).
+function ns.TravelSpeedReset()
+    estCache, estAt = nil, -1e9
+    local rec = Record()
+    if rec then rec.s = {} end
+end
+
+local ticker = CreateFrame("Frame")
+ticker:SetScript("OnUpdate", ns.Protect("vitesse", ns.Throttle(ticker, function() return SP.every end, function()
+    if ns.db then ns.TravelSpeedSample() end
+end)))
+ns.speedTicker = ticker
+
+ns.On("SPELLS_CHANGED", function() estCache = nil end)
+ns.On("PLAYER_LEVEL_UP", function() estCache = nil end)
+
+ns.Command("vitesse", function(rest)
+    rest = strtrim((rest or ""):lower())
+    if rest == "oublier" then
+        ns.TravelSpeedReset()
+        ns.Print("Vitesse : mesures oubliées pour ce personnage.")
+        return
+    end
+    local rec = Record()
+    ns.Print(("Vitesse des estimations : %s (%d mesure%s) ; récolte %d s par nœud."):format(ns.TravelSpeedText(),
+        rec and #rec.s or 0, ns.PluralS(rec and #rec.s or 0), ns.GATHER_TIME))
+end, "/ugt vitesse [oublier] — vitesse de déplacement des estimations (mesurée, ou estimée)")

@@ -1,0 +1,144 @@
+local _, ns = ...
+
+-- Estimations statistiques du gain d'un farm. Un seul principe, appliqué au taux de drop
+-- comme au rythme de kill : ESTIMATION = CONNAISSANCE DE DÉPART + OBSERVATIONS. Avec peu de
+-- kills le départ pèse ; chaque kill ou drop le fait peser moins ; avec beaucoup de kills
+-- seules les observations comptent. Rien n'est stocké : tout est relu depuis l'index, donc
+-- recalculé à chaque kill et à chaque drop.
+-- Pourquoi pas la simple fréquence « drops / kills » : « 2 sur 15 » n'est pas 13,3 %, c'est
+-- « entre 4 % et 38 % ». Le modèle rend un chiffre central ET sa variance, d'où sort la
+-- valeur prudente (Data/Value.lua) sans seuil posé à la main.
+-- Module pur (aucune API du jeu) : testable hors du client.
+local Estimate = {}
+ns.Estimate = Estimate
+
+-- Départs utilisés tant que la base du joueur ne permet pas d'en apprendre de meilleurs :
+-- { taux typique d'un objet de cette qualité, poids du départ en kills }. Ordres de grandeur
+-- mesurés sur une vraie sauvegarde (15/11/2026, 761 couples monstre-objet) pour le gris et
+-- le blanc ; les qualités rares, trop peu observées pour être apprises, restent prudentes.
+Estimate.DEFAULTS = {
+    [0] = { 0.07, 6 }, [1] = { 0.13, 6 }, [2] = { 0.03, 20 }, [3] = { 0.01, 30 }, [4] = { 0.005, 30 },
+}
+-- Qualité inconnue (objet que le client n'a jamais décrit) : entre le gris et le blanc.
+Estimate.UNKNOWN = { 0.05, 6 }
+
+-- Un monstre n'instruit le départ qu'à partir de MIN_KILLS kills (en dessous, sa fréquence
+-- est trop bruitée), et une qualité n'est apprise qu'à partir de MIN_PAIRS couples.
+Estimate.MIN_KILLS = 20
+Estimate.MIN_PAIRS = 30
+-- Bornes du poids appris. Plancher : un départ qui ne pèse rien ne protège plus d'un coup de
+-- chance. Plafond : quand tous les objets d'une qualité ont le même taux à l'échantillon
+-- près, la formule donne un poids quasi infini, et le monstre ne pourrait plus s'en écarter.
+Estimate.MIN_WEIGHT, Estimate.MAX_WEIGHT = 2, 30
+
+-- Rythme : kills du joueur à partir desquels un monstre entre dans le rythme médian, poids
+-- du rythme médian (en écarts entre kills), et mémoire de la moyenne mobile tenue par
+-- Tracker/Session.lua (chaque écart y pèse au moins 1 / PACE_MEMORY : au-delà de ce
+-- nombre d'écarts, tuer plus ne précise plus le rythme).
+Estimate.PACE_MIN_KILLS = 10
+Estimate.PACE_WEIGHT = 3
+Estimate.PACE_MEMORY = 12
+-- Dispersion relative supposée d'un écart entre deux kills (écart type / moyenne). Les
+-- écarts ne sont pas enregistrés, seule leur moyenne l'est : impossible de la mesurer.
+-- 0,5 : un farm régulier (un kill dure de la moitié au double du temps moyen).
+Estimate.PACE_CV = 0.5
+
+-- Appris une fois par état de la base, relu par chaque ligne de la liste des monstres.
+local cache
+
+function Estimate.Reset() cache = nil end
+ns.On("ID_DATA_CHANGED", Estimate.Reset)
+
+-- Départ par qualité, par la MÉTHODE DES MOMENTS d'une loi bêta-binomiale : sur tous les
+-- couples (monstre assez tué, objet vu au moins une fois), le taux moyen m, et la part de
+-- la dispersion des taux qui dépasse le simple bruit d'échantillonnage. Cette part donne le
+-- poids s du départ : des taux très dispersés d'un monstre à l'autre = le départ renseigne
+-- peu (s petit) ; des taux semblables = il renseigne beaucoup (s grand).
+local function learnRates(sources, items)
+    local byQuality = {}
+    for key, src in pairs(sources) do
+        if key:sub(1, 2) == "c:" and src.tries >= Estimate.MIN_KILLS then
+            for itemID, d in pairs(src.drops) do
+                local q = d.n > 0 and items[itemID] and items[itemID].q
+                if q then
+                    local acc = byQuality[q]
+                    if not acc then
+                        acc = { n = 0, tries = 0, squares = 0, pairs = 0 }
+                        byQuality[q] = acc
+                    end
+                    local n = math.min(d.n, src.tries)
+                    acc.n, acc.tries = acc.n + n, acc.tries + src.tries
+                    acc.squares, acc.pairs = acc.squares + n * n / src.tries, acc.pairs + 1
+                end
+            end
+        end
+    end
+    local rates = {}
+    for q, acc in pairs(byQuality) do
+        if acc.pairs >= Estimate.MIN_PAIRS then
+            local m = acc.n / acc.tries
+            -- Variance des taux pondérée par les kills, moins celle qu'un tirage au hasard
+            -- produirait à lui seul avec le nombre moyen de kills.
+            local between = acc.squares / acc.tries - m * m - m * (1 - m) * acc.pairs / acc.tries
+            local s = between > 0 and m * (1 - m) / between - 1 or Estimate.MAX_WEIGHT
+            rates[q] = { m, math.max(Estimate.MIN_WEIGHT, math.min(Estimate.MAX_WEIGHT, s)) }
+        end
+    end
+    return rates
+end
+
+-- Rythme MÉDIAN du joueur (et non moyen : quelques monstres tués en pull de groupe, à 2 s
+-- d'écart, tireraient une moyenne vers le bas). nil tant qu'aucun monstre n'est assez tué.
+local function learnPace(sources)
+    local list = {}
+    for key, src in pairs(sources) do
+        if key:sub(1, 2) == "c:" and src.ttk and src.tries >= Estimate.PACE_MIN_KILLS then list[#list + 1] = src.ttk end
+    end
+    table.sort(list)
+    return list[math.ceil(#list / 2)]
+end
+
+-- Comparaison d'identité en plus du signal : la vue fusionnée (Data/View.lua) remplace la
+-- table des sources, et ce qui a été appris sur l'ancienne ne vaut plus.
+local function learned()
+    local sources = ns.Index.sources
+    if not cache or cache.sources ~= sources then
+        cache = { sources = sources, rates = learnRates(sources, ns.Index.items), pace = learnPace(sources) }
+    end
+    return cache
+end
+
+-- Taux de drop estimé d'un objet tombé n fois sur tries essais, et VARIANCE de cette
+-- estimation. Loi bêta conjuguée de la loi binomiale : le départ vaut « s essais fictifs
+-- au taux m », les observations s'y ajoutent, et la moyenne comme la variance ont une forme
+-- exacte (pas d'approximation normale, fausse pour les petits taux).
+-- Deux effets connus, mesurés sur une vraie sauvegarde (592 monstres, 15/11/2026) :
+--  - un objet vu UNE fois sur beaucoup de kills est estimé un peu AU-DESSUS de sa fréquence
+--    (1 sur 52 devient 3 %). Pris seul c'est discutable ; sur le total du monstre, ce
+--    surplus tient lieu du butin pas encore vu, qu'aucune ligne ne compte ;
+--  - le total reste calibré là où la fréquence brute est fiable (-6 % de 20 à 49 kills,
+--    +9 % au-delà) et prudent en dessous (-26 % de 5 à 19 kills, -72 % sous 5 kills).
+-- Variante écartée : un départ à zéro, n / (tries + s). Aucun objet n'y dépasse sa
+-- fréquence, mais le total perdait 29 % de 20 à 49 kills : trop pessimiste.
+function Estimate.Rate(n, tries, quality)
+    local prior = learned().rates[quality] or Estimate.DEFAULTS[quality] or Estimate.UNKNOWN
+    n = math.min(n, tries) -- un nœud récolté peut donner plus de drops que d'essais
+    local a = prior[1] * prior[2] + n
+    local b = (1 - prior[1]) * prior[2] + tries - n
+    return a / (a + b), a * b / ((a + b) ^ 2 * (a + b + 1))
+end
+
+-- Temps estimé entre deux kills, et variance RELATIVE de cette estimation ; nil sans rythme
+-- mesuré. Un monstre tué UNE fois n'en a pas : son seul écart le sépare du kill d'un AUTRE
+-- monstre, il ne dit rien du temps qu'il faut pour le retrouver (vu en jeu : un boss de
+-- donjon tué 15 s après un autre monstre du groupe se classait 6e de l'or par heure).
+-- Moyenne pondérée entre le rythme médian du joueur et le rythme mesuré du monstre : un
+-- seul écart de 2 s (pull de groupe) ne fait plus un monstre à 1 800 kills par heure.
+function Estimate.Pace(src)
+    if not src or not src.ttk or src.ttk <= 0 or src.tries < 2 then return nil end
+    local gaps = math.min(src.tries - 1, Estimate.PACE_MEMORY)
+    local typical = learned().pace
+    if not typical then return src.ttk, Estimate.PACE_CV ^ 2 / gaps end
+    local weight = gaps + Estimate.PACE_WEIGHT
+    return (gaps * src.ttk + Estimate.PACE_WEIGHT * typical) / weight, Estimate.PACE_CV ^ 2 / weight
+end

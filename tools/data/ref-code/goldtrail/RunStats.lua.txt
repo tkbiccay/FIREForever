@@ -1,0 +1,307 @@
+local _, addon = ...
+
+-- What a run was actually worth, and what a player's history says about a farm. The
+-- window showed a single net figure, which mixes coin the player already has with an
+-- estimate of what the auction house might pay, and reported one run's rate as though it
+-- were the farm's rate.
+
+local function finite(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+-- Gold already in the bag, gold a vendor will certainly pay, and gold the auction house
+-- might pay, kept apart. Only the first is money the player has.
+function addon.valueBreakdown(farm, prices)
+    prices = prices or {}
+    local out = { coin = 0, vendor = 0, auction = 0, expenses = 0, unpriced = 0,
+        auctionUnits = 0, vendorUnits = 0, unpricedUnits = 0 }
+    if type(farm) ~= "table" then return out end
+    out.coin = tonumber(farm.coin) or 0
+    out.expenses = tonumber(farm.cost) or 0
+    for id, count in pairs(farm.items or {}) do
+        local price = addon.itemPrice(id, prices)
+        if price and addon.auctionSources[price.source] and finite(price.net) then
+            -- price.net already has the 5% auction cut taken off.
+            out.auction = out.auction + price.net * count
+            out.auctionUnits = out.auctionUnits + count
+        elseif price and price.source == "vendor" and finite(price.net) then
+            out.vendor = out.vendor + price.net * count
+            out.vendorUnits = out.vendorUnits + count
+        else
+            out.unpriced = out.unpriced + count
+            out.unpricedUnits = out.unpricedUnits + count
+        end
+    end
+    -- Certain money, and the total including what is only an estimate.
+    out.realised = out.coin - out.expenses
+    out.estimated = out.coin + out.vendor + out.auction - out.expenses
+    out.afterFees = true
+    return out
+end
+
+-- A saved rate was priced when the run was saved; the same loot today may be worth
+-- something else. Says which, so a historical figure is not mistaken for a current one.
+function addon.valuationLabel(farm, repriced)
+    if repriced then return "Repriced today" end
+    if type(farm) == "table" and farm.valuedAt then return "Valued when saved" end
+    return "Valued when saved"
+end
+
+local function median(sorted)
+    local count = #sorted
+    if count == 0 then return nil end
+    if count % 2 == 1 then return sorted[(count + 1) / 2] end
+    return (sorted[count / 2] + sorted[count / 2 + 1]) / 2
+end
+
+-- A percentile of a sorted list, nearest-rank. Used for the spread.
+local function percentile(sorted, fraction)
+    local count = #sorted
+    if count == 0 then return nil end
+    local rank = math.max(1, math.min(count, math.ceil(fraction * count)))
+    return sorted[rank]
+end
+
+-- What the player's own history says about a farm. The mean is pulled around by a single
+-- lucky drop, so with enough runs the median and the middle half are reported too.
+local MEANINGFUL_RUNS = 4
+function addon.runStatistics(guideID)
+    local history = addon.getRunHistory and addon.getRunHistory() or {}
+    local name = addon.safeCall(UnitName, "player")
+    local realm = addon.safeCall(GetRealmName) or ""
+    local market = addon.priceSnapshot and addon.priceSnapshot.market
+    local stats = { runs = 0, seconds = 0, net = 0, actions = 0, rates = {} }
+    for _, run in ipairs(history) do
+        if run.guide == guideID and run.char == name and run.realm == realm
+            and (not market or run.market == market)
+            and addon.fishingRunMatches(run,guideID)
+            and run.rateAvailable ~= false
+            and (run.seconds or 0) >= 60 and addon.runIsMeaningful(run) then
+            stats.runs = stats.runs + 1
+            stats.seconds = stats.seconds + (tonumber(run.seconds) or 0)
+            stats.net = stats.net + (tonumber(run.net) or 0)
+            stats.actions = stats.actions + (tonumber(run.actions) or 0)
+            local seconds = tonumber(run.seconds) or 0
+            -- A rate from a few seconds is noise, not a data point.
+            if seconds >= 60 then
+                stats.rates[#stats.rates + 1] = (tonumber(run.net) or 0) * 3600 / seconds
+            end
+        end
+    end
+    if stats.runs == 0 then return nil end
+    if stats.seconds > 0 then
+        stats.goldPerHour = stats.net * 3600 / stats.seconds
+        stats.actionsPerHour = stats.actions * 3600 / stats.seconds
+    end
+    table.sort(stats.rates)
+    if #stats.rates >= MEANINGFUL_RUNS then
+        stats.median = median(stats.rates)
+        stats.low = percentile(stats.rates, 0.25)
+        stats.high = percentile(stats.rates, 0.75)
+        stats.spread = stats.high and stats.low and (stats.high - stats.low) or nil
+    end
+    stats.enoughForSpread = #stats.rates >= MEANINGFUL_RUNS
+    return stats
+end
+
+-- The end of a run, as something to read in one glance: how long, what it produced, how
+-- it compares with the guide, and whether the sample is worth drawing a conclusion from.
+-- What to do with a run's loot, at today's prices: list on the AH, sell to a vendor,
+-- or scan first. An AH price within 10% of the vendor price is not worth the deposit and
+-- the wait, so it goes to the vendor. Rows carry the listing price before the 5% cut,
+-- since that is the number typed into the AH, and how old the price is.
+function addon.sellPlan(drops)
+    local rows, totals = {}, { auction = 0, vendor = 0, unpriced = 0, old = 0 }
+    local now = time and time() or 0
+    local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local prices = {}
+    for _, drop in ipairs(type(drops) == "table" and drops or {}) do
+        local id, count = drop.id, tonumber(drop.count) or 0
+        if type(id) == "number" and count > 0 then
+            local price = addon.itemPrice(id, prices) or {}
+            local vendor = select(11, addon.safeCall(getInfo, id))
+            vendor = finite(vendor) and vendor > 0 and vendor or nil
+            local row = { id = id, count = count }
+            if addon.auctionSources[price.source] and finite(price.net) and price.net > 0
+                and not price.nonAuctionable and not (vendor and price.net <= vendor * 1.1) then
+                row.action, row.each = "auction", price.net
+                row.listAt = price.net / 0.95
+                row.total = price.net * count
+                row.age = finite(price.updated) and now > 0 and math.max(0, now - price.updated) or nil
+                row.old = row.age and row.age > 86400 or false
+                if row.old then totals.old = totals.old + 1 end
+                totals.auction = totals.auction + row.total
+            elseif vendor then
+                row.action, row.each, row.total = "vendor", vendor, vendor * count
+                row.beats = addon.auctionSources[price.source] and finite(price.net) and price.net > 0
+                totals.vendor = totals.vendor + row.total
+            elseif not price.nonAuctionable then
+                row.action, row.total = "scan", 0
+                totals.unpriced = totals.unpriced + 1
+            end
+            if row.action then rows[#rows + 1] = row end
+        end
+    end
+    local order = { auction = 1, vendor = 2, scan = 3 }
+    table.sort(rows, function(a, b)
+        if a.action ~= b.action then return order[a.action] < order[b.action] end
+        if a.total ~= b.total then return a.total > b.total end
+        return a.id < b.id
+    end)
+    return rows, totals
+end
+
+function addon.runSummary(farm, guide, prices)
+    if type(farm) ~= "table" then return nil end
+    prices = prices or {}
+    local out = { breakdown = addon.valueBreakdown(farm, prices), fishing = addon.copyFishingCondition(farm.fishing) }
+    out.seconds = tonumber(farm.seconds) or 0
+    out.actions = tonumber(farm.actions) or 0
+    local priced = out.breakdown.coin>0 or out.breakdown.unpricedUnits == 0
+        or out.breakdown.auctionUnits + out.breakdown.vendorUnits > 0
+    out.rate = out.seconds >= 60 and priced and out.breakdown.estimated * 3600 / out.seconds or nil
+    out.pace = addon.actionRate and addon.actionRate(out.actions, out.seconds) or nil
+    out.meaningful = addon.runIsMeaningful and addon.runIsMeaningful(farm) or false
+    out.noActivity = addon.runHadNoActivity and addon.runHadNoActivity(farm) or false
+
+    -- The biggest contributors to what this run produced.
+    local drops = {}
+    out.unpricedItems = {}
+    for id, count in pairs(farm.items or {}) do
+        local price = addon.itemPrice(id, prices)
+        if not price or not finite(price.net) then
+            out.unpricedItems[#out.unpricedItems+1] = {id=id,count=count}
+        end
+        drops[#drops + 1] = { id = id, count = count,
+            value = (price and finite(price.net)) and price.net * count or 0 }
+    end
+    table.sort(drops, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        return a.count > b.count
+    end)
+    out.topDrops = drops
+
+    if guide and addon.getGuideEstimate then
+        local estimate = addon.getGuideEstimate(guide, prices)
+        if estimate and finite(estimate.typical) and estimate.typical > 0 and out.rate then
+            out.versusGuide = out.rate / estimate.typical - 1
+            out.guideTypical = estimate.typical
+        end
+    end
+
+    -- Time the player was not actually farming, so pace and elapsed can differ honestly.
+    out.interrupted = tonumber(farm.interrupted) or 0
+    if out.interrupted > 0 and out.seconds > out.interrupted then
+        out.farmingSeconds = out.seconds - out.interrupted
+        out.farmingRate = out.farmingSeconds >= 60
+            and out.breakdown.estimated * 3600 / out.farmingSeconds or nil
+    end
+    return out
+end
+
+------------------------------------------------------------------ route confidence
+
+-- How far a route point may sit from a recorded spawn and still be считается backed by it,
+-- as a fraction of the map.
+local NEAR_SPAWN = 0.035
+
+-- Whether a route point is backed by data or is someone's best guess. Players deserve to
+-- know which: an approximate point that turns up empty is the guide being vague, not the
+-- player being in the wrong place.
+--   "learned"     you recorded this one yourself
+--   "recorded"    a recorded spawn sits on it
+--   "approximate" placed from a description, with nothing measured nearby
+function addon.pointConfidence(guide, entry)
+    if type(entry) == "table" and entry.learned then return "learned" end
+    if type(entry) == "table" and entry.recorded then return "learned" end
+    local point = type(entry) == "table" and (entry.point or entry) or nil
+    if type(point) ~= "table" or not finite(point[1]) or not finite(point[2]) then
+        return "approximate"
+    end
+    -- `f and f(x)` keeps only the first return value, so the groups have to be fetched
+    -- on their own line.
+    if not (guide and addon.getSpawnGroups) then return "approximate" end
+    local map, groups = addon.getSpawnGroups(guide.id)
+    if not map or (entry.map and entry.map ~= map) then return "approximate" end
+    local x, y = point[1] / 100, point[2] / 100
+    for _, group in ipairs(groups or {}) do
+        for _, spot in ipairs(group.points or {}) do
+            local dx, dy = spot[1] / 100 - x, spot[2] / 100 - y
+            if (dx * dx + dy * dy) <= NEAR_SPAWN * NEAR_SPAWN then return "recorded" end
+        end
+    end
+    return "approximate"
+end
+
+-- A short label for the marker tooltip and the walkthrough.
+function addon.confidenceLabel(confidence)
+    if confidence == "learned" then return "You recorded this spot" end
+    if confidence == "recorded" then return "Backed by recorded spawns" end
+    return "Approximate: placed from the route description"
+end
+
+------------------------------------------------------------------ the saved log
+
+-- A note the player attaches to a farm, such as why a run went badly. Kept with the farm
+-- so a poor rate has its explanation beside it rather than being a mystery later.
+function addon.setFarmNote(key, note)
+    local farm = GoldTrailDB.farms[key]
+    if not farm then return false end
+    note = type(note) == "string" and note:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    farm.note = note ~= "" and note or nil
+    return true
+end
+
+function addon.getFarmNote(key)
+    local farm = GoldTrailDB.farms[key]
+    return farm and farm.note or nil
+end
+
+-- Throwing away a session recorded by accident. The account history is cleaned too, or
+-- the discarded run would keep showing up in the median.
+function addon.discardFarm(key)
+    local farm = GoldTrailDB.farms[key]
+    if not farm then return false end
+    GoldTrailDB.farms[key] = nil
+    local account = GoldTrailAccountDB
+    if type(account) == "table" and type(account.runs) == "table" then
+        local guideID = key:match("^guide:(.+)$")
+        for index = #account.runs, 1, -1 do
+            local run = account.runs[index]
+            local matches = guideID and run.guide == guideID or run.label == farm.label
+            if matches then table.remove(account.runs, index) end
+        end
+    end
+    return true
+end
+
+-- Custom sessions are named by the player and often share a label, so activity and place
+-- are part of what distinguishes them. Returns a key and a readable heading.
+function addon.farmGrouping(farm)
+    if type(farm) ~= "table" then return "?", "?" end
+    local mode = farm.mode or "custom"
+    local zone = farm.zone or "unknown"
+    local label = farm.label or "Farm"
+    local noun = addon.actionNoun and addon.actionNoun(mode, false, farm.action) or mode
+    return ("%s|%s|%s"):format(mode, zone, label), ("%s  ·  %s  ·  %s"):format(label, zone, noun)
+end
+
+-- Filters for the saved log. Each is optional; omitted means "any".
+function addon.farmMatchesFilter(farm, filter)
+    if type(farm) ~= "table" then return false end
+    filter = filter or {}
+    if filter.guide and farm.guide ~= filter.guide then return false end
+    if filter.mode and farm.mode ~= filter.mode then return false end
+    if filter.zone and farm.zone ~= filter.zone then return false end
+    if filter.market and farm.market and farm.market ~= filter.market then return false end
+    if filter.character then
+        local chars = farm.chars
+        if type(chars) == "table" and not chars[filter.character] then return false end
+    end
+    if filter.search and filter.search ~= "" then
+        local needle = filter.search:lower()
+        local haystack = ((farm.label or "") .. " " .. (farm.zone or "") .. " " .. (farm.note or "")):lower()
+        if not haystack:find(needle, 1, true) then return false end
+    end
+    return true
+end

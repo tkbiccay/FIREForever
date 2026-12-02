@@ -1,0 +1,578 @@
+local _, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+------------------------------------------------------------------ sell or process
+
+-- Raw material -> { product, units per product, action, requirement }.
+local conversions = {
+    [2770] = { 2840, 1, "Smelt into Copper Bars", "Mining 1" },
+    [2771] = { 3576, 1, "Smelt into Tin Bars", "Mining 65" },
+    [2775] = { 2842, 1, "Smelt into Silver Bars", "Mining 75" },
+    [2772] = { 3575, 1, "Smelt into Iron Bars", "Mining 125" },
+    [2776] = { 3577, 1, "Smelt into Gold Bars", "Mining 155" },
+    [3858] = { 3860, 1, "Smelt into Mithril Bars", "Mining 175" },
+    [7911] = { 6037, 1, "Smelt into Truesilver Bars", "Mining 230" },
+    [10620] = { 12359, 1, "Smelt into Thorium Bars", "Mining 250" },
+    [11370] = { 11371, 8, "Smelt into Dark Iron Bars", "Mining 230 and the Black Forge in Blackrock Depths" },
+    [249426] = { 249726, 2, "Smelt into Azerothium Bars", "Mining 275 and one Coal a bar" },
+    [2589] = { 2996, 2, "Weave into Bolts of Linen Cloth", "Tailoring 1" },
+    [2592] = { 2997, 3, "Weave into Bolts of Woolen Cloth", "Tailoring 75" },
+    [4306] = { 4305, 4, "Weave into Bolts of Silk Cloth", "Tailoring 125" },
+    [4338] = { 4339, 5, "Weave into Bolts of Mageweave", "Tailoring 175" },
+    [14047] = { 14048, 5, "Weave into Bolts of Runecloth", "Tailoring 250" },
+}
+addon.conversions = conversions
+
+-- For each target that can be processed, compares selling it raw with processing it first.
+-- Returns a list of { id, action, need, raw, processed, gain } with values per raw unit (after the AH cut).
+function addon.processingAdvice(guide, prices)
+    local advice = {}
+    for _, target in ipairs(guide.targets or {}) do
+        local id = target[1]
+        local conversion = conversions[id]
+        if conversion then
+            local raw = addon.itemPrice(id, prices)
+            local product = addon.itemPrice(conversion[1], prices)
+            if raw.net and product.net and addon.auctionSources[raw.source] and addon.auctionSources[product.source] then
+                local processed = product.net / conversion[2]
+                advice[#advice + 1] = { id = id, name = target[2], product = conversion[1], action = conversion[3],
+                    need = conversion[4], raw = raw.net, processed = processed, gain = processed / raw.net - 1 }
+            end
+        end
+    end
+    return advice
+end
+
+------------------------------------------------------------------ account-wide history
+
+local MAX_RUNS = 400
+
+local function accountDB()
+    GoldTrailAccountDB = type(GoldTrailAccountDB) == "table" and GoldTrailAccountDB or {}
+    GoldTrailAccountDB.runs = type(GoldTrailAccountDB.runs) == "table" and GoldTrailAccountDB.runs or {}
+    return GoldTrailAccountDB
+end
+
+local function playerName()
+    local name = call(UnitName, "player")
+    local realm = call(GetRealmName)
+    name = readable(name, "string") and name or "?"
+    realm = readable(realm, "string") and realm or ""
+    return name, realm
+end
+
+------------------------------------------------------------------ lifetime totals
+
+-- Run history keeps the newest MAX_RUNS runs, so all-time figures cannot be summed from
+-- it forever. These totals are added to as each run is saved and are never trimmed.
+-- The first time they are created they are seeded from the history that still exists.
+local BEST_RUN_SECONDS = 300
+
+local function newTotals()
+    return { seconds = 0, net = 0, coin = 0, cost = 0, runs = 0, actions = 0 }
+end
+
+local function addTotals(totals, run)
+    totals.seconds = totals.seconds + (tonumber(run.seconds) or 0)
+    totals.net = totals.net + (tonumber(run.net) or 0)
+    totals.coin = totals.coin + (tonumber(run.coin) or 0)
+    totals.cost = totals.cost + (tonumber(run.cost) or 0)
+    totals.actions = totals.actions + (tonumber(run.actions) or 0)
+    totals.runs = totals.runs + 1
+end
+
+local function bucket(map, key, extra)
+    local entry = map[key]
+    if not entry then
+        entry = newTotals()
+        for field, value in pairs(extra or {}) do entry[field] = value end
+        map[key] = entry
+    end
+    return entry
+end
+
+local function addLifetimeRun(life, run)
+    if type(run) ~= "table" then return end
+    addTotals(life.totals, run)
+    local stamp = tonumber(run.t) or 0
+    if stamp > 0 and (not life.since or stamp < life.since) then life.since = stamp end
+    local who = tostring(run.char or "?") .. ((run.realm and run.realm ~= "") and ("-" .. run.realm) or "")
+    addTotals(bucket(life.chars, who, { name = run.char or "?", class = run.class }), run)
+    addTotals(bucket(life.modes, run.mode or "free"), run)
+    local key = run.guide or ("label:" .. tostring(run.label))
+    addTotals(bucket(life.farms, key, { guide = run.guide, label = run.label, mode = run.mode }), run)
+    for id, count in pairs(run.items or {}) do
+        if type(id) == "number" and type(count) == "number" then life.items[id] = (life.items[id] or 0) + count end
+    end
+    -- One small entry per calendar day farmed, for the daily chart, streaks and best day.
+    local day = stamp > 0 and call(date, "%Y-%m-%d", stamp)
+    if readable(day, "string") then addTotals(bucket(life.days, day), run) end
+    local seconds = tonumber(run.seconds) or 0
+    if not life.longest or seconds > life.longest.seconds then
+        life.longest = { seconds = seconds, t = stamp, char = run.char, guide = run.guide, label = run.label, mode = run.mode }
+    end
+    -- A best run needs a few minutes behind it; a lucky 40-second sample is not a record.
+    if seconds >= BEST_RUN_SECONDS and run.rateAvailable ~= false then
+        local rate = (tonumber(run.net) or 0) * 3600 / seconds
+        if not life.best or rate > life.best.rate then
+            life.best = { rate = rate, net = run.net, seconds = seconds, t = stamp, char = run.char,
+                guide = run.guide, label = run.label, mode = run.mode }
+        end
+    end
+end
+
+local function emptyLife()
+    return { version = 2, totals = newTotals(), chars = {}, modes = {}, farms = {}, items = {}, days = {} }
+end
+
+local function lifetimeDB()
+    local db = accountDB()
+    if type(db.lifetime) ~= "table" then
+        local life = emptyLife()
+        for _, run in ipairs(db.runs) do addLifetimeRun(life, run) end
+        life.seededRuns = #db.runs
+        db.lifetime = life
+    end
+    local life = db.lifetime
+    if type(life.days) ~= "table" then
+        -- Version 1 had no per-day totals or longest run. Rebuild just those from the
+        -- history that still exists; the all-time totals are left exactly as they are.
+        life.days = {}
+        for _, run in ipairs(db.runs) do
+            local stamp = tonumber(run.t) or 0
+            local day = stamp > 0 and call(date, "%Y-%m-%d", stamp)
+            if readable(day, "string") then addTotals(bucket(life.days, day), run) end
+            local seconds = tonumber(run.seconds) or 0
+            if not life.longest or seconds > life.longest.seconds then
+                life.longest = { seconds = seconds, t = stamp, char = run.char, guide = run.guide,
+                    label = run.label, mode = run.mode }
+            end
+        end
+        life.version = 2
+    end
+    return life
+end
+
+local function rateOf(totals)
+    return totals.seconds >= 60 and totals.net * 3600 / totals.seconds or nil
+end
+
+local function sortedEntries(map, field, limit)
+    local list = {}
+    -- Copies, so display fields never end up in the saved tables.
+    for key, entry in pairs(map) do
+        local copy = { key = key, rate = rateOf(entry) }
+        for field, value in pairs(entry) do copy[field] = value end
+        list[#list + 1] = copy
+    end
+    table.sort(list, function(a, b) return a[field] > b[field] end)
+    while limit and #list > limit do table.remove(list) end
+    return list
+end
+
+-- Totals from recent history, for "today" and "the last 7 days". `counts` decides
+-- which runs belong to the view (after a reset, and this character only when asked).
+local function recentTotals(since, counts)
+    local totals = newTotals()
+    for _, run in ipairs(accountDB().runs) do
+        if (tonumber(run.t) or 0) >= since and counts(run) then addTotals(totals, run) end
+    end
+    totals.rate = rateOf(totals)
+    return totals
+end
+
+-- Clears the all-time figures for every character. Run history, the Farms tab and the
+-- last-run summary are separate stores and are kept; runs saved before the reset are
+-- also left out of Today, the week and the character view, so the page starts at zero.
+function addon.resetLifetimeStats()
+    local life = emptyLife()
+    life.resetAt = call(time) or 0
+    life.seededRuns = 0
+    accountDB().lifetime = life
+end
+
+-- Everything the Stats tab shows. Account-wide by default; scope "character" rebuilds
+-- the same figures from this character's runs in the saved history.
+function addon.lifetimeStats(scope)
+    local life = lifetimeDB()
+    local resetAt = tonumber(life.resetAt) or 0
+    local name, realm = playerName()
+    local function counts(run)
+        return (tonumber(run.t) or 0) >= resetAt
+            and (scope ~= "character" or (run.char == name and (run.realm or "") == realm))
+    end
+    local trimmed = false
+    if scope == "character" then
+        local own = emptyLife()
+        local runs = accountDB().runs
+        for _, run in ipairs(runs) do
+            if type(run) == "table" and counts(run) then addLifetimeRun(own, run) end
+        end
+        -- History keeps the newest MAX_RUNS runs, so a long-played character's older
+        -- runs may be gone from it. The page says so.
+        trimmed = #runs >= MAX_RUNS
+        life = own
+    end
+    local now = call(time) or 0
+    local today = call(date, "*t", now)
+    local midnight = type(today) == "table"
+        and call(time, { year = today.year, month = today.month, day = today.day, hour = 0 }) or (now - 86400)
+    -- The week is the last seven calendar days, today included, matching the chart.
+    local weekStart = type(today) == "table"
+        and call(time, { year = today.year, month = today.month, day = today.day - 6, hour = 0 }) or (now - 7 * 86400)
+    -- Items: most looted by count, and most valuable at today's prices.
+    local items, valued, looted, distinct = {}, {}, 0, 0
+    local prices = {}
+    for id, count in pairs(life.items) do
+        items[#items + 1] = { id = id, count = count }
+        looted, distinct = looted + count, distinct + 1
+        local price = addon.itemPrice and addon.itemPrice(id, prices)
+        if price and price.net and price.net > 0 then
+            valued[#valued + 1] = { id = id, count = count, value = price.net * count, source = price.source }
+        end
+    end
+    table.sort(items, function(a, b) return a.count > b.count end)
+    table.sort(valued, function(a, b) return a.value > b.value end)
+    while #items > 5 do table.remove(items) end
+    while #valued > 5 do table.remove(valued) end
+
+    -- The last 14 calendar days, oldest first. Noon avoids daylight-saving edges.
+    local daily, noon = {}, (midnight or now) + 12 * 3600
+    for back = 13, 0, -1 do
+        local stamp = noon - back * 86400
+        local key = call(date, "%Y-%m-%d", stamp)
+        local entry = readable(key, "string") and life.days[key]
+        daily[#daily + 1] = { key = key, t = stamp, net = entry and entry.net or 0,
+            seconds = entry and entry.seconds or 0, runs = entry and entry.runs or 0 }
+    end
+
+    -- Days farmed, best day and the current streak (counted from today, or from
+    -- yesterday when today has no run yet).
+    local daysFarmed, bestDay = 0, nil
+    for key, entry in pairs(life.days) do
+        daysFarmed = daysFarmed + 1
+        if not bestDay or entry.net > bestDay.net then
+            bestDay = { key = key, net = entry.net, seconds = entry.seconds, runs = entry.runs }
+        end
+    end
+    if bestDay then
+        local y, m, d = bestDay.key:match("^(%d+)%-(%d+)%-(%d+)$")
+        bestDay.t = y and call(time, { year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
+    end
+    local streak, back = 0, life.days[daily[#daily].key or ""] and 0 or 1
+    while true do
+        local key = call(date, "%Y-%m-%d", noon - back * 86400)
+        if not readable(key, "string") or not life.days[key] then break end
+        streak, back = streak + 1, back + 1
+    end
+
+    local guidesTried = 0
+    for _, entry in pairs(life.farms) do if entry.guide then guidesTried = guidesTried + 1 end end
+    local totals = life.totals
+    return {
+        totals = totals, rate = rateOf(totals), since = life.since, best = life.best, longest = life.longest,
+        today = recentTotals(midnight, counts), week = recentTotals(weekStart, counts),
+        scope = scope == "character" and "character" or "account", characterName = name, trimmed = trimmed,
+        resetAt = resetAt > 0 and resetAt or nil,
+        farms = sortedEntries(life.farms, "net", 5),
+        modes = sortedEntries(life.modes, "seconds"),
+        chars = sortedEntries(life.chars, "net"),
+        items = items, valued = valued, looted = looted, distinct = distinct,
+        daily = daily, daysFarmed = daysFarmed, bestDay = bestDay, streak = streak,
+        guidesTried = guidesTried, guideCount = #(addon.guides or {}),
+        averageRun = totals.runs > 0 and totals.seconds / totals.runs or nil,
+        perAction = totals.actions > 0 and totals.net / totals.actions or nil,
+    }
+end
+
+-- Plain text of the Stats page's main figures, for the Copy summary box.
+function addon.lifetimeSummaryText(stats)
+    local coins, duration = addon.coins or tostring, addon.duration or tostring
+    local total = stats.totals
+    local lines = { stats.scope == "character" and ("GoldTrail stats: " .. tostring(stats.characterName))
+        or "GoldTrail stats: all characters", "" }
+    local function add(text) lines[#lines + 1] = text end
+    add(("Total farmed: %s over %s (%d runs)"):format(coins(total.net), duration(total.seconds), total.runs))
+    if stats.rate then add("Average: " .. coins(stats.rate) .. "/hr") end
+    add(("Today: %s   Last 7 days: %s"):format(coins(stats.today.net), coins(stats.week.net)))
+    if stats.best then
+        add(("Best run: %s/hr, %s (%s)"):format(coins(stats.best.rate), stats.best.label or stats.best.guide or "?",
+            duration(stats.best.seconds)))
+    end
+    if stats.bestDay then add(("Best day: %s on %s"):format(coins(stats.bestDay.net), stats.bestDay.key)) end
+    if #stats.farms > 0 then
+        add(""); add("Top farms")
+        for index, entry in ipairs(stats.farms) do
+            local title = entry.label or entry.guide or "?"
+            for _, guide in ipairs(addon.guides or {}) do if guide.id == entry.guide then title = guide.title end end
+            add(("%d. %s: %s%s"):format(index, title, coins(entry.net), entry.rate and (" (" .. coins(entry.rate) .. "/hr)") or ""))
+        end
+    end
+    add(""); add("Item values are estimates from when each run was saved, not completed sales.")
+    return table.concat(lines, "\n")
+end
+
+-- Called when a run is saved. Runs shorter than 30 seconds are not kept.
+function addon.recordRunHistory(session, seconds)
+    if not session or not seconds or seconds < 30 then return end
+    local db = accountDB()
+    -- Seed lifetime totals from existing history before this run joins it, so it is
+    -- counted once.
+    local life = lifetimeDB()
+    local net, rate = addon.summarizeFarm({ items = session.items, cost = session.cost or 0, coin = session.coin }, seconds, {})
+    local name, realm = playerName()
+    local _, class = call(UnitClass, "player")
+    local stamp = call(time)
+    local items = {}
+    for id, count in pairs(session.items or {}) do items[id] = count end
+    db.runs[#db.runs + 1] = {
+        t = readable(stamp, "number") and stamp or 0,
+        char = name, realm = realm, class = readable(class, "string") and class or nil,
+        guide = session.guide and session.guide.id, label = session.label, mode = session.mode,
+        -- Which of this character's farm records the run fed, so removing the run can
+        -- take it back out of that record too.
+        farmKey = session.key,
+        pausedSeconds=math.floor(session.pausedSeconds or 0),
+        seconds = math.floor(seconds), net = math.floor(net or 0), coin = session.coin or 0, actions = session.actions or 0,
+        items = items, cost = session.cost or 0, fishing = addon.copyFishingCondition(session.fishing),
+        rateAvailable = rate ~= nil,
+        market = addon.priceSnapshot and addon.priceSnapshot.market,
+    }
+    addLifetimeRun(life, db.runs[#db.runs])
+    while #db.runs > MAX_RUNS do table.remove(db.runs, 1) end
+end
+
+local function subtractTotals(totals, run)
+    if type(totals) ~= "table" then return end
+    totals.seconds = math.max(0, (totals.seconds or 0) - (tonumber(run.seconds) or 0))
+    totals.net = (totals.net or 0) - (tonumber(run.net) or 0)
+    totals.coin = math.max(0, (totals.coin or 0) - (tonumber(run.coin) or 0))
+    totals.cost = math.max(0, (totals.cost or 0) - (tonumber(run.cost) or 0))
+    totals.actions = math.max(0, (totals.actions or 0) - (tonumber(run.actions) or 0))
+    totals.runs = math.max(0, (totals.runs or 0) - 1)
+end
+
+-- Removes one saved run: from history, from the all-time Stats totals (when it counted
+-- there) and from this character's farm record when the run was this character's.
+-- Records such as best day or longest run cannot be recomputed from a deleted run and
+-- are left as they are.
+function addon.removeRun(run)
+    local db = accountDB()
+    local index
+    for i, candidate in ipairs(db.runs) do if candidate == run then index = i end end
+    if not index then return false end
+    table.remove(db.runs, index)
+    local life = db.lifetime
+    if type(life) == "table" and (tonumber(run.t) or 0) >= (tonumber(life.resetAt) or 0) then
+        subtractTotals(life.totals, run)
+        local function drop(map, key)
+            if type(map) ~= "table" or key == nil then return end
+            subtractTotals(map[key], run)
+            if map[key] and map[key].runs <= 0 then map[key] = nil end
+        end
+        drop(life.chars, tostring(run.char or "?") .. ((run.realm and run.realm ~= "") and ("-" .. run.realm) or ""))
+        drop(life.modes, run.mode or "free")
+        drop(life.farms, run.guide or ("label:" .. tostring(run.label)))
+        local stamp = tonumber(run.t) or 0
+        local day = stamp > 0 and call(date, "%Y-%m-%d", stamp)
+        if readable(day, "string") then drop(life.days, day) end
+        for id, count in pairs(run.items or {}) do
+            if type(life.items) == "table" and life.items[id] then
+                life.items[id] = life.items[id] - count
+                if life.items[id] <= 0 then life.items[id] = nil end
+            end
+        end
+    end
+    local name, realm = playerName()
+    local farms = type(GoldTrailDB) == "table" and GoldTrailDB.farms
+    if run.char == name and (run.realm or "") == realm and type(farms) == "table" then
+        local key = run.farmKey or (run.guide and ("guide:" .. run.guide))
+        local farm = key and farms[key]
+        if type(farm) == "table" then
+            subtractTotals(farm, run)
+            for id, count in pairs(run.items or {}) do
+                if type(farm.items) == "table" and farm.items[id] then
+                    farm.items[id] = farm.items[id] - count
+                    if farm.items[id] <= 0 then farm.items[id] = nil end
+                end
+            end
+            if farm.runs <= 0 then farms[key] = nil end
+        end
+    end
+    return true
+end
+
+-- This character's most recent free-run names, newest first and without repeats, for
+-- one-click "Start again" on the tracker page.
+function addon.recentFreeRunLabels(limit)
+    local name, realm = playerName()
+    local seen, list = {}, {}
+    local runs = accountDB().runs
+    for index = #runs, 1, -1 do
+        local run = runs[index]
+        if type(run) == "table" and run.mode == "free" and run.char == name and (run.realm or "") == realm
+            and type(run.label) == "string" and run.label ~= "" and not seen[run.label:lower()] then
+            seen[run.label:lower()] = true
+            list[#list + 1] = run.label
+            if #list >= (limit or 3) then break end
+        end
+    end
+    return list
+end
+
+-- Newest first.
+function addon.getRunHistory(limit)
+    local runs = accountDB().runs
+    local list = {}
+    for index = #runs, math.max(1, #runs - (limit or #runs) + 1), -1 do list[#list + 1] = runs[index] end
+    return list
+end
+
+-- One entry per guide (or custom label) across every character: total time, value and the best character.
+function addon.getHistoryByGuide()
+    local groups, order = {}, {}
+    for _, run in ipairs(accountDB().runs) do
+        local key = run.guide or ("label:" .. tostring(run.label))
+        local group = groups[key]
+        if not group then
+            group = { key = key, guide = run.guide, label = run.label, mode = run.mode, seconds = 0, net = 0, runs = 0, chars = {} }
+            groups[key] = group
+            order[#order + 1] = group
+        end
+        group.seconds, group.net, group.runs = group.seconds + run.seconds, group.net + run.net, group.runs + 1
+        local who = run.char .. (run.realm ~= "" and ("-" .. run.realm) or "")
+        local char = group.chars[who] or { name = run.char, seconds = 0, net = 0 }
+        group.chars[who] = char
+        char.seconds, char.net = char.seconds + run.seconds, char.net + run.net
+    end
+    for _, group in ipairs(order) do
+        group.rate = group.seconds >= 60 and group.net * 3600 / group.seconds or nil
+        local bestRate
+        for _, char in pairs(group.chars) do
+            local rate = char.seconds >= 60 and char.net * 3600 / char.seconds or nil
+            if rate and (not bestRate or rate > bestRate) then bestRate, group.best = rate, char.name end
+        end
+        group.bestRate = bestRate
+    end
+    table.sort(order, function(a, b) return (a.rate or -1) > (b.rate or -1) end)
+    return order
+end
+
+------------------------------------------------------------------ crowding
+
+-- Few spawns on a megaserver means competition. Returns "contested" or "busy" and a sentence, or nil.
+function addon.crowding(guide)
+    local count = guide.spawnCount
+    if not count then return end
+    if count <= 30 then
+        return "contested", ("Only %d recorded spawns. On a megaserver expect other players here: go at quiet hours, "
+            .. "or move to the next guide when every spawn is taken."):format(count)
+    elseif count <= 60 then
+        return "busy", ("%d recorded spawns. Popular routes fill up at peak hours, so check the area before you commit."):format(count)
+    end
+end
+
+------------------------------------------------------------------ your own loot rates
+
+-- Per node, kill, skin or catch from saved runs: coin and the three most common items.
+function addon.yourLoot(farm)
+    if not farm or not farm.actions or farm.actions < 5 then return end
+    local items = {}
+    for id, count in pairs(farm.items or {}) do items[#items + 1] = { id = id, perAction = count / farm.actions } end
+    table.sort(items, function(a, b) return a.perAction > b.perAction end)
+    while #items > 3 do table.remove(items) end
+    return { actions = farm.actions, coin = (farm.coin or 0) / farm.actions, items = items }
+end
+
+------------------------------------------------------------------ item tooltips
+
+local itemGuides
+
+local function buildItemIndex()
+    itemGuides = {}
+    for _, guide in ipairs(addon.guides) do
+        for _, target in ipairs(guide.targets or {}) do
+            local list = itemGuides[target[1]] or {}
+            itemGuides[target[1]] = list
+            list[#list + 1] = guide
+        end
+    end
+end
+
+function addon.guidesForItem(id)
+    if not itemGuides then buildItemIndex() end
+    return itemGuides[id]
+end
+
+-- Tooltips redraw often, so the two lines for an item are kept for 30 seconds.
+local tooltipCache = {}
+function addon.invalidatePriceTooltips() tooltipCache={} end
+
+local function tooltipText(id)
+    local now = call(GetTime) or 0
+    local cached = tooltipCache[id]
+    if cached and now - cached.at < 30 then return cached.price, cached.farm, cached.credit end
+    local guides = addon.guidesForItem(id)
+    local prices = {}
+    local price = addon.itemPrice(id, prices)
+    local priceLine, farmLine
+    if price.net and price.source ~= "vendor" then
+        priceLine = ("%s each (%s)"):format(addon.coins(price.net), addon.priceSourceLabel(price.source) or "?")
+    end
+    do
+        local ranked = {}
+        for _, guide in ipairs(guides) do
+            local estimate = addon.getGuideEstimate(guide, prices)
+            ranked[#ranked + 1] = { guide = guide, rate = estimate.typical or 0 }
+        end
+        table.sort(ranked, function(a, b) return a.rate > b.rate end)
+        local names = {}
+        for index = 1, math.min(2, #ranked) do
+            local entry = ranked[index]
+            names[#names + 1] = ("%s (%s/hr)"):format(entry.guide.title, addon.coins(entry.rate))
+        end
+        local more = #ranked > 2 and (" +%d more"):format(#ranked - 2) or ""
+        farmLine = "Farm it: " .. table.concat(names, ", ") .. more
+    end
+    local credit = (price.source=="ahledger" or price.source=="ahledger-shipped" or price.source=="snapshot") and addon.priceCredit() or nil
+    tooltipCache[id] = { at = now, price = priceLine, farm = farmLine, credit = credit }
+    return priceLine, farmLine, credit
+end
+
+-- Only items a guide farms get lines, so other addons' price lines are not repeated on everything.
+local function addTooltipLines(tooltip, id)
+    local settings = GoldTrailDB and GoldTrailDB.settings
+    if not settings or settings.itemTooltips == false then return end
+    if not readable(id, "number") or not addon.guidesForItem(id) then return end
+    local priceLine, farmLine, credit = tooltipText(id)
+    if priceLine then tooltip:AddDoubleLine(addon.brand.chat .. "GoldTrail|r", priceLine, 1, 1, 1, 1, 1, 1) end
+    tooltip:AddLine(farmLine, 0.62, 0.86, 0.66, true)
+    local sold = addon.saleTooltipLine and addon.saleTooltipLine(id)
+    if sold then tooltip:AddLine(sold, 0.86, 0.80, 0.55, true) end
+    if credit then tooltip:AddLine(credit, 0.79, 0.74, 0.65, true) end
+end
+
+local function itemIDFromTooltip(tooltip, data)
+    if type(data) == "table" and readable(data.id, "number") then return data.id end
+    if type(tooltip.GetItem) == "function" then
+        local ok, _, link = pcall(tooltip.GetItem, tooltip)
+        if ok and readable(link, "string") then return tonumber(link:match("item:(%d+)")) end
+    end
+end
+
+local hooked
+function addon.registerItemTooltips()
+    if hooked then return end
+    local handler = function(tooltip, data)
+        if call(InCombatLockdown) then return end
+        if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+        pcall(addTooltipLines, tooltip, itemIDFromTooltip(tooltip, data))
+    end
+    if TooltipDataProcessor and type(TooltipDataProcessor.AddTooltipPostCall) == "function"
+        and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+        hooked = pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, handler)
+    elseif GameTooltip and type(GameTooltip.HookScript) == "function" then
+        hooked = pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetItem", function(tooltip) handler(tooltip) end)
+    end
+    addon.tooltipHandler = handler
+end

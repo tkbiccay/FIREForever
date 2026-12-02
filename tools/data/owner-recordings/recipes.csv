@@ -1,0 +1,647 @@
+recipeID,name,profession,outputItemID,quantityMin,quantityMax,reagents
+2149,Handstitched Leather Boots,Leatherworking,2302,1,1,2318:2;2320:1
+2152,Light Armor Kit,Leatherworking,2304,1,1,2318:1
+2153,Handstitched Leather Pants,Leatherworking,2303,1,1,2318:4;2320:1
+2158,Fine Leather Boots,Leatherworking,2307,1,1,2318:7;2320:2
+2159,Fine Leather Cloak,Leatherworking,2308,1,1,2318:10;2321:2
+2160,Embossed Leather Vest,Leatherworking,2300,1,1,2318:8;2320:4
+2161,Embossed Leather Boots,Leatherworking,2309,1,1,2318:8;2320:5
+2162,Embossed Leather Cloak,Leatherworking,2310,1,1,2318:5;2320:2
+2163,White Leather Jerkin,Leatherworking,2311,1,1,2318:8;2320:2;2324:1
+2164,Fine Leather Gloves,Leatherworking,2312,1,1,4231:1;2318:4;2320:2
+2165,Medium Armor Kit,Leatherworking,2313,1,1,2319:4;2320:1
+2166,Toughened Leather Armor,Leatherworking,2314,1,1,2319:10;4231:2;2321:2
+2167,Gray Leather Boots,Leatherworking,2315,1,1,2319:4;2321:2;4340:1
+2168,Dark Leather Cloak,Leatherworking,2316,1,1,2319:8;2321:1;4340:1
+2169,Dark Leather Tunic,Leatherworking,2317,1,1,2319:6;2321:1;4340:1
+2657,Smelt Copper,Mining,2840,1,1,2770:1
+2658,Smelt Silver,Mining,2842,1,1,2775:1
+2659,Smelt Bronze,Mining,2841,2,2,2840:1;3576:1
+2881,Light Leather,Leatherworking,2318,1,1,2934:3
+3275,Linen Bandage,First Aid,1251,1,1,2589:1
+3276,Heavy Linen Bandage,First Aid,2581,1,1,2589:2
+3277,Wool Bandage,First Aid,3530,1,1,2592:1
+3278,Heavy Wool Bandage,First Aid,3531,1,1,2592:2
+3304,Smelt Tin,Mining,3576,1,1,2771:1
+3307,Smelt Iron,Mining,3575,1,1,2772:1
+3308,Smelt Gold,Mining,3577,1,1,2776:1
+3569,Smelt Steel,Mining,3859,1,1,3575:1;3857:1
+3753,Handstitched Leather Belt,Leatherworking,4237,1,1,2318:6;2320:1
+3756,Embossed Leather Gloves,Leatherworking,4239,1,1,2318:3;2320:2
+3759,Embossed Leather Pants,Leatherworking,4242,1,1,4231:1;2318:6;2320:2
+3760,Hillman's Cloak,Leatherworking,3719,1,1,4234:5;2321:2
+3761,Fine Leather Tunic,Leatherworking,4243,1,1,4231:3;2318:6;2320:4
+3762,Hillman's Leather Vest,Leatherworking,4244,1,1,4243:1;4231:2;2320:2
+3763,Fine Leather Belt,Leatherworking,4246,1,1,2318:6;2320:2
+3764,Hillman's Leather Gloves,Leatherworking,4247,1,1,2319:14;2321:4
+3765,Dark Leather Gloves,Leatherworking,4248,1,1,2312:1;4233:1;2321:1;4340:1
+3766,Dark Leather Belt,Leatherworking,4249,1,1,4246:1;4233:1;2321:2;4340:1
+3767,Hillman's Belt,Leatherworking,4250,1,1,2319:8;3383:1;2321:2
+3768,Hillman's Shoulders,Leatherworking,4251,1,1,4233:1;2319:4;2321:1
+3769,Dark Leather Shoulders,Leatherworking,4252,1,1,2319:12;3390:1;4340:1;2321:2
+3770,Toughened Leather Gloves,Leatherworking,4253,1,1,2319:4;4233:2;3389:2;3182:2;2321:2
+3771,Barbaric Gloves,Leatherworking,4254,1,1,4234:6;5637:2;2321:1
+3772,Green Leather Armor,Leatherworking,4255,1,1,4234:9;2605:2;2321:4
+3773,Guardian Armor,Leatherworking,4256,1,1,4236:2;4234:12;3824:1;2321:2
+3774,Green Leather Belt,Leatherworking,4257,1,1,4236:1;4234:5;2321:1;2605:1;7071:1
+3775,Guardian Belt,Leatherworking,4258,1,1,4236:2;4234:4;2321:1;7071:1
+3776,Green Leather Bracers,Leatherworking,4259,1,1,4236:2;4234:6;2605:1;2321:1
+3777,Guardian Leather Bracers,Leatherworking,4260,1,1,4234:6;4236:2;4291:1
+3778,Gem-studded Leather Belt,Leatherworking,4262,1,1,4236:4;5500:2;1529:2;3864:1;2321:1
+3779,Barbaric Belt,Leatherworking,4264,1,1,4234:6;4236:2;4096:2;5633:1;4291:1;7071:1
+3780,Heavy Armor Kit,Leatherworking,4265,1,1,4234:5;2321:1
+3816,Cured Light Hide,Leatherworking,4231,1,1,783:1;4289:1
+3817,Cured Medium Hide,Leatherworking,4233,1,1,4232:1;4289:1
+3818,Cured Heavy Hide,Leatherworking,4236,1,1,4235:1;4289:3
+4096,Raptor Hide Harness,Leatherworking,4455,1,1,4461:6;4234:4;2321:2
+4097,Raptor Hide Belt,Leatherworking,4456,1,1,4461:4;4234:4;2321:2
+5244,Kodo Hide Bag,Leatherworking,5081,1,1,5082:3;2318:4;2320:1
+6661,Barbaric Harness,Leatherworking,5739,1,1,4234:14;2321:2;7071:1
+6702,Murloc Scale Belt,Leatherworking,5780,1,1,5784:8;2318:6;2321:1
+6703,Murloc Scale Breastplate,Leatherworking,5781,1,1,5784:12;4231:1;2318:8;2321:1
+6704,Thick Murloc Armor,Leatherworking,5782,1,1,5785:12;4236:1;4234:10;2321:3
+6705,Murloc Scale Bracers,Leatherworking,5783,1,1,5785:16;4236:1;4234:14;4291:1
+7126,Handstitched Leather Vest,Leatherworking,5957,1,1,2318:3;2320:1
+7133,Fine Leather Pants,Leatherworking,5958,1,1,2319:8;2997:1;2321:1
+7135,Dark Leather Pants,Leatherworking,5961,1,1,2319:12;4340:1;2321:1
+7147,Guardian Pants,Leatherworking,5962,1,1,4234:12;4305:2;2321:2
+7149,Barbaric Leggings,Leatherworking,5963,1,1,4234:10;2321:2;1206:1
+7151,Barbaric Shoulders,Leatherworking,5964,1,1,4234:8;4236:1;2321:2
+7153,Guardian Cloak,Leatherworking,5965,1,1,4234:14;4305:2;4291:2
+7156,Guardian Gloves,Leatherworking,5966,1,1,4234:4;4236:1;4291:1
+7928,Silk Bandage,First Aid,6450,1,1,4306:1
+7929,Heavy Silk Bandage,First Aid,6451,1,1,4306:2
+7934,Anti-Venom,First Aid,6452,3,3,1475:1
+7935,Strong Anti-Venom,First Aid,6453,3,3,1288:1
+7953,Deviate Scale Cloak,Leatherworking,6466,1,1,6470:8;4231:1;2321:1
+7954,Deviate Scale Gloves,Leatherworking,6467,1,1,6471:2;6470:6;2321:2
+7955,Deviate Scale Belt,Leatherworking,6468,1,1,6471:10;6470:10;2321:2
+8322,Moonglow Vest,Leatherworking,6709,1,1,2318:6;4231:1;2320:4;5498:1
+9058,Handstitched Leather Cloak,Leatherworking,7276,1,1,2318:2;2320:1
+9059,Handstitched Leather Bracers,Leatherworking,7277,1,1,2318:2;2320:3
+9060,Light Leather Quiver,Leatherworking,7278,1,1,2318:4;2320:2
+9062,Small Leather Ammo Pouch,Leatherworking,7279,1,1,2318:3;2320:4
+9064,Rugged Leather Pants,Leatherworking,7280,1,1,2318:5;2320:5
+9065,Light Leather Bracers,Leatherworking,7281,1,1,2318:6;2320:4
+9068,Light Leather Pants,Leatherworking,7282,1,1,2318:10;4231:1;2321:1
+9070,Black Whelp Cloak,Leatherworking,7283,1,1,7286:12;2319:4;2321:1
+9072,Red Whelp Gloves,Leatherworking,7284,1,1,7287:6;2319:4;2321:1
+9074,Nimble Leather Gloves,Leatherworking,7285,1,1,2457:1;2319:6;2321:1
+9145,Fletcher's Gloves,Leatherworking,7348,1,1,2319:8;5116:4;2321:2
+9146,Herbalist's Gloves,Leatherworking,7349,1,1,2319:8;3356:4;2321:2
+9147,Earthen Leather Shoulders,Leatherworking,7352,1,1,2319:6;7067:1;2321:2
+9148,Pilferer's Gloves,Leatherworking,7358,1,1,2319:10;5373:2;2321:2
+9149,Heavy Earthen Gloves,Leatherworking,7359,1,1,2319:12;7067:2;2997:2;2321:2
+9193,Heavy Quiver,Leatherworking,7371,1,1,4234:8;2321:2
+9194,Heavy Leather Ammo Pouch,Leatherworking,7372,1,1,4234:8;2321:2
+9195,Dusky Leather Leggings,Leatherworking,7373,1,1,4234:10;2325:1;2321:2
+9196,Dusky Leather Armor,Leatherworking,7374,1,1,4234:10;3824:1;2321:2
+9197,Green Whelp Armor,Leatherworking,7375,1,1,7392:4;4234:10;2321:2
+9198,Frost Leather Cloak,Leatherworking,7377,1,1,4234:6;7067:2;7070:2;2321:2
+9201,Dusky Bracers,Leatherworking,7378,1,1,4234:16;2325:1;4291:2
+9202,Green Whelp Bracers,Leatherworking,7386,1,1,7392:6;4234:8;4291:2
+9206,Dusky Belt,Leatherworking,7387,1,1,4234:10;4305:2;2325:2;7071:1
+9207,Dusky Boots,Leatherworking,7390,1,1,4234:8;7428:2;3824:1;4291:2
+9208,Swift Boots,Leatherworking,7391,1,1,4234:10;2459:2;4337:2;4291:1
+10097,Smelt Mithril,Mining,3860,1,1,3858:1
+10098,Smelt Truesilver,Mining,6037,1,1,7911:1
+10482,Cured Thick Hide,Leatherworking,8172,1,1,8169:1;8150:1
+10487,Thick Armor Kit,Leatherworking,8173,1,1,4304:5;4291:1
+10490,Comfortable Leather Hat,Leatherworking,8174,1,1,4234:12;4236:2;4291:2
+10499,Nightscape Tunic,Leatherworking,8175,1,1,4304:7;4291:2
+10507,Nightscape Headband,Leatherworking,8176,1,1,4304:5;4291:2
+10509,Turtle Scale Gloves,Leatherworking,8187,1,1,4304:6;8167:8;8343:1
+10511,Turtle Scale Breastplate,Leatherworking,8189,1,1,4304:6;8167:12;8343:1
+10516,Nightscape Shoulders,Leatherworking,8192,1,1,4304:8;4338:6;4291:3
+10518,Turtle Scale Bracers,Leatherworking,8198,1,1,4304:8;8167:12;8343:1
+10520,Big Voodoo Robe,Leatherworking,8200,1,1,4304:10;8151:4;8343:1
+10525,Tough Scorpid Breastplate,Leatherworking,8203,1,1,4304:12;8154:12;4291:4
+10529,Wild Leather Shoulders,Leatherworking,8210,1,1,4304:10;8153:1;8172:1
+10531,Big Voodoo Mask,Leatherworking,8201,1,1,4304:8;8151:6;8343:1
+10533,Tough Scorpid Bracers,Leatherworking,8205,1,1,4304:10;8154:4;4291:2
+10542,Tough Scorpid Gloves,Leatherworking,8204,1,1,4304:6;8154:8;4291:2
+10544,Wild Leather Vest,Leatherworking,8211,1,1,4304:12;8153:2;8172:1
+10546,Wild Leather Helmet,Leatherworking,8214,1,1,4304:10;8153:2;8172:1
+10548,Nightscape Pants,Leatherworking,8193,1,1,4304:14;4291:4
+10550,Nightscape Cloak,Leatherworking,8195,1,1,4304:12;4291:4
+10552,Turtle Scale Helm,Leatherworking,8191,1,1,4304:14;8167:24;8343:1
+10554,Tough Scorpid Boots,Leatherworking,8209,1,1,4304:12;8154:12;4291:6
+10556,Turtle Scale Leggings,Leatherworking,8185,1,1,4304:14;8167:28;8343:1
+10558,Nightscape Boots,Leatherworking,8197,1,1,4304:16;8343:2
+10560,Big Voodoo Pants,Leatherworking,8202,1,1,4304:10;8152:6;8343:2
+10562,Big Voodoo Cloak,Leatherworking,8216,1,1,4304:14;8152:4;8343:2
+10564,Tough Scorpid Shoulders,Leatherworking,8207,1,1,4304:12;8154:16;8343:2
+10566,Wild Leather Boots,Leatherworking,8213,1,1,4304:14;8153:4;8172:2
+10568,Tough Scorpid Leggings,Leatherworking,8206,1,1,4304:14;8154:8;8343:2
+10570,Tough Scorpid Helm,Leatherworking,8208,1,1,4304:10;8154:20;8343:2
+10572,Wild Leather Leggings,Leatherworking,8212,1,1,4304:16;8153:2;8172:2
+10574,Wild Leather Cloak,Leatherworking,8215,1,1,4304:16;8153:2;8172:2
+10619,Dragonscale Gauntlets,Leatherworking,8347,1,1,4304:24;8165:12;8343:4;8172:2
+10621,Wolfshead Helm,Leatherworking,8345,1,1,4304:18;8368:2;8146:8;8343:4;8172:2
+10630,Gauntlets of the Sea,Leatherworking,8346,1,1,4304:20;7079:8;7075:2;8172:1;8343:4
+10632,Helm of Fire,Leatherworking,8348,1,1,4304:40;7077:8;7075:4;8172:2;8343:4
+10647,Feathered Breastplate,Leatherworking,8349,1,1,4304:40;8168:40;7971:2;8172:4;8343:4
+10650,Dragonscale Breastplate,Leatherworking,8367,1,1,4304:40;8165:30;8343:4;8172:4
+10840,Mageweave Bandage,First Aid,8544,1,1,4338:1
+10841,Heavy Mageweave Bandage,First Aid,8545,1,1,4338:2
+14891,Smelt Dark Iron,Mining,11371,1,1,11370:8
+14930,Quickdraw Quiver,Leatherworking,8217,1,1,4304:12;8172:1;8949:1;4291:4
+14932,Thick Leather Ammo Pouch,Leatherworking,8218,1,1,4304:10;8172:1;8951:1;4291:6
+16153,Smelt Thorium,Mining,12359,1,1,10620:1
+16650,Wildthorn Mail,Leatherworking,12624,1,1,8170:40;12810:2;12803:4;8153:4;12364:1;14341:1
+16661,Storm Gauntlets,Leatherworking,12632,1,1,8170:20;12810:4;7080:4;12361:4;14341:1
+16728,Helm of the Great Chief,Leatherworking,12636,1,1,8170:40;12810:4;8168:60;12799:6;12364:2;14341:1
+16746,Invulnerable Mail,Leatherworking,12641,1,1,249427:20;12810:30;12364:6;12800:6;249429:10;14341:2
+18629,Runecloth Bandage,First Aid,14529,1,1,14047:1
+18630,Heavy Runecloth Bandage,First Aid,14530,1,1,14047:2
+19047,Cured Rugged Hide,Leatherworking,15407,2,2,8171:1;15409:1
+19048,Heavy Scorpid Bracers,Leatherworking,15077,1,1,8170:4;15408:4;14341:1
+19049,Wicked Leather Gauntlets,Leatherworking,15083,1,1,8170:8;2325:1;14341:1
+19050,Green Dragonscale Breastplate,Leatherworking,15045,1,1,8170:20;15412:25;14341:2
+19051,Heavy Scorpid Vest,Leatherworking,15076,1,1,8170:6;15408:6;14341:1
+19052,Wicked Leather Bracers,Leatherworking,15084,1,1,8170:8;2325:1;14341:1
+19053,Chimeric Gloves,Leatherworking,15074,1,1,8170:6;15423:6;14341:1
+19054,Red Dragonscale Breastplate,Leatherworking,15047,1,1,8170:40;15414:30;14341:1
+19055,Runic Leather Gauntlets,Leatherworking,15091,1,1,8170:10;14047:6;14341:1
+19058,Rugged Armor Kit,Leatherworking,15564,1,1,8170:5
+19059,Volcanic Leggings,Leatherworking,15054,1,1,8170:6;7078:1;7075:1;14341:1
+19060,Green Dragonscale Leggings,Leatherworking,15046,1,1,8170:20;15412:25;14341:1
+19061,Living Shoulders,Leatherworking,15061,1,1,8170:12;12803:4;14341:1
+19062,Ironfeather Shoulders,Leatherworking,15067,1,1,8170:24;15420:80;1529:2;14341:1
+19063,Chimeric Boots,Leatherworking,15073,1,1,8170:4;15423:8;14341:1
+19064,Heavy Scorpid Gauntlets,Leatherworking,15078,1,1,8170:6;15408:8;14341:1
+19065,Runic Leather Bracers,Leatherworking,15092,1,1,8170:6;7971:1;14047:6;14341:1
+19066,Frostsaber Boots,Leatherworking,15071,1,1,8170:4;15422:6;14341:1
+19067,Stormshroud Pants,Leatherworking,15057,1,1,8170:16;7080:2;7082:2;14341:1
+19068,Warbear Harness,Leatherworking,15064,1,1,8170:28;15419:12;14341:1
+19070,Heavy Scorpid Belt,Leatherworking,15082,1,1,8170:6;15408:8;14341:1
+19071,Wicked Leather Headband,Leatherworking,15086,1,1,8170:12;2325:1;14341:1
+19072,Runic Leather Belt,Leatherworking,15093,1,1,8170:12;14047:10;14341:1
+19073,Chimeric Leggings,Leatherworking,15072,1,1,8170:8;15423:8;14341:1
+19074,Frostsaber Leggings,Leatherworking,15069,1,1,8170:6;15422:8;14341:1
+19075,Heavy Scorpid Leggings,Leatherworking,15079,1,1,8170:8;15408:12;14341:1
+19076,Volcanic Breastplate,Leatherworking,15053,1,1,8170:8;7078:1;7076:1;14341:1
+19077,Blue Dragonscale Breastplate,Leatherworking,15048,1,1,8170:28;15415:30;15407:1;14341:1
+19078,Living Leggings,Leatherworking,15060,1,1,8170:16;12803:6;15407:1;14341:1
+19079,Stormshroud Armor,Leatherworking,15056,1,1,8170:16;7080:3;7082:3;15407:1;14341:1
+19080,Warbear Woolies,Leatherworking,15065,1,1,8170:24;15419:14;14341:1
+19081,Chimeric Vest,Leatherworking,15075,1,1,8170:10;15423:10;14341:1
+19082,Runic Leather Headband,Leatherworking,15094,1,1,8170:14;14047:10;14341:1
+19083,Wicked Leather Pants,Leatherworking,15087,1,1,8170:16;15407:1;2325:3;14341:1
+19084,Devilsaur Gauntlets,Leatherworking,15063,1,1,8170:30;15417:8;14341:1
+19085,Black Dragonscale Breastplate,Leatherworking,15050,1,1,8170:40;15416:60;15407:1;14341:2
+19086,Ironfeather Breastplate,Leatherworking,15066,1,1,8170:40;15420:120;1529:1;15407:1;14341:1
+19087,Frostsaber Gloves,Leatherworking,15070,1,1,8170:6;15422:10;14341:1
+19088,Heavy Scorpid Helm,Leatherworking,15080,1,1,8170:8;15408:12;15407:1;14341:1
+19089,Blue Dragonscale Shoulders,Leatherworking,15049,1,1,8170:28;15415:30;12810:2;15407:1;14341:1
+19090,Stormshroud Shoulders,Leatherworking,15058,1,1,8170:12;7080:3;7082:3;12810:2;14341:1
+19091,Runic Leather Pants,Leatherworking,15095,1,1,8170:18;14047:12;12810:2;14341:1
+19092,Wicked Leather Belt,Leatherworking,15088,1,1,8170:14;2325:2;14341:2
+19093,Onyxia Scale Cloak,Leatherworking,15138,1,1,15410:1;14044:1;14341:1
+19094,Black Dragonscale Shoulders,Leatherworking,15051,1,1,8170:44;15416:45;12810:2;15407:1;14341:1
+19095,Living Breastplate,Leatherworking,15059,1,1,8170:16;12803:8;14342:2;15407:1;14341:2
+19097,Devilsaur Leggings,Leatherworking,15062,1,1,8170:30;15417:14;15407:1;14341:1
+19098,Wicked Leather Armor,Leatherworking,15085,1,1,8170:20;15407:2;14256:6;2325:4;14341:2
+19100,Heavy Scorpid Shoulders,Leatherworking,15081,1,1,8170:14;15408:14;15407:1;14341:2
+19101,Volcanic Shoulders,Leatherworking,15055,1,1,8170:10;7078:1;7076:1;14341:2
+19102,Runic Leather Armor,Leatherworking,15090,1,1,8170:22;12810:4;14047:16;15407:1;14341:2
+19103,Runic Leather Shoulders,Leatherworking,15096,1,1,8170:16;12810:4;14047:18;15407:1;14341:2
+19104,Frostsaber Tunic,Leatherworking,15068,1,1,8170:12;15422:12;15407:1;14341:2
+19106,Onyxia Scale Breastplate,Leatherworking,15141,1,1,8170:40;15410:12;15416:60;14341:2
+19107,Black Dragonscale Leggings,Leatherworking,15052,1,1,8170:40;15416:60;12810:4;15407:1;14341:2
+20648,Medium Leather,Leatherworking,2319,1,1,2318:4
+20649,Heavy Leather,Leatherworking,4234,1,1,2319:5
+20650,Thick Leather,Leatherworking,4304,1,1,4234:6
+20853,Corehound Boots,Leatherworking,16982,1,1,17012:20;17010:6;17011:2;14341:2
+20854,Molten Helm,Leatherworking,16983,1,1,17012:15;17010:3;17011:6;14341:2
+20855,Black Dragonscale Boots,Leatherworking,16984,1,1,12810:6;15416:30;17010:4;17011:3;14341:2
+21943,Gloves of the Greatfather,Leatherworking,17721,1,1,4234:8;7067:4;4291:1
+22331,Rugged Leather,Leatherworking,8170,1,1,4304:6
+22711,Shadowskin Gloves,Leatherworking,18238,1,1,4304:6;7428:8;7971:2;4236:2;1210:4;8343:1
+22727,Core Armor Kit,Leatherworking,18251,1,1,17012:3;14341:2
+22815,Gordok Ogre Suit,Leatherworking,18258,1,1,8170:4;14048:2;18240:1;14341:1
+22921,Girdle of Insight,Leatherworking,18504,1,1,8170:12;12804:12;15407:2;14341:4
+22922,Mongoose Boots,Leatherworking,18506,1,1,8170:12;7082:6;11754:4;15407:2;14341:4
+22923,Swift Flight Bracers,Leatherworking,18508,1,1,8170:12;18512:8;15420:60;15407:4;14341:4
+22926,Chromatic Cloak,Leatherworking,18509,1,1,8170:30;12607:12;15416:30;15414:30;15407:5;14341:8
+22927,Hide of the Wild,Leatherworking,18510,1,1,8170:30;12803:12;7080:10;18512:8;15407:3;14341:8
+22928,Shifting Cloak,Leatherworking,18511,1,1,8170:30;7082:12;12753:4;12809:8;15407:4;14341:8
+22967,Smelt Elementium,Mining,17771,1,1,18562:1;12360:10;17010:1;18567:3
+23190,Heavy Leather Ball,Leatherworking,18662,1,1,4234:2;2321:1
+23399,Barbaric Bracers,Leatherworking,18948,1,1,4234:8;4236:2;5498:4;4461:1;5637:4
+23628,Heavy Timbermaw Belt,Leatherworking,19043,1,1,8170:12;7076:3;12803:3;14341:1
+23629,Heavy Timbermaw Boots,Leatherworking,19048,1,1,8170:20;7076:6;12803:6;14341:1
+23703,Might of the Timbermaw,Leatherworking,19044,1,1,8170:30;12804:2;12803:4;15407:2;14341:2
+23704,Timbermaw Brawlers,Leatherworking,19049,1,1,12810:8;12804:6;12803:6;15407:2;14227:2
+23705,Dawn Treaders,Leatherworking,19052,1,1,8170:30;12809:2;7080:4;15407:2;14341:2
+23706,Golden Mantle of the Dawn,Leatherworking,19058,1,1,12810:8;12803:4;12809:4;15407:2;14341:2
+23707,Lava Belt,Leatherworking,19149,1,1,17011:5;15407:4;14227:4
+23708,Chromatic Gauntlets,Leatherworking,19157,1,1,17010:5;17011:2;17012:4;12607:4;15407:4;14227:4
+23709,Corehound Belt,Leatherworking,19162,1,1,17010:8;17012:12;12810:10;15407:4;14227:4
+23710,Molten Belt,Leatherworking,19163,1,1,17010:2;17011:7;7076:6;15407:4;14227:4
+23787,Powerful Anti-Venom,First Aid,19440,3,3,19441:1
+24121,Primal Batskin Jerkin,Leatherworking,19685,1,1,19767:14;15407:5;12803:4;14341:4
+24122,Primal Batskin Gloves,Leatherworking,19686,1,1,19767:10;15407:4;12803:4;14341:3
+24123,Primal Batskin Bracers,Leatherworking,19687,1,1,19767:8;15407:3;12803:4;14341:3
+24124,Blood Tiger Breastplate,Leatherworking,19688,1,1,19768:35;19726:2;15407:3;14341:3
+24125,Blood Tiger Shoulders,Leatherworking,19689,1,1,19768:25;19726:2;15407:3;14341:3
+24654,Blue Dragonscale Leggings,Leatherworking,20295,1,1,8170:28;15415:36;15407:2;14341:2
+24655,Green Dragonscale Gauntlets,Leatherworking,20296,1,1,8170:20;15412:30;15407:1;14341:2
+24703,Dreamscale Breastplate,Leatherworking,20380,1,1,12810:12;20381:6;12803:4;15407:4;14227:6
+24846,Spitfire Bracers,Leatherworking,20481,1,1,20500:1;20498:20;7078:2
+24847,Spitfire Gauntlets,Leatherworking,20480,1,1,20500:2;20498:30;7078:2;15407:1
+24848,Spitfire Breastplate,Leatherworking,20479,1,1,20500:3;20498:40;7078:2;15407:2
+24849,Sandstalker Bracers,Leatherworking,20476,1,1,20501:1;20498:20;18512:2
+24850,Sandstalker Gauntlets,Leatherworking,20477,1,1,20501:2;20498:30;18512:2;15407:1
+24851,Sandstalker Breastplate,Leatherworking,20478,1,1,20501:3;20498:40;18512:2;15407:2
+24940,Black Whelp Tunic,Leatherworking,20575,1,1,2319:8;7286:8;4231:1;2321:2
+26279,Stormshroud Gloves,Leatherworking,21278,1,1,12810:6;7080:4;7082:4;15407:2;14227:2
+28219,Polar Tunic,Leatherworking,22661,1,1,22682:7;12810:16;7080:2;15407:4;14227:4
+28220,Polar Gloves,Leatherworking,22662,1,1,22682:5;12810:12;7080:2;15407:3;14227:4
+28221,Polar Bracers,Leatherworking,22663,1,1,22682:4;12810:12;7080:2;15407:2;14227:4
+28222,Icy Scale Breastplate,Leatherworking,22664,1,1,22682:7;15408:24;7080:2;15407:4;14227:4
+28223,Icy Scale Gauntlets,Leatherworking,22666,1,1,22682:5;15408:16;7080:2;15407:3;14227:4
+28224,Icy Scale Bracers,Leatherworking,22665,1,1,22682:4;15408:16;7080:2;15407:2;14227:4
+28472,Bramblewood Helm,Leatherworking,22759,1,1,12810:12;19726:2;12803:2;15407:2
+28473,Bramblewood Boots,Leatherworking,22760,1,1,12810:6;18512:2;12803:2;15407:2
+28474,Bramblewood Belt,Leatherworking,22761,1,1,12810:4;12803:2;15407:1
+30021,Crystal Infused Bandage,First Aid,23684,4,4,23567:1;14047:10
+44953,Winter Boots,Leatherworking,34086,1,1,2840:1;2997:1;8170:4;14341:1
+429354,Void-Touched Leather Gloves,Leatherworking,211423,1,1,211422:1;4253:1
+429869,Void-Touched Leather Gauntlets,Leatherworking,211502,1,1,211422:1;4253:1
+435819,Faintly Glowing Leather,Leatherworking,213369,1,1,8172:1;213370:5
+435904,Glowing Gneuro-Linked Cowl,Leatherworking,215166,1,1,213379:1;8172:5;4291:2;213369:5
+435949,Glowing Hyperconductive Scale Coif,Leatherworking,215114,1,1,213376:1;5785:10;213369:5;213372:1
+435951,Gneuro-Conductive Channeler's Hood,Leatherworking,215381,1,1,213372:1;8172:5;213369:5;213379:1
+435953,Rad-Resistant Scale Hood,Leatherworking,215382,1,1,213376:1;8172:5;213369:5;213372:1
+439105,Big Voodoo Mask,Leatherworking,217259,1,1,4304:8;8151:6;8343:1
+439108,Big Voodoo Robe,Leatherworking,217261,1,1,4304:10;8151:4;8343:1
+439110,Guardian Leather Bracers,Leatherworking,217263,1,1,4234:6;4236:2;4291:1
+439112,Guardian Belt,Leatherworking,217265,1,1,4236:2;4234:4;2321:1;7071:1
+439114,Guardian Pants,Leatherworking,217267,1,1,4234:12;4305:2;2321:2
+439116,Turtle Scale Breastplate,Leatherworking,217268,1,1,4304:6;8167:12;8343:1
+439118,Turtle Scale Gloves,Leatherworking,217270,1,1,4304:6;8167:8;8343:1
+446183,Paranoia Mantle,Leatherworking,220747,1,1,221021:10;220688:1;15423:8;8170:4
+446185,Shrieking Spaulders,Leatherworking,220742,1,1,221021:10;220688:1;15416:8;8170:8
+446186,Cacophonous Chain Shoulderguards,Leatherworking,220743,1,1,221021:10;220688:1;15416:4;8170:10
+446189,Shoulderpads of Obsession,Leatherworking,220748,1,1,221021:10;220688:1;7080:1;8170:12
+446190,Wailing Chain Mantle,Leatherworking,220744,1,1,221021:10;220688:1;15412:8;8170:8
+446192,Membrane of Dark Neurosis,Leatherworking,220745,1,1,221021:10;220688:1;15407:2;8170:6
+451706,Screaming Chain Pauldrons,Leatherworking,220741,1,1,221021:10;220688:1;15412:5;8170:10
+461645,Honed Blue Dragonscale Shoulders,Leatherworking,227873,1,1,8170:28;15415:30;12810:2;15407:1;14341:1
+461649,Living Green Dragonscale Leggings,Leatherworking,227877,1,1,8170:20;15412:25;14341:1
+461653,Brilliant Chromatic Cloak,Leatherworking,227869,1,1,8170:30;12607:12;15416:30;15414:30;15407:5;14341:8
+461655,Hardened Black Dragonscale Breastplate,Leatherworking,227851,1,1,8170:40;15416:60;15407:1;14341:2
+461657,Hardened Black Dragonscale Leggings,Leatherworking,227852,1,1,8170:40;15416:60;12810:4;15407:1;14341:2
+461659,Hardened Black Dragonscale Shoulders,Leatherworking,227853,1,1,8170:44;15416:45;12810:2;15407:1;14341:1
+461661,Masterwork Volcanic Breastplate,Leatherworking,227868,1,1,8170:8;7078:1;7076:1;14341:1
+461663,Masterwork Volcanic Shoulders,Leatherworking,227866,1,1,8170:10;7078:1;7076:1;14341:2
+461665,Masterwork Volcanic Leggings,Leatherworking,227867,1,1,8170:6;7078:1;7075:1;14341:1
+461673,Honed Blue Dragonscale Breastplate,Leatherworking,227875,1,1,8170:28;15415:30;15407:1;14341:1
+461677,Living Green Dragonscale Gauntlets,Leatherworking,227878,1,1,8170:20;15412:25;14341:1
+461690,Mastercrafted Shifting Cloak,Leatherworking,227854,1,1,8170:30;7082:12;12753:4;12809:8;15407:4;14341:8
+461692,Synthetic Gordok Ogre Suit,Tailoring,227855,1,1,8170:4;14048:2;18240:1;14341:1
+461706,Swift Flight Vambraces,Leatherworking,227883,1,1,8170:12;18512:8;15420:60;15407:4;14341:4
+461720,Living Green Dragonscale Breastplate,Leatherworking,227879,1,1,8170:20;15412:25;14341:2
+461722,Devilcore Gauntlets,Leatherworking,227848,1,1,8170:30;15417:8;14341:1;7078:8
+461724,Devilcore Leggings,Leatherworking,227847,1,1,8170:30;15417:20;15407:1;14341:1;7078:10
+461754,Girdle of Arcane Insight,Leatherworking,227882,1,1,8170:12;12804:12;15407:2;14341:4
+462227,Honed Blue Dragonscale Leggings,Leatherworking,227874,1,1,8170:28;15415:36;15407:2;14341:2
+470349,Dense Runecloth Bandage,First Aid,232433,1,1,14530:2
+1213513,Glowing Chitin Armor Kit,Leatherworking,233802,1,1,234007:5;14342:3;18251:1
+1213519,Sharpened Chitin Armor Kit,Leatherworking,233803,1,1,234007:5;15407:3;18251:1
+1213521,Razorbramble Cowl,Leatherworking,233808,1,1,234007:15;12810:8;234009:8;15407:8
+1213523,Razorbramble Shoulderpads,Leatherworking,233804,1,1,234007:15;12810:8;234009:8;15407:8
+1213525,Razorbramble Leathers,Leatherworking,233813,1,1,234007:22;12810:12;234009:12;15407:12
+1213638,Smelt Obsidian-Infused Thorium Bar,Mining,234003,1,1,12655:2;22203:2
+1213717,Sandstalker Bracers,Leatherworking,234294,1,1,20501:2;20498:20;18512:4;19726:4
+1213720,Sandstalker Gauntlets,Leatherworking,234296,1,1,20501:4;20498:30;18512:4;15407:2;19726:6
+1213723,Sandstalker Breastplate,Leatherworking,234298,1,1,20501:5;20498:40;18512:4;15407:4;19726:8
+1213726,Spitfire Bracers,Leatherworking,234300,1,1,20500:2;20498:20;7078:2;19726:4
+1213728,Spitfire Gauntlets,Leatherworking,234302,1,1,20500:3;20498:30;7078:2;15407:2;19726:6
+1213731,Spitfire Breastplate,Leatherworking,234304,1,1,20500:4;20498:40;7078:2;15407:4;19726:8
+1213734,Bramblewood Belt,Leatherworking,234306,1,1,12810:6;12803:4;15407:2;19726:4
+1213736,Bramblewood Boots,Leatherworking,234308,1,1,12810:6;18512:3;12803:4;15407:4;19726:6
+1213738,Bramblewood Helm,Leatherworking,234310,1,1,12810:14;19726:7;12803:4;15407:4
+1213751,Dreamscale Breastplate,Leatherworking,234324,1,1,12810:12;20381:6;12803:4;15407:4;14227:6
+1214303,Dreamscale Kilt,Leatherworking,234482,1,1,12810:12;20381:6;12803:4;15407:4;14227:6
+1223774,Icy Scale Breastplate,Leatherworking,236699,1,1,236656:7;15408:24;7080:2;15407:4;14227:4
+1223776,Icy Scale Gauntlets,Leatherworking,236700,1,1,236656:5;15408:16;7080:2;15407:3;14227:4
+1223778,Icy Scale Bracers,Leatherworking,236698,1,1,236656:4;15408:16;7080:2;15407:2;14227:4
+1223780,Polar Tunic,Leatherworking,236702,1,1,236656:7;12810:16;7080:2;15407:4;14227:4
+1223782,Polar Gloves,Leatherworking,236703,1,1,236656:5;12810:12;7080:2;15407:3;14227:4
+1223784,Polar Bracers,Leatherworking,236701,1,1,236656:4;12810:12;7080:2;15407:2;14227:4
+1224615,Scarlet Infiltrator's Bandana,Leatherworking,238272,1,1,12938:1;12811:2;8170:12
+1224616,Scarlet Infiltrator's Shoulderpads,Leatherworking,238273,1,1,12811:1;8170:10
+1224617,Scarlet Infiltrator's Vest,Leatherworking,238274,1,1,12938:1;12811:1;8170:12
+1224618,Scarlet Infiltrator's Bracers,Leatherworking,238275,1,1,8170:8
+1224619,Scarlet Infiltrator's Gloves,Leatherworking,238276,1,1,12811:1;8170:10
+1224620,Scarlet Infiltrator's Belt,Leatherworking,238277,1,1,12811:1;8170:10
+1224621,Scarlet Infiltrator's Trousers,Leatherworking,238278,1,1,12938:1;12811:1;8170:12
+1224622,Scarlet Infiltrator's Shoes,Leatherworking,238279,1,1,12811:1;8170:10
+1224623,Scarlet Huntsman's Coif,Leatherworking,238280,1,1,12938:1;12811:2;15408:12
+1224624,Scarlet Huntsman's Pauldrons,Leatherworking,238281,1,1,12811:1;15408:10
+1224625,Scarlet Huntsman's Chain,Leatherworking,238282,1,1,12938:1;12811:1;15408:12
+1224626,Scarlet Huntsman's Wristguards,Leatherworking,238283,1,1,15408:8
+1224627,Scarlet Huntsman's Handguards,Leatherworking,238284,1,1,12811:1;15408:10
+1224628,Scarlet Huntsman's Clasp,Leatherworking,238285,1,1,12811:1;15408:10
+1224629,Scarlet Huntsman's Legguards,Leatherworking,238286,1,1,12938:1;12811:1;15408:12
+1224630,Scarlet Huntsman's Boots,Leatherworking,238287,1,1,12811:1;15408:10
+1226689,Scarlet Quiver,Leatherworking,238925,1,1,12811:1;8170:24;15407:2
+1226690,Scarlet Ammo Pouch,Leatherworking,238926,1,1,12811:1;15408:24;15407:2
+1229432,Camp Tent,Leatherworking,279978,1,1,2318:5
+1229705,Incense Candle,Herbalism,279962,1,1,2447:1;765:1
+1230117,First Aid Kit,First Aid,279968,1,1,1251:3;159:1
+1230161,Lodestone,Mining,279960,1,1,2835:1;2840:1
+1244431,Minor Healing Potion,First Aid,118,1,1,3371:1;2678:1;2447:1
+1244432,Lesser Healing Potion,First Aid,858,1,1,3371:1;2678:2;2450:1
+1244433,Healing Potion,First Aid,929,1,1,3372:1;2692:1;2453:1
+1244434,Greater Healing Potion,First Aid,1710,1,1,3372:1;2692:3;3357:1
+1244435,Superior Healing Potion,First Aid,3928,1,1,8925:1;3713:1;8838:1
+1244436,Major Healing Potion,First Aid,13446,1,1,8925:1;3713:3;13464:1
+1249637,Smelt Azerothium,Mining,249726,1,1,249426:2;3857:1
+1254965,Forceful Rugged Armor Kit,Leatherworking,252488,1,1,15564:1;11176:2;9206:2;249429:1;248824:1
+1254966,Mystic Rugged Armor Kit,Leatherworking,252487,1,1,15564:1;11176:2;13444:2;249429:1;248824:1
+1254967,Pristine Scorpid Leggings,Leatherworking,252606,1,1,8170:20;15408:40;12810:12;15407:4;249429:10;14341:2;248825:20
+1254968,Black Dragonscale Helm,Leatherworking,252605,1,1,8170:20;15416:40;12810:12;15407:4;249429:10;14341:2;248825:20
+1254969,Blue Dragonscale Helm,Leatherworking,252604,1,1,8170:20;15415:40;12810:12;15407:6;249429:10;14341:2;248825:20
+1254970,Red Dragonscale Leggings,Leatherworking,252603,1,1,8170:20;15414:40;12810:12;15407:4;249429:10;14341:2;248825:20
+1254971,Charged Scorpid Boots,Leatherworking,252602,1,1,8170:12;15408:14;14341:1;7069:2
+1254972,Supple Scorpid Sabatons,Leatherworking,252601,1,1,8170:20;15408:10;14341:1
+1254973,Charged Scorpid Leggings,Leatherworking,252600,1,1,8170:12;15408:14;14341:1;7069:2
+1254974,Supple Scorpid Vest,Leatherworking,252599,1,1,8170:20;15408:10;14341:1
+1254975,Charged Scorpid Vest,Leatherworking,252598,1,1,8170:6;15408:12;14341:1;7069:2
+1254976,Supple Scorpid Helm,Leatherworking,252597,1,1,8170:11;15408:10;14341:1
+1254977,Charged Scorpid Gauntlets,Leatherworking,252596,1,1,8170:4;15408:8;14341:1;7069:2
+1254978,Supple Scorpid Belt,Leatherworking,252595,1,1,8170:9;15408:6;14341:1
+1254979,Heavy Scorpid Boots,Leatherworking,252594,1,1,8170:6;15408:8;14341:1
+1254980,Charged Scorpid Bracers,Leatherworking,252593,1,1,8170:2;15408:4;14341:1;7069:2
+1254981,Supple Scorpid Shoulders,Leatherworking,252592,1,1,8170:9;15408:6;14341:1
+1254982,Mender's Mail Belt,Leatherworking,252591,1,1,8170:12;8172:4;249428:10;8343:2;5500:8;249427:5
+1254983,Skirmisher's Mail Belt,Leatherworking,252590,1,1,8170:12;8172:4;249428:10;8343:2;3864:8;249427:5
+1254984,Skycaller's Mail Belt,Leatherworking,252589,1,1,8170:12;8172:4;249428:10;8343:2;7070:8;249427:5
+1254985,Stalker's Mail Belt,Leatherworking,252588,1,1,8170:12;8172:4;249428:10;8343:2;7069:8;249427:5
+1254986,Mender's Mail Gauntlets,Leatherworking,252587,1,1,4304:16;8172:2;5500:4
+1254987,Skirmisher's Mail Gauntlets,Leatherworking,252586,1,1,4304:16;8172:2;3864:4
+1254988,Skycaller's Mail Gauntlets,Leatherworking,252585,1,1,4304:16;8172:2;7070:4
+1254989,Stalker's Mail Gauntlets,Leatherworking,252584,1,1,4304:16;8172:2;7069:4
+1254990,Charged Scorpid Shoulders,Leatherworking,252583,1,1,8170:4;15408:8;14341:1;7069:2
+1254991,Supple Scorpid Bracers,Leatherworking,252582,1,1,8170:7;15408:2;14341:1
+1254992,Charged Scorpid Helm,Leatherworking,252581,1,1,8170:4;15408:6;14341:1;7069:2
+1254993,Supple Scorpid Leggings,Leatherworking,252580,1,1,8170:9;15408:4;14341:1
+1254994,Mender's Mail Sabatons,Leatherworking,252579,1,1,4304:16;8172:2;249428:8;8343:2;5500:6;249427:4
+1254995,Skirmisher's Mail Sabatons,Leatherworking,252578,1,1,4304:16;8172:2;249428:8;8343:2;3864:6;249427:4
+1254996,Skycaller's Mail Sabatons,Leatherworking,252577,1,1,4304:16;8172:2;249428:8;8343:2;7070:6;249427:4
+1254997,Stalker's Mail Sabatons,Leatherworking,252576,1,1,4304:16;8172:2;249428:8;8343:2;7069:6;249427:4
+1254998,Charged Scorpid Belt,Leatherworking,252575,1,1,8170:6;15408:6;14341:1
+1254999,Supple Scorpid Boots,Leatherworking,252574,1,1,8170:12;15408:4;14341:1
+1255000,Mender's Mail Bracers,Leatherworking,252573,1,1,4304:12;4236:4;249428:6;8343:2;5500:4;249427:3
+1255001,Skirmisher's Mail Bracers,Leatherworking,252572,1,1,4304:12;4236:4;249428:6;8343:2;3864:4;249427:3
+1255002,Skycaller's Mail Bracers,Leatherworking,252571,1,1,4304:12;4236:4;249428:6;8343:2;7070:4;249427:3
+1255003,Stalker's Mail Bracers,Leatherworking,252570,1,1,4304:12;4236:4;249428:6;8343:2;7069:4;249427:3
+1255004,Mender's Mail Shoulders,Leatherworking,252569,1,1,4304:10;4236:3;249428:4;4291:2;5500:3;249427:2
+1255005,Skirmisher's Mail Shoulders,Leatherworking,252568,1,1,4304:10;4236:3;249428:4;4291:2;3864:3;249427:2
+1255006,Skycaller's Mail Shoulders,Leatherworking,252567,1,1,4304:10;4236:3;249428:4;4291:2;7070:3;249427:2
+1255007,Stalker's Mail Shoulders,Leatherworking,252566,1,1,4304:10;4236:3;249428:4;4291:2;7069:3;249427:2
+1255008,Mender's Mail Boots,Leatherworking,252565,1,1,4234:8;4233:2;5500:2
+1255009,Skirmisher's Mail Boots,Leatherworking,252564,1,1,4234:8;4233:2;3864:2
+1255010,Skycaller's Mail Boots,Leatherworking,252563,1,1,4234:8;4233:2;7070:2
+1255011,Stalker's Mail Boots,Leatherworking,252562,1,1,4234:8;4233:2;7069:2
+1255012,Ironfeather Leggings,Leatherworking,252486,1,1,8170:20;15420:120;1529:4;15407:2;14341:4;249429:10;248825:20
+1255013,Warbear Helm,Leatherworking,252485,1,1,8170:20;15419:20;14341:4;15407:2;249429:10;248825:20
+1255014,Timbermaw Tunic,Leatherworking,252484,1,1,12810:6;12804:20;12803:20;249429:10;15407:4;14341:10;248825:20
+1255015,Dawn Armor,Leatherworking,252483,1,1,12810:6;12809:10;7080:20;249429:10;15407:4;14341:10;248825:20
+1255016,Living Crown,Leatherworking,252561,1,1,8170:20;12803:20;7080:20;249429:10;15407:4;14341:10;248825:20
+1255017,Blue Suede Hat,Leatherworking,252482,1,1,8170:16;14341:1;6260:4
+1255018,Tooled Leather Pants,Leatherworking,252560,1,1,8170:18;14341:1;6261:1;15407:1
+1255019,Blue Suede Bracers,Leatherworking,252559,1,1,8170:10;14341:1;6260:1
+1255020,Tooled Leather Epaulets,Leatherworking,252558,1,1,8170:12;14341:1;6261:1;15407:1
+1255021,Blue Suede Belt,Leatherworking,252481,1,1,8170:14;14341:1;6260:2
+1255022,Tooled Leather Bracers,Leatherworking,252557,1,1,8170:10;14341:1;6261:1
+1255023,Wicked Leather Shoulders,Leatherworking,252556,1,1,8170:12;14341:1;2325:1;15407:1
+1255024,Blue Suede Armor,Leatherworking,252480,1,1,8170:14;15407:2;14341:2;6260:4;15415:6
+1255025,Tooled Leather Crown,Leatherworking,252555,1,1,8170:14;14341:1;6261:1
+1255026,Blue Suede Shoulders,Leatherworking,252554,1,1,8170:10;14341:1;6260:2
+1255027,Tooled Leather Gauntlets,Leatherworking,252553,1,1,8170:10;14341:1;6261:1
+1255028,Wicked Leather Boots,Leatherworking,252479,1,1,8170:10;14341:1;2325:1
+1255029,Blue Suede Pants,Leatherworking,252478,1,1,8170:14;14341:1;6260:3;15407:1
+1255030,Tooled Leather Armor,Leatherworking,252552,1,1,8170:16;14341:1;6261:3;15407:2;13423:6
+1255031,Mender's Leather Waistguard,Leatherworking,252477,1,1,8170:12;8172:4;249428:10;8343:2;5500:8;249427:5
+1255032,Skycaller's Leather Waistguard,Leatherworking,252476,1,1,8170:12;8172:4;249428:10;8343:2;7070:8;249427:5
+1255033,Warden's Leather Waistguard,Leatherworking,252475,1,1,8170:12;8172:4;249428:10;8343:2;7067:8;249427:5
+1255034,Skulker's Leather Waistguard,Leatherworking,252474,1,1,8170:12;8172:4;249428:10;8343:2;3182:8;249427:5
+1255035,Prowler's Leather Waistguard,Leatherworking,252473,1,1,8170:12;8172:4;249428:10;8343:2;1529:8;249427:5
+1255036,Mender's Leather Gauntlets,Leatherworking,252551,1,1,4304:16;8172:2;5500:4
+1255037,Skycaller's Leather Gauntlets,Leatherworking,252550,1,1,4304:16;8172:2;7070:4
+1255038,Warden's Leather Gauntlets,Leatherworking,252549,1,1,4304:16;8172:2;7067:4
+1255039,Skulker's Leather Gauntlets,Leatherworking,252548,1,1,4304:16;8172:2;3182:4
+1255040,Prowler's Leather Gauntlets,Leatherworking,252547,1,1,4304:16;8172:2;1529:4
+1255041,Blue Suede Gloves,Leatherworking,252546,1,1,8170:8;14341:1;6260:1
+1255042,Tooled Leather Boots,Leatherworking,252545,1,1,8170:8;14341:1;6261:1
+1255043,Mender's Leather Boots,Leatherworking,252472,1,1,4304:16;8172:2;249428:8;8343:2;5500:6;249427:4
+1255044,Skycaller's Leather Boots,Leatherworking,252471,1,1,4304:16;8172:2;249428:8;8343:2;7070:6;249427:4
+1255045,Warden's Leather Boots,Leatherworking,252470,1,1,4304:16;8172:2;249428:8;8343:2;7067:6;249427:4
+1255046,Skulker's Leather Boots,Leatherworking,252469,1,1,4304:16;8172:2;249428:8;8343:2;3182:6;249427:4
+1255047,Prowler's Leather Boots,Leatherworking,252468,1,1,4304:16;8172:2;249428:8;8343:2;1529:6;249427:4
+1255048,Blue Suede Shoes,Leatherworking,252467,1,1,8170:8;14341:1;6260:1
+1255049,Tooled Leather Belt,Leatherworking,252544,1,1,8170:8;14341:1;6261:1
+1255050,Mender's Leather Bracers,Leatherworking,252543,1,1,4304:12;4236:4;249428:6;8343:2;5500:4;249427:3
+1255051,Skycaller's Leather Bracers,Leatherworking,252542,1,1,4304:12;4236:4;249428:6;8343:2;7070:4;249427:3
+1255052,Warden's Leather Bracers,Leatherworking,252541,1,1,4304:12;4236:4;249428:6;8343:2;7067:4;249427:3
+1255053,Skulker's Leather Bracers,Leatherworking,252540,1,1,4304:12;4236:4;249428:6;8343:2;3182:4;249427:3
+1255054,Prowler's Leather Bracers,Leatherworking,252539,1,1,4304:12;4236:4;249428:6;8343:2;1529:4;249427:3
+1255055,Mender's Leather Shoulders,Leatherworking,252538,1,1,4304:10;4236:3;249428:4;4291:2;5500:3;249427:2
+1255056,Skycaller's Leather Shoulders,Leatherworking,252537,1,1,4304:10;4236:3;249428:4;4291:2;7070:3;249427:2
+1255057,Warden's Leather Shoulders,Leatherworking,252536,1,1,4304:10;4236:3;249428:4;4291:2;7067:3;249427:2
+1255058,Skulker's Leather Shoulders,Leatherworking,252535,1,1,4304:10;4236:3;249428:4;4291:2;3182:3;249427:2
+1255059,Prowler's Leather Shoulders,Leatherworking,252534,1,1,4304:10;4236:3;249428:4;4291:2;1529:3;249427:2
+1255060,Mender's Leather Shoes,Leatherworking,252533,1,1,4234:8;4233:2;5500:2
+1255061,Skycaller's Leather Shoes,Leatherworking,252532,1,1,4234:8;4233:2;7070:2
+1255062,Warden's Leather Shoes,Leatherworking,252466,1,1,4234:8;4233:2;7067:2
+1255063,Skulker's Leather Shoes,Leatherworking,252531,1,1,4234:8;4233:2;3182:2
+1255064,Prowler's Leather Shoes,Leatherworking,252465,1,1,4234:8;4233:2;1529:2
+1255065,Mender's Leather Gloves,Leatherworking,252530,1,1,4234:16;4236:2;249428:2;4291:2;5500:2;249427:1
+1255066,Skycaller's Leather Gloves,Leatherworking,252529,1,1,4234:16;4236:2;249428:2;4291:2;7070:2;249427:1
+1255067,Skirmisher's Leather Gloves,Leatherworking,252528,1,1,4234:16;4236:2;249428:2;4291:2;3864:2;249427:1
+1255068,Warden's Leather Gloves,Leatherworking,252527,1,1,4234:16;4236:2;249428:2;4291:2;7067:2;249427:1
+1255069,Stalker's Leather Gloves,Leatherworking,252526,1,1,4234:16;4236:2;249428:2;4291:2;7069:2;249427:1
+1255070,Skulker's Leather Gloves,Leatherworking,252525,1,1,4234:16;4236:2;249428:2;4291:2;3182:2;249427:1
+1255071,Prowler's Leather Gloves,Leatherworking,252524,1,1,4234:16;4236:2;249428:2;4291:2;1529:2;249427:1
+1255073,Forceful Thick Armor Kit,Leatherworking,252463,1,1,8173:1;11137:2;3391:2
+1255074,Mystic Thick Armor Kit,Leatherworking,252462,1,1,8173:1;11137:2;3827:2
+1255075,Mender's Leather Belt,Leatherworking,252523,1,1,4234:8;4233:2;5500:1
+1255076,Skycaller's Leather Belt,Leatherworking,252522,1,1,4234:8;4233:2;7070:1
+1255077,Skirmisher's Leather Belt,Leatherworking,252461,1,1,4234:8;4233:2;3864:1
+1255078,Warden's Leather Belt,Leatherworking,252460,1,1,4234:8;4233:2;7067:1
+1255079,Stalker's Leather Belt,Leatherworking,252521,1,1,4234:8;4233:2;7069:1
+1255080,Skulker's Leather Belt,Leatherworking,252520,1,1,4234:8;4233:2;3182:1
+1255081,Prowler's Leather Belt,Leatherworking,252459,1,1,4234:8;4233:2;1529:1
+1255082,Wisdom's Leather Leggings,Leatherworking,252519,1,1,2319:12;4233:4;249427:8;2321:3;5498:8
+1255083,Stormrider's Leather Kilt,Leatherworking,252518,1,1,2319:12;4233:4;249427:8;2321:3;249409:8
+1255084,Totemic Leather Leggings,Leatherworking,252458,1,1,2319:12;4233:4;249427:8;2321:3;249410:8
+1255085,Defender's Leather Kilt,Leatherworking,252457,1,1,2319:12;4233:4;249427:8;2321:3;2458:8
+1255086,Trapper's Leather Legguards,Leatherworking,252517,1,1,2319:12;4233:4;249427:8;2321:3;6470:8
+1255087,Brawler's Leather Legguards,Leatherworking,252516,1,1,2319:12;4233:4;249427:8;2321:3;1210:8
+1255088,Wisdom's Leather Helm,Leatherworking,252515,1,1,2319:12;4233:2;5498:3
+1255089,Stormrider's Leather Helm,Leatherworking,252514,1,1,2319:12;4233:2;249409:3
+1255090,Totemic Leather Helm,Leatherworking,252456,1,1,2319:12;4233:2;249410:3
+1255091,Defender's Leather Helm,Leatherworking,252455,1,1,2319:12;4233:2;2458:3
+1255092,Trapper's Leather Helm,Leatherworking,252513,1,1,2319:12;4233:2;6470:3
+1255093,Brawler's Leather Helm,Leatherworking,252512,1,1,2319:12;4233:2;1210:3
+1255095,Forceful Heavy Armor Kit,Leatherworking,252453,1,1,4265:1;11083:2;6662:2
+1255096,Mystic Heavy Armor Kit,Leatherworking,252452,1,1,4265:1;11083:2;3385:2
+1255097,Wisdom's Leather Tunic,Leatherworking,252511,1,1,2319:10;4233:3;249427:6;2321:3;5498:6
+1255098,Stormrider's Leather Tunic,Leatherworking,252510,1,1,2319:10;4233:3;249427:6;2321:3;249409:6
+1255099,Totemic Leather Tunic,Leatherworking,252451,1,1,2319:10;4233:3;249427:6;2321:3;249410:6
+1255100,Defender's Leather Tunic,Leatherworking,252450,1,1,2319:10;4233:3;249427:6;2321:3;2458:6
+1255101,Trapper's Leather Tunic,Leatherworking,252509,1,1,2319:10;4233:3;249427:6;2321:3;6470:6
+1255102,Brawler's Leather Tunic,Leatherworking,252508,1,1,2319:10;4233:3;249427:6;2321:3;1210:6
+1255103,Hillman's Leather Boots,Leatherworking,252449,1,1,4233:1;2319:6;2321:1
+1255104,Wisdom's Leather Hood,Leatherworking,252507,1,1,2319:8;4233:2;249427:4;2321:2;5498:4
+1255105,Stormrider's Leather Hood,Leatherworking,252506,1,1,2319:8;4233:2;249427:4;2321:2;249409:4
+1255106,Totemic Leather Hood,Leatherworking,252448,1,1,2319:8;4233:2;249427:4;2321:2;249410:4
+1255107,Defender's Leather Hood,Leatherworking,252447,1,1,2319:8;4233:2;249427:4;2321:2;2458:4
+1255108,Trapper's Leather Hood,Leatherworking,252505,1,1,2319:8;4233:2;249427:4;2321:2;6470:4
+1255109,Brawler's Leather Hood,Leatherworking,252504,1,1,2319:8;4233:2;249427:4;2321:2;1210:4
+1255110,Wisdom's Leather Pants,Leatherworking,252503,1,1,2319:8;4231:4;5498:2
+1255111,Stormrider's Leather Pants,Leatherworking,252502,1,1,2319:8;4231:4;249409:2
+1255112,Totemic Leather Pants,Leatherworking,252446,1,1,2319:8;4231:4;249410:2
+1255113,Defender's Leather Pants,Leatherworking,252445,1,1,2319:8;4231:4;2458:2
+1255114,Trapper's Leather Pants,Leatherworking,252501,1,1,2319:8;4231:4;6470:2
+1255115,Brawler's Leather Pants,Leatherworking,252500,1,1,2319:8;4231:4;1210:2
+1255116,Wisdom's Leather Boots,Leatherworking,252444,1,1,2318:14;4231:4;249427:3;2321:1;5498:3
+1255117,Stormrider's Leather Boots,Leatherworking,252443,1,1,2318:14;4231:4;249427:3;2321:1;249409:3
+1255118,Totemic Leather Boots,Leatherworking,252442,1,1,2318:14;4231:4;249427:3;2321:1;249410:3
+1255119,Defender's Leather Boots,Leatherworking,252441,1,1,2318:14;4231:4;249427:3;2321:1;2458:3
+1255120,Trapper's Leather Boots,Leatherworking,252440,1,1,2318:14;4231:4;249427:3;2321:1;6470:3
+1255121,Brawler's Leather Boots,Leatherworking,252439,1,1,2318:14;4231:4;249427:3;2321:1;1210:3
+1255123,Forceful Medium Armor Kit,Leatherworking,252437,1,1,2313:1;10940:2;2454:2
+1255124,Mystic Medium Armor Kit,Leatherworking,252436,1,1,2313:1;10940:2;2455:2
+1255125,Wisdom's Leather Gloves,Leatherworking,252499,1,1,2318:12;4231:3;249427:2;2321:1;5498:2
+1255126,Stormrider's Leather Gloves,Leatherworking,252498,1,1,2318:12;4231:3;249427:2;2321:1;249409:2
+1255127,Totemic Leather Gloves,Leatherworking,252497,1,1,2318:12;4231:3;249427:2;2321:1;249410:2
+1255128,Defender's Leather Gloves,Leatherworking,252496,1,1,2318:12;4231:3;249427:2;2321:1;2458:2
+1255129,Trapper's Leather Gloves,Leatherworking,252495,1,1,2318:12;4231:3;249427:2;2321:1;6470:2
+1255130,Brawler's Leather Gloves,Leatherworking,252494,1,1,2318:12;4231:3;249427:2;2321:1;1210:2
+1255131,Wisdom's Leather Armor,Leatherworking,252493,1,1,2318:16;4231:2;5498:1
+1255132,Stormrider's Leather Armor,Leatherworking,252492,1,1,2318:16;4231:2;249409:1
+1255133,Totemic Leather Armor,Leatherworking,252435,1,1,2318:16;4231:2;249410:1
+1255134,Defender's Leather Armor,Leatherworking,252434,1,1,2318:16;4231:2;2458:1
+1255135,Trapper's Leather Armor,Leatherworking,252491,1,1,2318:16;4231:2;6470:1
+1255136,Brawler's Leather Armor,Leatherworking,252490,1,1,2318:16;4231:2;1210:1
+1255137,Wisdom's Leather Belt,Leatherworking,252433,1,1,2318:10;4231:2;249427:2;2320:1;5498:1
+1255138,Stormrider's Leather Belt,Leatherworking,252432,1,1,2318:10;4231:2;249427:2;2320:1;249409:1
+1255139,Totemic Leather Belt,Leatherworking,252431,1,1,2318:10;4231:2;249427:2;2320:1;249410:1
+1255140,Defender's Leather Belt,Leatherworking,252430,1,1,2318:10;4231:2;249427:2;2320:1;2458:1
+1255141,Trapper's Leather Belt,Leatherworking,252429,1,1,2318:10;4231:2;249427:2;2320:1;6470:1
+1255142,Brawler's Leather Belt,Leatherworking,252428,1,1,2318:10;4231:2;249427:2;2320:1;1210:1
+1255143,Moonglow Boots,Leatherworking,252427,1,1,2318:12;4231:2;5498:1
+1255144,Murloc Scale Shoes,Leatherworking,252426,1,1,2318:12;4231:2;5784:4
+1255145,Dark Leather Boots,Leatherworking,252425,1,1,2318:24;4231:2;4340:1
+1255146,Black Whelp Slippers,Leatherworking,252424,1,1,2318:12;4231:2;7286:2
+1259341,Potent Anti-Venom,First Aid,255715,3,3,255645:1
+1259342,Simple Poultice,First Aid,255716,3,3,3174:1;2678:1;2723:1
+1259343,Clever Poultice,First Aid,255717,3,3,1468:1;3713:1;2686:1
+1259344,Superior Poultice,First Aid,255718,3,3,7070:1;2692:1;2596:1
+1259345,Powerful Poultice,First Aid,255719,3,3,7080:1;2692:1;2594:1
+1259347,Woolen Tourniquet,First Aid,255720,1,1,2592:2;2321:2
+1259348,Leather Tourniquet,First Aid,255721,1,1,4304:2;4291:2
+1259349,Surgical Tourniquet,First Aid,255722,1,1,8170:2;14047:2;8343:2
+1262975,Rock Garden,Mining,279948,1,1,2838:2;2772:1;2842:1
+1262980,Greenhouse,Herbalism,279964,1,1,4470:2;8836:1;8831:1
+1262996,Toxin Study,First Aid,279940,1,1,6452:1;8544:2;4470:2
+1263001,Plague Doctor's Laboratory,First Aid,279951,1,1,4470:2;6453:2;14530:5
+1263031,Tanning Rack,Leatherworking,279941,1,1,2319:5;2321:3;4470:2
+1263070,Seed Hybridizer,Herbalism,279947,1,1,13465:4;8925:1;14047:2
+1263071,Molten Foundry,Mining,279952,1,1,12359:5;12365:2;6037:1
+1263079,Sewing Machine,Leatherworking,279945,1,1,273130:1;8170:5;14341:1
+1292920,Grovekeeper Trousers,Leatherworking,273884,1,1,274030:5;15407:4;248825:24;14341:8
+1292921,Grovekeeper Grips,Leatherworking,273885,1,1,274030:3;15407:2;248825:18;14341:8
+1292923,Grovekeeper Shoulderpads,Leatherworking,273886,1,1,274030:3;15407:2;248825:18;14341:8
+1292924,Grovekeeper Stompers,Leatherworking,273887,1,1,274030:3;15407:2;248825:18;14341:8
+1292925,Grovekeeper Kilt,Leatherworking,273888,1,1,274030:5;15407:4;248825:24;14341:8
+1292926,Grovekeeper Mitts,Leatherworking,273889,1,1,274030:3;15407:2;248825:18;14341:8
+1292927,Grovekeeper Mantle,Leatherworking,273890,1,1,274030:3;15407:2;248825:18;14341:8
+1292928,Grovekeeper Sandals,Leatherworking,273891,1,1,274030:3;15407:2;248825:18;14341:8
+1292929,Grovekeeper Legguards,Leatherworking,273892,1,1,274030:5;15407:4;248825:24;14341:8
+1292930,Grovekeeper Handguards,Leatherworking,273893,1,1,274030:3;15407:2;248825:18;14341:8
+1292931,Grovekeeper Pauldrons,Leatherworking,273894,1,1,274030:3;15407:2;248825:18;14341:8
+1292932,Grovekeeper Boots,Leatherworking,273895,1,1,274030:3;15407:2;248825:18;14341:8
+1292933,Grovekeeper Leggings,Leatherworking,273896,1,1,274030:5;15407:4;248825:24;14341:8
+1292934,Grovekeeper Gauntlets,Leatherworking,273897,1,1,274030:3;15407:2;248825:18;14341:8
+1292935,Grovekeeper Spaulders,Leatherworking,273898,1,1,274030:3;15407:2;248825:18;14341:8
+1292936,Grovekeeper Treads,Leatherworking,273899,1,1,274030:3;15407:2;248825:18;14341:8
+1292937,Wildstalker's Legguards,Leatherworking,273900,1,1,274030:5;15407:4;248825:24;14341:8
+1292938,Wildstalker's Gauntlets,Leatherworking,273901,1,1,274030:3;15407:2;248825:18;14341:8
+1292939,Wildstalker's Spaulders,Leatherworking,273902,1,1,274030:3;15407:2;248825:18;14341:8
+1292940,Wildstalker's Greaves,Leatherworking,273903,1,1,274030:3;15407:2;248825:18;14341:8
+1292965,Grimstitch Pants,Leatherworking,273928,1,1,274030:5;15407:4;248825:24;14341:8
+1292966,Grimstitch Gloves,Leatherworking,273929,1,1,274030:3;15407:2;248825:18;14341:8
+1292967,Grimstitch Spaulders,Leatherworking,273930,1,1,274030:3;15407:2;248825:18;14341:8
+1292968,Grimstitch Boots,Leatherworking,273931,1,1,274030:3;15407:2;248825:18;14341:8
+1292969,Spiritcaller Leggings,Leatherworking,273932,1,1,274030:5;15407:4;248825:24;14341:8
+1292970,Spiritcaller Grips,Leatherworking,273933,1,1,274030:3;15407:2;248825:18;14341:8
+1292971,Spiritcaller Spaulders,Leatherworking,273934,1,1,274030:3;15407:2;248825:18;14341:8
+1292972,Spiritcaller Treads,Leatherworking,273935,1,1,274030:3;15407:2;248825:18;14341:8
+1292973,Spiritcaller Pants,Leatherworking,273936,1,1,274030:5;15407:4;248825:24;14341:8
+1292974,Spiritcaller Gauntlets,Leatherworking,273937,1,1,274030:3;15407:2;248825:18;14341:8
+1292975,Spiritcaller Epaulets,Leatherworking,273938,1,1,274030:3;15407:2;248825:18;14341:8
+1292976,Spiritcaller Greaves,Leatherworking,273939,1,1,274030:3;15407:2;248825:18;14341:8
+1294289,Centaur Hoofwarmers,Leatherworking,274490,1,1,4304:12;8343:2
+1297126,Bileblister Claws,Leatherworking,275610,1,1,8170:12;12810:3;7082:3;14341:6
+1297127,Bileblister Girdle,Leatherworking,275611,1,1,8170:18;12810:3;7082:3;14341:6
+1297128,Bileblister Boots,Leatherworking,275612,1,1,8170:15;12810:3;7082:3;14341:6
+1297129,Hivethrasher's Claws,Leatherworking,275613,1,1,8170:12;12810:3;7076:3;14341:6
+1297130,Hivethrasher's Girdle,Leatherworking,275614,1,1,8170:18;12810:3;7076:3;14341:6
+1297131,Hivethrasher's Boots,Leatherworking,275615,1,1,8170:15;12810:3;7076:3;14341:6
+1297132,Scalegut Clenchers,Leatherworking,275616,1,1,15408:5;12810:3;7078:3;14341:6
+1297133,Scalegut Belt,Leatherworking,275617,1,1,15408:7;12810:3;7078:3;14341:6
+1297134,Scalegut Treaders,Leatherworking,275618,1,1,15408:6;12810:3;7078:3;14341:6
+1297135,Broodwatcher's Clenchers,Leatherworking,275619,1,1,15408:5;12810:3;7080:3;14341:6
+1297136,Broodwatcher's Belt,Leatherworking,275620,1,1,15408:7;12810:3;7080:3;14341:6
+1297137,Broodwatcher's Treaders,Leatherworking,275621,1,1,15408:6;12810:3;7080:3;14341:6
+1299914,Spiritcaller Kilt,Leatherworking,276538,1,1,274030:5;15407:4;248825:24;14341:8
+1299915,Spiritcaller Gloves,Leatherworking,276539,1,1,274030:3;15407:2;248825:18;14341:8
+1299916,Spiritcaller Mantle,Leatherworking,276540,1,1,274030:3;15407:2;248825:18;14341:8
+1299917,Spiritcaller Boots,Leatherworking,276541,1,1,274030:3;15407:2;248825:18;14341:8
+1301427,Cloudy Gustwoven Harness,Leatherworking,276998,1,1,2318:7;4231:1;2320:2
+1301428,Cloudy Gustwoven Bracers,Leatherworking,276999,1,1,2318:4;2320:3
+1301429,Cloudy Gustwoven Gloves,Leatherworking,277000,1,1,2318:6;2320:4
+1301430,Cloudy Gustwoven Belt,Leatherworking,277001,1,1,2318:5;2320:3
+1301431,Cloudy Gustwoven Trousers,Leatherworking,277002,1,1,2318:7;2320:2
+1301432,Cloudy Gustwoven Boots,Leatherworking,277003,1,1,2318:6;2320:3
+1301433,Cloudy Windraveled Jerkin,Leatherworking,277004,1,1,2318:7;4231:1;2320:2
+1301434,Cloudy Windraveled Armguards,Leatherworking,277005,1,1,2318:4;2320:3
+1301435,Cloudy Windraveled Mitts,Leatherworking,277006,1,1,2318:6;2320:4
+1301436,Cloudy Windraveled Strap,Leatherworking,277007,1,1,2318:5;2320:3
+1301437,Cloudy Windraveled Pants,Leatherworking,277008,1,1,2318:7;2320:2
+1301438,Cloudy Windraveled Footwraps,Leatherworking,277009,1,1,2318:6;2320:3
+1301451,Azure Gustwoven Harness,Leatherworking,277022,1,1,2318:7;4231:1;2320:2
+1301452,Azure Gustwoven Bracers,Leatherworking,277023,1,1,2318:4;2320:3
+1301453,Azure Gustwoven Gloves,Leatherworking,277024,1,1,2318:6;2320:4
+1301454,Azure Gustwoven Belt,Leatherworking,277025,1,1,2318:5;2320:3
+1301455,Azure Gustwoven Trousers,Leatherworking,277026,1,1,2318:7;2320:2
+1301456,Azure Gustwoven Boots,Leatherworking,277027,1,1,2318:6;2320:3
+1301457,Azure Windraveled Jerkin,Leatherworking,277028,1,1,2318:7;4231:1;2320:2
+1301458,Azure Windraveled Armguards,Leatherworking,277029,1,1,2318:4;2320:3
+1301459,Azure Windraveled Mitts,Leatherworking,277030,1,1,2318:6;2320:4
+1301460,Azure Windraveled Strap,Leatherworking,277031,1,1,2318:5;2320:3
+1301461,Azure Windraveled Pants,Leatherworking,277032,1,1,2318:7;2320:2
+1301462,Azure Windraveled Footwraps,Leatherworking,277033,1,1,2318:6;2320:3
+1301528,Cloudy Gustwoven Hood,Leatherworking,277042,1,1,4234:15;4236:3;8343:1;2324:8
+1301529,Cloudy Gustwoven Spaulders,Leatherworking,277043,1,1,4234:12;4236:2;8343:1;2324:6
+1301530,Cloudy Windraveled Cover,Leatherworking,277044,1,1,4234:15;4236:3;8343:1;2324:8
+1301531,Cloudy Windraveled Drapes,Leatherworking,277045,1,1,4234:12;4236:2;8343:1;2324:6
+1301536,Azure Gustwoven Hood,Leatherworking,277050,1,1,4234:15;4236:3;8343:1;6260:4
+1301537,Azure Gustwoven Spaulders,Leatherworking,277051,1,1,4234:12;4236:2;8343:1;6260:3
+1301538,Azure Windraveled Cover,Leatherworking,277052,1,1,4234:15;4236:3;8343:1;6260:4
+1301539,Azure Windraveled Drapes,Leatherworking,277053,1,1,4234:12;4236:2;8343:1;6260:3
+1302604,Light Leather Reagent Bag,Leatherworking,277715,1,1,2318:8;4231:1;2320:3
+1306126,Smelt Heavy Thorium,Mining,251291,1,1,248815:1
+1306526,Elderwild Waistcord,Leatherworking,279252,1,1,274030:2;248824:1;248825:12
+1306527,Outlaw's Collar,Leatherworking,279253,1,1,274030:3;248824:2;248825:22
+1306528,Elderwild Pants,Leatherworking,279254,1,1,274030:3;248824:2;248825:18
+1306529,Eternity Pauldrons,Leatherworking,279255,1,1,274030:2;248824:1;248825:12
+1306530,Tranquil Wristguards,Leatherworking,279256,1,1,274030:1;248824:1;248825:10
+1306531,Mourning Handguards,Leatherworking,279257,1,1,274030:2;248824:1;248825:12
+1306532,Wild Leather Armor Kit,Leatherworking,279258,1,1,248825:22;14341:3

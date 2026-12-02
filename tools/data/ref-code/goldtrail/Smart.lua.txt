@@ -1,0 +1,486 @@
+local _, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+-- Four things GoldTrail learns from your own play, each from something it has actually
+-- seen rather than from a guess:
+--   * Runs: the loot you really get per hour, blended into the guide's model a little more
+--     with every hour you farm, and priced at today's prices rather than at save time.
+--   * Routes: where the gathering spots you have looted sit against the guide's stops.
+--   * Respawns: when you last emptied each learned spot, so the waypoint can pass over a
+--     stop you cleared a few minutes ago.
+--   * Markets: a daily price and listing count per farmed item from your own AH scans.
+
+local function finite(n) return readable(n, "number") and n == n and math.abs(n) < math.huge end
+local function now() local t = call(time) return finite(t) and t or 0 end
+local function itemName(id)
+    local name = call(C_Item and C_Item.GetItemNameByID or GetItemInfo, id)
+    return readable(name, "string") and name or ("item " .. id)
+end
+local function minutes(seconds) return math.max(1, math.floor(seconds / 60 + 0.5)) end
+local function pct(ratio) return math.floor(math.abs(ratio) * 100 + 0.5) end
+
+------------------------------------------------------------------------------------------
+-- 1. Learning from your runs
+------------------------------------------------------------------------------------------
+
+-- The guide's model counts as this many hours of farming. After two hours of your own
+-- runs the blend is half yours; after eight it is 80% yours. A single lucky hour moves it
+-- a third of the way, not all the way.
+local PRIOR_HOURS = 2
+
+-- Per item: the model's typical quantity per hour, yours, and the blend of the two.
+function addon.learnedYield(guide, stats)
+    if not guide or guide.fishingPlan then return end
+    -- Without an item model (dungeon runs, for one) there is nothing to blend into, and a
+    -- single short run would replace the estimate outright. Those guides keep the older
+    -- rate blend in Progress.lua, which weighs your runs by how long they are.
+    if type(guide.yield) ~= "table" or next(guide.yield) == nil then return end
+    stats = stats or addon.personalStatistics(guide)
+    if not stats or stats.runs == 0 or (stats.seconds or 0) < 300 then return end
+    local hours = stats.seconds / 3600
+    local seen, coin, cost = {}, 0, 0
+    for _, run in ipairs(stats.list or {}) do
+        for id, count in pairs(run.items or {}) do
+            if finite(count) then seen[id] = (seen[id] or 0) + count end
+        end
+        coin = coin + (finite(run.coin) and run.coin or 0)
+        cost = cost + (finite(run.cost) and run.cost or 0)
+    end
+    local weight = hours / (hours + PRIOR_HOURS)
+    local model, rows, ids = guide.yield or {}, {}, {}
+    for id in pairs(model) do ids[id] = true end
+    for id in pairs(seen) do ids[id] = true end
+    for id in pairs(ids) do
+        local modelled = type(model[id]) == "table" and finite(model[id][2]) and model[id][2] or nil
+        local mine = (seen[id] or 0) / hours
+        -- An item the model leaves out but you really loot is measured, not guessed, so it
+        -- counts in full rather than being blended against a zero.
+        local blended = modelled and (modelled * (1 - weight) + mine * weight) or mine
+        rows[#rows + 1] = { id = id, model = modelled, mine = mine, blended = blended }
+    end
+    return { hours = hours, runs = stats.runs, weight = weight, rows = rows,
+        coinRate = coin / hours, costRate = cost / hours }
+end
+
+-- The blended rate in gold per hour at today's prices, plus the item-only figures for the
+-- model and for you, so the two can be compared on the same prices.
+function addon.learnedEstimate(guide, prices, stats)
+    local learned = addon.learnedYield(guide, stats)
+    if not learned then return end
+    prices = prices or {}
+    local blended, model, mine, priced = 0, 0, 0, 0
+    for _, row in ipairs(learned.rows) do
+        local price = addon.itemPrice(row.id, prices)
+        local net = type(price) == "table" and price.net
+        if finite(net) then
+            row.value, priced = net, priced + 1
+            blended = blended + row.blended * net
+            -- Compared like for like: only items the model has, so cloth, greys and
+            -- other extras the model leaves out do not read as the model being wrong.
+            if row.model then
+                mine = mine + row.mine * net
+                model = model + row.model * net
+            end
+        end
+    end
+    -- With nothing priced yet (item info still loading) there is no rate to offer, and a
+    -- zero would sink a good farm in the rankings.
+    learned.typical = priced > 0 and (blended + learned.coinRate - learned.costRate) or nil
+    learned.itemsMine, learned.itemsModel = mine, model
+    -- Where the model and you part ways the most, in gold per hour.
+    local gap
+    for _, row in ipairs(learned.rows) do
+        if row.model and row.value then
+            local miss = (row.mine - row.model) * row.value
+            if not gap or math.abs(miss) > math.abs(gap.miss) then
+                gap = { id = row.id, mine = row.mine, model = row.model, miss = miss }
+            end
+        end
+    end
+    learned.gap = gap
+    return learned
+end
+
+-- One line when a guide's model is far off for you, once there is an hour to go on.
+local function estimateMiss(learned)
+    if not learned or learned.hours < 1 or learned.itemsModel <= 0 then return end
+    local ratio = learned.itemsMine / learned.itemsModel
+    if ratio > 0.6 and ratio < 1.6 then return end
+    local line = ("Your loot is worth %d%% %s than this guide's model at today's prices."):format(
+        pct(ratio - 1), ratio < 1 and "less" or "more")
+    local gap = learned.gap
+    if gap then
+        line = line .. (" Biggest gap: %s, %.1f an hour against %.1f modelled."):format(
+            itemName(gap.id), gap.mine, gap.model)
+    end
+    return line
+end
+
+------------------------------------------------------------------------------------------
+-- 2. Routes from the spots you have looted
+------------------------------------------------------------------------------------------
+
+-- Map percentages. A zone is 1,000-3,000 yards across, so 6% is roughly 60-180 yards:
+-- close enough that a node there is one you pass while riding the route.
+local NEAR = 6
+local MIN_GATHERS = 25
+local gatherStops = { node = true, pool = true, pack = true }
+
+local function distance(a, b)
+    local dx, dy = a[1] - b[1], a[2] - b[2]
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Distance from p to the segment a-b, all in map percentages.
+local function toSegment(p, a, b)
+    local dx, dy = b[1] - a[1], b[2] - a[2]
+    local length = dx * dx + dy * dy
+    if length < 0.0001 then return distance(p, a) end
+    local t = math.max(0, math.min(1, ((p[1] - a[1]) * dx + (p[2] - a[2]) * dy) / length))
+    return distance(p, { a[1] + t * dx, a[2] + t * dy })
+end
+
+local function learnedSpots(guide)
+    local list = type(GoldTrailDB.learned) == "table" and GoldTrailDB.learned[guide.id]
+    local spots, total = {}, 0
+    for _, entry in ipairs(type(list) == "table" and list or {}) do
+        local point = type(entry) == "table" and entry.point
+        if type(point) == "table" and entry.map == guide.map and finite(point[1]) and finite(point[2]) then
+            spots[#spots + 1] = entry
+            total = total + (finite(entry.hits) and entry.hits or 0)
+        end
+    end
+    return spots, total
+end
+
+-- Stops that never pay, and clusters of spots that pay but sit off the route.
+function addon.routeAdvice(guide)
+    if not guide or type(guide.points) ~= "table" or #guide.points < 2 then return end
+    local spots, total = learnedSpots(guide)
+    local advice = { total = total, ready = total >= MIN_GATHERS, idle = {}, extra = {} }
+    if not advice.ready then return advice end
+    local points = guide.points
+    for index, stop in ipairs(points) do
+        if gatherStops[stop[3]] then
+            local hits = 0
+            for _, spot in ipairs(spots) do
+                if distance(spot.point, stop) <= NEAR then hits = hits + (spot.hits or 0) end
+            end
+            if hits == 0 then advice.idle[#advice.idle + 1] = index end
+        end
+    end
+    -- Spots further than NEAR from every leg of the loop, grouped into clusters.
+    local clusters = {}
+    for _, spot in ipairs(spots) do
+        local closest
+        for index = 1, #points do
+            local nextPoint = points[index % #points + 1]
+            local d = toSegment(spot.point, points[index], nextPoint)
+            if not closest or d < closest then closest = d end
+        end
+        if closest and closest > NEAR then
+            local home
+            for _, cluster in ipairs(clusters) do
+                if distance(spot.point, cluster) <= NEAR then home = cluster break end
+            end
+            if not home then
+                home = { spot.point[1], spot.point[2], hits = 0, weightX = 0, weightY = 0 }
+                clusters[#clusters + 1] = home
+            end
+            local hits = spot.hits or 1
+            home.hits = home.hits + hits
+            home.weightX, home.weightY = home.weightX + spot.point[1] * hits, home.weightY + spot.point[2] * hits
+            home[1], home[2] = home.weightX / home.hits, home.weightY / home.hits
+        end
+    end
+    table.sort(clusters, function(a, b) return a.hits > b.hits end)
+    for _, cluster in ipairs(clusters) do
+        if cluster.hits >= 3 and #advice.extra < 3 then advice.extra[#advice.extra + 1] = cluster end
+    end
+    return advice
+end
+
+local function routeLines(guide, advice)
+    local lines = {}
+    if not advice or not advice.ready then return lines end
+    if #advice.idle > 0 then
+        local names = {}
+        for _, index in ipairs(advice.idle) do names[#names + 1] = tostring(index) end
+        lines[#lines + 1] = ("Stop%s %s gave you nothing in %d gathers on this route; you can ride past %s."):format(
+            #names > 1 and "s" or "", table.concat(names, ", "), advice.total, #names > 1 and "them" or "it")
+    end
+    for _, cluster in ipairs(advice.extra) do
+        lines[#lines + 1] = ("Off-route spot at %.1f, %.1f gave you %d gathers. /gt smart adopt adds it to your map."):format(
+            cluster[1], cluster[2], cluster.hits)
+    end
+    return lines
+end
+
+-- Saves the off-route clusters as your own recorded points, which the map draws with the route.
+function addon.adoptRouteAdvice(guide)
+    local advice = addon.routeAdvice(guide)
+    if not advice or not advice.ready or #advice.extra == 0 then return 0 end
+    local points = GoldTrailDB.recorded[guide.id] or {}
+    GoldTrailDB.recorded[guide.id] = points
+    local added = 0
+    for _, cluster in ipairs(advice.extra) do
+        local known = false
+        for _, entry in ipairs(points) do
+            local point = type(entry) == "table" and entry.point
+            if entry.map == guide.map and type(point) == "table" and finite(point[1]) and finite(point[2])
+                and distance(point, cluster) <= NEAR / 2 then known = true break end
+        end
+        if not known and #points < 200 then
+            local kind = guide.mode == "fish" and "pool" or "node"
+            points[#points + 1] = { map = guide.map, point = {
+                math.floor(cluster[1] * 10 + 0.5) / 10, math.floor(cluster[2] * 10 + 0.5) / 10, kind,
+                ("Learned from %d of your gathers"):format(cluster.hits) } }
+            added = added + 1
+        end
+    end
+    if added > 0 then addon.refreshRoute(true) end
+    return added
+end
+
+------------------------------------------------------------------------------------------
+-- 3. Respawn memory
+------------------------------------------------------------------------------------------
+
+-- Until you have looted the same spot twice, a node is assumed back after 10 minutes.
+local DEFAULT_RESPAWN = 600
+
+-- Called for each new gather on a learned spot. The shortest gap between two of your
+-- gathers on one spot is an upper bound on its respawn: it cannot come back slower than
+-- you saw it come back.
+function addon.noteSpotGathered(entry)
+    if type(entry) ~= "table" then return end
+    local t = now()
+    if finite(entry.last) and t > entry.last then
+        local gap = t - entry.last
+        if gap >= 120 and gap <= 3600 and (not entry.minGap or gap < entry.minGap) then entry.minGap = gap end
+    end
+    entry.last = t
+end
+
+-- The median of those shortest gaps on this route, kept between 2 and 30 minutes.
+-- Map pins ask for every learned spot on every redraw, so the answer is kept for 30 s.
+local respawnCache = {}
+function addon.respawnSeconds(guide)
+    local cached = respawnCache[guide.id]
+    if cached and now() - cached.t < 30 then return cached.seconds, cached.measured end
+    local seconds, measured = DEFAULT_RESPAWN, false
+    local gaps = {}
+    for _, spot in ipairs((learnedSpots(guide))) do
+        if finite(spot.minGap) then gaps[#gaps + 1] = spot.minGap end
+    end
+    if #gaps >= 3 then
+        table.sort(gaps)
+        seconds, measured = math.max(120, math.min(1800, gaps[math.floor((#gaps + 1) / 2)])), true
+    end
+    respawnCache[guide.id] = { t = now(), seconds = seconds, measured = measured }
+    return seconds, measured
+end
+
+-- Seconds until a learned spot is likely back, or nil when it should be there now.
+function addon.spotRespawnLeft(guide, entry)
+    if not guide or type(entry) ~= "table" or not finite(entry.last) then return end
+    local left = addon.respawnSeconds(guide) - (now() - entry.last)
+    if left > 0 then return left end
+end
+
+-- A stop is cleared when you have learned spots near it and you emptied every one of
+-- them too recently for it to be back. Returns the seconds until the first comes back.
+function addon.stopCleared(guide, index)
+    local stop = guide and guide.points and guide.points[index]
+    if not stop or not gatherStops[stop[3]] then return end
+    local soonest, any
+    for _, spot in ipairs((learnedSpots(guide))) do
+        if distance(spot.point, stop) <= NEAR then
+            any = true
+            local left = addon.spotRespawnLeft(guide, spot)
+            if not left then return end
+            if not soonest or left < soonest then soonest = left end
+        end
+    end
+    return any and soonest or nil
+end
+
+------------------------------------------------------------------------------------------
+-- 4. Market trends
+------------------------------------------------------------------------------------------
+
+local KEEP_DAYS = 21
+
+local function trackedItems()
+    local set = {}
+    for _, guide in ipairs(addon.guides or {}) do
+        for _, target in ipairs(guide.targets or {}) do
+            if type(target) == "table" and finite(target[1]) then set[target[1]] = true end
+        end
+        for id in pairs(guide.yield or {}) do if finite(id) then set[id] = true end end
+    end
+    return set
+end
+
+-- Called by the scanner once a scan has been read: one point per item per day, the lowest
+-- unit price seen that day and the most listings counted.
+function addon.recordPriceHistory(marketKey, pool, quantities, stamp)
+    if type(GoldTrailAccountDB) ~= "table" or not marketKey or type(pool) ~= "table" or not finite(stamp) then return end
+    GoldTrailAccountDB.priceHistory = GoldTrailAccountDB.priceHistory or {}
+    local market = GoldTrailAccountDB.priceHistory[marketKey] or {}
+    GoldTrailAccountDB.priceHistory[marketKey] = market
+    local day = math.floor(stamp / 86400)
+    for id in pairs(trackedItems()) do
+        local record = pool[id]
+        -- Each pass stamps its own time, so anything read in the last hour belongs to this visit.
+        if type(record) == "table" and finite(record.amount) and finite(record.updated) and record.updated >= stamp - 3600
+            and not (addon.scanLooksWrong and addon.scanLooksWrong(id, record.amount, marketKey)) then
+            local list = market[id] or {}
+            market[id] = list
+            local last = list[#list]
+            local quantity = quantities and quantities[id]
+            if last and last.d == day then
+                last.p = math.min(last.p, record.amount)
+                if finite(quantity) then last.q = math.max(last.q or 0, quantity) end
+            else
+                list[#list + 1] = { d = day, p = record.amount, q = finite(quantity) and quantity or nil }
+            end
+            while #list > KEEP_DAYS do table.remove(list, 1) end
+        end
+    end
+end
+
+local function median(values)
+    if #values == 0 then return end
+    table.sort(values)
+    local n = #values
+    return (values[math.floor((n + 1) / 2)] + values[math.ceil((n + 1) / 2)]) / 2
+end
+
+-- The latest day against the median of up to seven days before it. Needs three days.
+function addon.priceTrend(id)
+    local key = addon.playerPriceMarket and addon.playerPriceMarket()
+    local history = key and type(GoldTrailAccountDB) == "table" and GoldTrailAccountDB.priceHistory
+    local list = history and history[key] and history[key][id]
+    if type(list) ~= "table" or #list < 3 then return end
+    local latest = list[#list]
+    if now() / 86400 - latest.d > 3 then return end
+    local prices, counts = {}, {}
+    for index = math.max(1, #list - 7), #list - 1 do
+        -- Days saved before misread prices were caught can hold one; leave those out.
+        if not (addon.scanLooksWrong and addon.scanLooksWrong(id, list[index].p, key)) then
+            prices[#prices + 1] = list[index].p
+            if finite(list[index].q) then counts[#counts + 1] = list[index].q end
+        end
+    end
+    if addon.scanLooksWrong and addon.scanLooksWrong(id, latest.p, key) then return end
+    local base, usual = median(prices), median(counts)
+    if not base or base <= 0 then return end
+    return { change = latest.p / base - 1, days = #prices + 1,
+        listings = latest.q, flood = usual and usual > 0 and latest.q and latest.q / usual or nil }
+end
+
+-- Trends for the items that carry at least 15% of a guide's estimate, largest first.
+function addon.marketSignals(guide, prices, estimate)
+    if type(GoldTrailAccountDB) ~= "table" or type(GoldTrailAccountDB.priceHistory) ~= "table" then return {} end
+    estimate = estimate or addon.getGuideEstimate(guide, prices or {})
+    if not estimate or not finite(estimate.typical) or estimate.typical <= 0 then return {} end
+    local signals = {}
+    for _, target in ipairs(estimate.targets or {}) do
+        local net = target.price and target.price.net
+        local share = finite(net) and target.quantity and (target.quantity[2] or 0) * net / estimate.typical or 0
+        if share >= 0.15 then
+            local trend = addon.priceTrend(target.id)
+            if trend then
+                trend.id, trend.name, trend.share = target.id, target.name, share
+                signals[#signals + 1] = trend
+            end
+        end
+    end
+    table.sort(signals, function(a, b) return a.share > b.share end)
+    return signals
+end
+
+local function marketLines(signals)
+    local warn, note = {}, {}
+    for _, signal in ipairs(signals) do
+        if signal.flood and signal.flood >= 2 then
+            warn[#warn + 1] = ("%s is flooded: %d listed, %.1fx the usual. Prices may keep falling; hold or sell elsewhere."):format(
+                signal.name, signal.listings, signal.flood)
+        elseif signal.change <= -0.2 then
+            warn[#warn + 1] = ("%s is down %d%% on your AH against the last %d days of scans."):format(
+                signal.name, pct(signal.change), signal.days - 1)
+        elseif signal.change >= 0.2 then
+            note[#note + 1] = ("%s is up %d%% on your AH against the last %d days of scans."):format(
+                signal.name, pct(signal.change), signal.days - 1)
+        end
+    end
+    return warn, note
+end
+
+------------------------------------------------------------------------------------------
+-- Putting it together
+------------------------------------------------------------------------------------------
+
+-- Ranking: the blended rate when there is one, and a nudge for where the main item's
+-- price is heading. Returns rate, factor and reasons to add.
+function addon.smartRanking(guide, stats, estimate)
+    local learned = addon.learnedEstimate(guide, {}, stats)
+    local rate = learned and learned.typical or nil
+    local reasons, factor = {}, 1
+    if learned then
+        reasons[#reasons + 1] = ("Your loot over %s, blended %d%% into the guide's model, at today's prices"):format(
+            addon.duration(learned.hours * 3600), math.floor(learned.weight * 100 + 0.5))
+    end
+    local main = addon.marketSignals(guide, {}, estimate)[1]
+    if main then
+        if (main.flood and main.flood >= 2) or main.change <= -0.2 then
+            factor = 0.9; reasons[#reasons + 1] = main.name .. " price is falling on your AH"
+        elseif main.change >= 0.2 then
+            factor = 1.05; reasons[#reasons + 1] = main.name .. " price is rising on your AH"
+        end
+    end
+    return rate, factor, reasons
+end
+
+-- Everything for one guide, as warnings (something wrong) and notes (worth knowing).
+function addon.smartAdvice(guide, prices, stats)
+    local warnings, notes = {}, {}
+    local learned = addon.learnedEstimate(guide, prices, stats)
+    if learned and finite(learned.typical) then
+        notes[#notes + 1] = ("Learned estimate: %s/hr, your %s of loot blended %d%% into the model at today's prices."):format(
+            addon.money(learned.typical), addon.duration(learned.hours * 3600), math.floor(learned.weight * 100 + 0.5))
+        local miss = estimateMiss(learned)
+        if miss then warnings[#warnings + 1] = miss end
+    end
+    for _, line in ipairs(routeLines(guide, addon.routeAdvice(guide))) do notes[#notes + 1] = line end
+    local respawn, measured = addon.respawnSeconds(guide)
+    if measured then
+        notes[#notes + 1] = ("Spots on this route come back within about %d min on your runs."):format(minutes(respawn))
+    end
+    local warn, note = marketLines(addon.marketSignals(guide, prices))
+    for _, line in ipairs(warn) do warnings[#warnings + 1] = line end
+    for _, line in ipairs(note) do notes[#notes + 1] = line end
+    return warnings, notes
+end
+
+addon.routeCommands = addon.routeCommands or {}
+function addon.routeCommands.smart(input)
+    local guide = addon.getFollowedGuide and addon.getFollowedGuide()
+    if not guide then addon.say("Follow a farm first, then /gt smart.") return end
+    if (input or ""):lower() == "adopt" then
+        local added = addon.adoptRouteAdvice(guide)
+        addon.say(added > 0 and ("Added %d off-route spot(s) to your map for %s."):format(added, guide.title)
+            or "Nothing to add yet. Spots appear after about 25 gathers on the route.")
+        return
+    end
+    local warnings, notes = addon.smartAdvice(guide, {})
+    addon.say(("What GoldTrail has learned about %s:"):format(guide.title))
+    for _, line in ipairs(warnings) do addon.say("  ! " .. line) end
+    for _, line in ipairs(notes) do addon.say("  " .. line) end
+    if #warnings + #notes == 0 then
+        local advice = addon.routeAdvice(guide)
+        addon.say(("  Nothing yet. Save a few runs, loot %d more gathers on the route and scan your AH on a few days."):format(
+            math.max(0, MIN_GATHERS - (advice and advice.total or 0))))
+    end
+end

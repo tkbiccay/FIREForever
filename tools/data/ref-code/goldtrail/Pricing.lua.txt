@@ -1,0 +1,331 @@
+local ADDON, addon = ...
+local registered, queued, combatPending
+addon.priceRevision = 0
+
+local function api()
+    return Auctionator and Auctionator.API and Auctionator.API.v1
+end
+function addon.hasAuctionator()
+    local source=api()
+    return type(source)=="table" and (type(source.GetAuctionPriceByItemID)=="function"
+        or type(source.GetAuctionPriceByItemLink)=="function")
+end
+
+-- GoldTrail reads the AH's own search results while a scanner addon is working, so any
+-- scanner will do: Auctionator, TradeSkillMaster, or a bridge that stands in for either.
+function addon.hasTSM()
+    if type(rawget(_G,"TSM_API"))=="table" then return true end
+    local loaded=addon.safeCall(C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded,"TradeSkillMaster")
+    return loaded and true or false
+end
+function addon.hasScanner() return addon.hasAuctionator() or addon.hasTSM() end
+function addon.scannerName()
+    if addon.hasAuctionator() then return "Auctionator" end
+    if addon.hasTSM() then return "TSM" end
+    return "Auctionator or TSM"
+end
+
+-- Only market-identified scan data can supply the faction valuation.
+function addon.auctionatorItemPrice(id,link)
+    return addon.factionScanPrice(id,link)
+end
+
+function addon.preparePriceCache(prices)
+    prices=prices or {}
+    if prices._priceRevision and prices._priceRevision~=addon.priceRevision then
+        local neutral=prices._neutral
+        for key in pairs(prices) do prices[key]=nil end
+        prices._neutral=neutral
+    end
+    prices._priceRevision=addon.priceRevision
+    return prices
+end
+
+local function flush()
+    queued=nil
+    if addon.safeCall(InCombatLockdown) then combatPending=true;return end
+    combatPending=nil
+    if addon.onWindowPricesChanged then addon.onWindowPricesChanged() end
+    if addon.refreshTracker then addon.refreshTracker() end
+    if addon.renderMinibar then addon.renderMinibar() end
+    if addon.refreshMailPanel then addon.refreshMailPanel() end
+end
+function addon.pricesChanged(reason)
+    addon.priceRevision=addon.priceRevision+1
+    addon.lastPriceRefresh=reason or "Prices refreshed"
+    if addon.invalidatePriceTooltips then addon.invalidatePriceTooltips() end
+    if queued then return end
+    queued=true
+    if not (C_Timer and type(C_Timer.After)=="function" and pcall(C_Timer.After,0.25,flush)) then flush() end
+end
+
+function addon.connectAuctionator()
+    local source=api()
+    if not addon.hasAuctionator() then return false end
+    if registered==source then return true end
+    if type(source.RegisterForDBUpdate)=="function" then
+        local ok,accepted=pcall(source.RegisterForDBUpdate,ADDON,function()
+            addon.pricesChanged("Auctionator scan data updated")
+        end)
+        if ok and accepted~=false then registered=source;return true end
+    end
+    return false
+end
+function addon.refreshPricing()
+    addon.connectAuctionator()
+    addon.pricesChanged("Prices reread")
+end
+
+function addon.pricingHelp()
+    if not addon.hasScanner() then
+        return "Recommended: install or enable Auctionator or TSM, then scan your faction AH with GoldTrail enabled for local estimates. Neutral scans appear separately after their 15% cut."
+    end
+    return "Scan or search with GoldTrail enabled. Your faction scan supplies the main estimate after 5%; a neutral scan adds a separate comparison after 15%. Old scanner history needs a fresh scan to identify its market. Refresh prices does not scan."
+end
+
+-- Pricing coverage counts modeled loot types, never a percentage of possible gold.
+-- A missing price has no known monetary weight. Contents models expose their
+-- actual price inputs so a scanned trunk cannot masquerade as scanned contents.
+addon.priceStaleSeconds = 86400
+local function finitePrice(n)
+    return addon.readable(n,"number") and n==n and math.abs(n)<math.huge
+end
+function addon.priceCoverage(estimate)
+    local out={total=0,priced=0,valued=0,scanTypes=0,partialTypes=0,missing={},
+        inputs={scan=0,ledger=0,shipped=0,vendor=0,other=0,missing=0},
+        scanUnknown=0,fallbackUnknown=0,stale=0,foreign=0,contents=0,contentsTotal=0,contentsPriced=0}
+    local seen={}
+    local function input(id,price)
+        if seen[id] then return end
+        seen[id]=true
+        price=price or {}
+        local bucket=price.source=="AH" and "scan" or price.source=="vendor" and "vendor"
+            or price.source=="ahledger" and "ledger"
+            or (price.source=="snapshot" or price.source=="ahledger-shipped") and "shipped" or "other"
+        if not finitePrice(price.net) then out.inputs.missing=out.inputs.missing+1;return end
+        out.inputs[bucket]=out.inputs[bucket]+1
+        if bucket=="vendor" then return end
+        if bucket~="scan" and price.market and not addon.marketMatchesPlayer(price.market) then
+            out.foreign=out.foreign+1
+        end
+        local key=bucket=="scan" and "scan" or "fallback"
+        local age=addon.priceAge(price)
+        if age then
+            if not out[key .. "Oldest"] or age>out[key .. "Oldest"] then
+                out[key .. "Oldest"]=age
+                out[key .. "DayPrecision"]=addon.priceDayPrecision(price)
+            elseif age==out[key .. "Oldest"] and addon.priceDayPrecision(price) then
+                out[key .. "DayPrecision"]=true
+            end
+            if age>addon.priceStaleSeconds then out.stale=out.stale+1 end
+        else out[key .. "Unknown"]=out[key .. "Unknown"]+1 end
+    end
+    for _,target in ipairs(estimate.targets or {}) do
+        local q=target.quantity or {}
+        if (q[1] or 0)>0 or (q[2] or 0)>0 or (q[3] or 0)>0 then
+            out.total=out.total+1
+            local p=target.price or {}
+            local valued=finitePrice(p.net)
+            if valued then out.valued=out.valued+1 end
+            if valued and not p.partial then out.priced=out.priced+1
+            elseif valued then out.partialTypes=out.partialTypes+1 end
+            if not valued then out.missing[#out.missing+1]=target.name or tostring(target.id) end
+            if p.contents then
+                out.contents=out.contents+1
+                local allScanned=true
+                for _,component in ipairs(p.components or {}) do
+                    out.contentsTotal=out.contentsTotal+1
+                    if finitePrice(component.price.net) then out.contentsPriced=out.contentsPriced+1 end
+                    if component.price.source~="AH" or not finitePrice(component.price.net) then allScanned=false end
+                    input(component.id,component.price)
+                end
+                -- Even complete component scans do not validate contents quantities.
+                if valued and allScanned and #(p.components or {})>0 then out.scanTypes=out.scanTypes+1 end
+            else
+                if valued and p.source=="AH" then out.scanTypes=out.scanTypes+1 end
+                input(target.id,p)
+            end
+        end
+    end
+    out.partial=out.priced<out.total or estimate.partial==true or estimate.fixedExcluded==true
+    if estimate.pending then out.state="pending"
+    elseif out.valued==0 then out.state="none"
+    elseif out.partial then out.state="partial"
+    elseif out.foreign>0 then out.state="other market"
+    elseif out.contents>0 then out.state="planning"
+    elseif out.inputs.vendor==out.total then out.state="vendor"
+    elseif out.inputs.scan==out.total then
+        out.state=out.stale>0 and "stale" or out.scanUnknown>0 and "unknown age" or "scanned"
+    elseif out.inputs.scan>0 then out.state="mixed"
+    else out.state="fallback" end
+    return out
+end
+
+function addon.guidePriceCoverage(guide,prices,estimate)
+    estimate=estimate or addon.getGuideEstimate(guide,prices or {})
+    local out=addon.priceCoverage(estimate)
+    out.lines={}
+    if out.state=="pending" then
+        out.summary="Hourly yield needs a sample. Scanned prices cannot establish farming speed."
+        return out
+    end
+    if estimate.value and out.total==0 then
+        out.state="fixed"
+        out.summary="Fixed loot reference; not repriced by scans."
+        return out
+    elseif out.total==0 then
+        out.summary="No modeled loot quantities to price."
+        return out
+    end
+    local labels={none="No prices",partial="Partial pricing",planning="Assumed contents",["other market"]="Other-market fallback",
+        vendor="Vendor values",stale="Scan older than 24 hours",["unknown age"]="Scan age unknown",
+        scanned="Your AH scan",mixed="Mixed price sources",fallback="Fallback prices"}
+    out.summary=("%s · %d/%d modeled loot types priced"):format(labels[out.state] or "Pricing",out.priced,out.total)
+    if out.partialTypes>0 then out.summary=out.summary .. " · incomplete contents" end
+    local sources={}
+    for _,entry in ipairs({{"scan","AH scan"},{"ledger","AHledger"},{"shipped","shipped fallback"},
+        {"vendor","vendor"},{"other","other source"},{"missing","missing"}}) do
+        if out.inputs[entry[1]]>0 then sources[#sources+1]=("%d %s"):format(out.inputs[entry[1]],entry[2]) end
+    end
+    if #sources>0 then out.lines[#out.lines+1]="Price inputs: " .. table.concat(sources," · ") end
+    for _,entry in ipairs({{"scan","Scan prices"},{"fallback","Fallback prices"}}) do
+        local key,label=entry[1],entry[2]
+        local oldest=out[key .. "Oldest"]
+        local unknown=out[key .. "Unknown"]
+        local age=oldest and addon.describeAge(oldest,out[key .. "DayPrecision"])
+        if age or unknown>0 then
+            out.lines[#out.lines+1]=label .. ": " .. (age and ("oldest " .. age) or "age unknown")
+                .. (age and unknown>0 and (" · %d without a date"):format(unknown) or "")
+        end
+    end
+    if out.contents>0 then
+        out.lines[#out.lines+1]=("Trunk contents: %d/%d item inputs priced; contents and catch mix are assumptions.")
+            :format(out.contentsPriced,out.contentsTotal)
+    end
+    if out.foreign>0 then
+        out.lines[#out.lines+1]="Some fallback inputs are from another market. Scan your faction AH for local prices."
+    end
+    if out.stale>0 then
+        out.lines[#out.lines+1]="Some price inputs are over 24 hours old. Rescan before relying on this estimate."
+    elseif out.inputs.scan==0 and out.state~="vendor" and out.total>0 then
+        out.lines[#out.lines+1]=addon.hasScanner()
+            and "Scan these items at your faction AH with GoldTrail enabled for local prices."
+            or "Install Auctionator or TSM and scan your faction AH for local prices."
+    end
+    return out
+end
+
+-- Auctionator shopping list for one guide's loot, so fresh prices are one search at the
+-- AH instead of typing names or running a full scan. Uses Auctionator's public API
+-- (CreateShoppingList replaces a list of the same name, and starts searching when the
+-- AH is open). Item names come from the client cache; any not loaded yet are requested
+-- and the list is retried for a few seconds before going ahead without them.
+function addon.canMakeScanList()
+    local source=api()
+    return type(source)=="table" and type(source.CreateShoppingList)=="function"
+end
+
+function addon.guideScanItems(guide)
+    local ids,seen={},{}
+    local function add(id)
+        if type(id)=="number" and not seen[id] then seen[id]=true;ids[#ids+1]=id end
+    end
+    for _,target in ipairs(type(guide)=="table" and guide.targets or {}) do
+        if type(target)=="table" then add(target[1]) end
+    end
+    if type(guide)=="table" and type(guide.yield)=="table" then
+        local keys={}
+        for id in pairs(guide.yield) do if type(id)=="number" then keys[#keys+1]=id end end
+        table.sort(keys)
+        for _,id in ipairs(keys) do add(id) end
+    end
+    return ids
+end
+
+local function cachedItemName(id)
+    local getInfo=C_Item and C_Item.GetItemInfo or GetItemInfo
+    local name=addon.safeCall(getInfo,id)
+    if addon.readable(name,"string") and name~="" then return name end
+    if C_Item and type(C_Item.RequestLoadItemDataByID)=="function" then
+        pcall(C_Item.RequestLoadItemDataByID,id)
+    end
+end
+
+function addon.scanListName(guide)
+    return "GoldTrail: " .. tostring(type(guide)=="table" and guide.title or "guide")
+end
+
+function addon.makeScanList(guide)
+    if type(guide)~="table" then
+        addon.say("Follow a guide first, or use Make scan list on a guide's page.");return false
+    end
+    local ids=addon.guideScanItems(guide)
+    if #ids==0 then addon.say(guide.title .. " has no auction loot to search for.");return false end
+    return addon.makeItemScanList(addon.scanListName(guide),ids)
+end
+
+function addon.makeItemScanList(listName,ids,attempt)
+    local say=addon.say
+    if not addon.canMakeScanList() then
+        say("A scan list needs Auctionator. Install or enable it, then try again.");return false
+    end
+    local names,missing={},0
+    for _,id in ipairs(ids) do
+        local name=cachedItemName(id)
+        if name then names[#names+1]=name else missing=missing+1 end
+    end
+    attempt=attempt or 1
+    if missing>0 and attempt<4 and C_Timer and type(C_Timer.After)=="function" then
+        C_Timer.After(1,function() addon.makeItemScanList(listName,ids,attempt+1) end)
+        return true
+    end
+    if #names==0 then say("Item names have not loaded yet. Try again in a moment.");return false end
+    local source=api()
+    local terms={}
+    for _,name in ipairs(names) do
+        local ok,term=pcall(source.ConvertToSearchString,ADDON,{searchString=name,isExact=true})
+        terms[#terms+1]=(ok and addon.readable(term,"string") and term~="") and term or ('"' .. name .. '"')
+    end
+    if not pcall(source.CreateShoppingList,ADDON,listName,terms) then
+        say("Auctionator could not create the list. Updating Auctionator usually fixes this.");return false
+    end
+    local function shown(frame) return frame and frame.IsShown and frame:IsShown() end
+    local atAH=shown(rawget(_G,"AuctionHouseFrame")) or shown(rawget(_G,"AuctionFrame"))
+    say(('Auctionator list "%s" is ready with %s.%s %s'):format(listName,addon.plural(#names,"item"),
+        missing>0 and (" %s had not loaded and %s left out."):format(addon.plural(missing,"item"),missing==1 and "was" or "were") or "",
+        atAH and "Auctionator searches it on its Shopping tab."
+            or "At your faction Auction House, open Auctionator's Shopping tab and search the list."))
+    return true
+end
+
+function addon.pricingSummary(guide,prices)
+    return addon.guidePriceCoverage(guide,prices).summary
+end
+
+local events=CreateFrame("Frame")
+for _,event in ipairs({"ADDON_LOADED","PLAYER_LOGIN","AUCTION_HOUSE_CLOSED","PLAYER_REGEN_ENABLED"}) do
+    pcall(events.RegisterEvent,events,event)
+end
+events:SetScript("OnEvent",function(_,event,name)
+    if event=="PLAYER_REGEN_ENABLED" then
+        if combatPending then flush() end
+    elseif event=="AUCTION_HOUSE_CLOSED" then
+        addon.connectAuctionator()
+        if type(GoldTrailDB)=="table" then addon.pricesChanged("Auction House closed; prices reread") end
+    elseif event=="PLAYER_LOGIN" or (event=="ADDON_LOADED" and (name==ADDON or name=="Auctionator" or name=="TradeSkillMaster")) then
+        addon.connectAuctionator()
+        if type(GoldTrailDB)=="table" then addon.pricesChanged("Price integration checked") end
+    end
+end)
+
+-- Reminder follows price evidence, not farming-yield confidence.
+function addon.auctionScanReminder(coverage)
+    if not coverage or (coverage.total or 0)==0 or coverage.state=="vendor" or coverage.state=="fixed" then return nil end
+    local inputs=coverage.inputs or {}
+    if (inputs.missing or 0)>0 then return "Some loot has no price." end
+    if (coverage.stale or 0)>0 then return "Some prices are older than 24 hours." end
+    if (coverage.foreign or 0)>0 then return "Some prices come from another market." end
+    if (coverage.scanUnknown or 0)+(coverage.fallbackUnknown or 0)>0 then return "The age of some prices is unknown." end
+    if (inputs.ledger or 0)+(inputs.shipped or 0)+(inputs.other or 0)>0 then return "Some estimates use fallback prices." end
+    return nil
+end

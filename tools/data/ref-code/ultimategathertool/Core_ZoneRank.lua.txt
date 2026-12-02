@@ -1,0 +1,356 @@
+-- UltimateGatherTool : moteur de zones commun (lot « zones3 », 0.8.13). Écrit ici (rien de copié). Une règle = une fonction,
+-- appelée par chaque classement de récolte (Noeuds/Zones.lua et Noeuds/Combine.lua pour le minage, l'herboristerie et le
+-- circuit combiné ; Depecage/Places.lua ; Peche/Tabs.lua ; Core/Objectifs.lua « Où ? » ; Core/Farm.lua « Je pars farmer »).
+-- Le joueur, 18/11/2026 : « pour dépeçage ça me propose encore des zones HL parce que selon lui je mets 56 sec à tuer le mob
+-- mais lui m'aura tué bien avant il faut aussi rajouter une règle de 5 levels de différence » ; avant : « des fonctions qu'on
+-- pourra ensuite modifier et ça changera de partout ».
+--   * règle du niveau : une zone, un mob ou un pack de niveau > ton niveau + ns.LEVEL_ABOVE (5) n'est jamais proposé ni classé ;
+--     montré grisé, après les autres, seulement avec « Tout afficher » (un seul réglage, ns.ShowAllLevels), avec la raison
+--     « trop haut : niv. X (toi Y, max Y+5) » ;
+--   * cadre de classement : note (ns.ZoneScore), ordre (ns.ZoneLess / ns.ZoneSort), or /h montré (ns.ZoneGoldShown : mesuré
+--     dès ns.KPI_MIN_PAST sessions, sinon l'estimation) ; le rythme reste propre à chaque métier (tours et réapparition des
+--     nœuds, temps de kill et points d'apparition des mobs, lancers de la pêche) ;
+--   * rythmes : ns.CappedRate (un rythme plafonné), ns.LapsPerHour (tours par heure, au plus un par réapparition) ; le temps
+--     d'un tour est ns.LapSeconds (Core/Vitesse.lua, lot « guidage3 ») ;
+--   * tables apprises : ns.LearnBlend (données d'avance mêlées à tes relevés, 20 essais d'avance), ns.LearnFiab ;
+--   * temps de montée : ns.SkillEtaCurve (par morceaux entre les seuils de couleur ou point par point).
+local _, ns = ...
+
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+
+--------------------------------------------------------------------------------
+-- Règle du niveau
+--------------------------------------------------------------------------------
+
+ns.LEVEL_ABOVE = 5      -- au-dessus de ton niveau + 5 : jamais proposé (le joueur, 18/11/2026)
+ns.KILL_MAX = 30        -- dépeçage : un mob au temps de kill estimé de plus de 30 s n'est pas classé (mesuré : classé)
+
+--- Ton niveau (1 si inconnu).
+function ns.PlayerLevel()
+    local lvl = ns.Call and ns.Call(_G.UnitLevel, "player") or (_G.UnitLevel and _G.UnitLevel("player"))
+    return tonumber(lvl) or 1
+end
+
+--- Niveau le plus haut proposé : ton niveau (ou player) + ns.LEVEL_ABOVE.
+function ns.LevelCap(player) return (tonumber(player) or ns.PlayerLevel()) + ns.LEVEL_ABOVE end
+
+--- Vrai si ce niveau (d'une zone, d'un mob, d'un pack) se propose : inconnu, ou au plus ns.LevelCap(player).
+function ns.LevelOk(level, player)
+    level = tonumber(level)
+    return level == nil or level <= ns.LevelCap(player)
+end
+
+--- « trop haut : niv. 30 (toi 20, max 25) » ; level : un nombre ou un texte (« 30-34 »).
+function ns.TooHighText(level, player)
+    player = tonumber(player) or ns.PlayerLevel()
+    local lv = type(level) == "number" and tostring(floor(level + 0.5)) or tostring(level or "?")
+    return ("trop haut : niv. %s (toi %d, max %d)"):format(lv, player, ns.LevelCap(player))
+end
+
+--- La raison (ns.TooHighText) si ce niveau est trop haut, sinon nil. shown : ce qui est écrit (« 30-34 »), défaut level.
+function ns.TooHigh(level, player, shown)
+    if ns.LevelOk(level, player) then return nil end
+    return ns.TooHighText(shown or level, player)
+end
+
+--- « Tout afficher » (réglage commun showAllLevels, absent = non) : les zones, tranches et bancs trop hauts sont montrés
+--- grisés, après les autres, jamais classés avec eux. Un seul réglage pour le minage, l'herboristerie, le combiné, le
+--- dépeçage et la pêche (avant : nodeAllLevels, depecage.allLevels, peche.allLevels).
+function ns.ShowAllLevels()
+    local s = ns.Settings and ns.Settings()
+    return type(s) == "table" and s.showAllLevels == true or false
+end
+
+function ns.ShowAllLevelsSet(on)
+    local s = ns.Settings and ns.Settings()
+    if type(s) ~= "table" then return end
+    s.showAllLevels = on and true or nil
+    if ns.PecheRankingReset then ns.PecheRankingReset() end
+    if ns.RefreshFilterUI then ns.RefreshFilterUI() end
+    if ns.UI_Update then ns.UI_Update() end
+end
+
+--- Les trois anciens « Tout afficher » deviennent le réglage commun (un seul coché suffit), une fois ; rend true s'il est mis.
+function ns.MigrateShowAllLevels()
+    local s = ns.Settings and ns.Settings()
+    if type(s) ~= "table" then return false end
+    local on = s.nodeAllLevels == true
+    for _, mod in ipairs({ "depecage", "peche" }) do
+        local ok, ms = pcall(function() return ns.ModuleSettings and ns.ModuleSettings(mod) end)
+        if ok and type(ms) == "table" then
+            if ms.allLevels == true then on = true end
+            ms.allLevels = nil
+        end
+    end
+    s.nodeAllLevels = nil
+    if on then s.showAllLevels = true end
+    return on
+end
+if ns.onLogin then table.insert(ns.onLogin, function() ns.MigrateShowAllLevels() end) end
+
+--- Marque une entrée de classement : e.level, e.tooHigh (la raison) et e.grey si trop haut ; rend true si elle reste dans
+--- la liste (à ton niveau, ou « Tout afficher »).
+function ns.LevelGate(e, level, shown, player)
+    local why = ns.TooHigh(level, player, shown)
+    e.level, e.tooHigh = tonumber(level) or e.level, why
+    if why then e.grey = true end
+    return why == nil or ns.ShowAllLevels()
+end
+
+--- Niveau d'un ensemble de positions de nœuds (champ level : niveau médian des mobs autour, ns.PointDanger) : la médiane,
+--- une position sans mob autour comptant 0 ; nil si aucune n'a de mob. Trop haut = plus de la moitié des positions trop hautes.
+function ns.SpotsLevel(points)
+    local lv, any = {}, false
+    for _, p in ipairs(points or {}) do
+        local l = type(p) == "table" and tonumber(p.level) or nil
+        if l then any = true end
+        lv[#lv + 1] = l or 0
+    end
+    if not any then return nil end
+    table.sort(lv)
+    return lv[max(1, floor(#lv * 0.5 + 0.5))]
+end
+
+--------------------------------------------------------------------------------
+-- Cadre de classement
+--------------------------------------------------------------------------------
+
+ns.ZONE_MIN_NODES = 8   -- sous 8 nœuds espérés par tour : « peu de … », note × nœuds ÷ 8 (minage, herboristerie, combiné)
+
+--- Note d'une entrée pour un objectif : "or" = or /h montré (e.shownGoldH, sinon l'estimation e.goldH), "competence" =
+--- e.ptsH, "objet" | "liste" = e.itemH (sinon e.perHour), sinon e.perHour ; × min(1, e.perLap ÷ minN) quand minN.
+function ns.ZoneScore(e, goal, minN)
+    local kind = type(goal) == "table" and goal.kind or goal
+    local v
+    if kind == "or" then v = e.shownGoldH or e.goldH
+    elseif kind == "competence" then v = e.ptsH
+    elseif kind == "objet" or kind == "liste" then v = e.itemH or e.perHour
+    else v = e.perHour end
+    v = tonumber(v) or 0
+    if minN then v = v * min(1, (tonumber(e.perLap) or 0) / minN) end
+    return v
+end
+
+local function Known(x) return x ~= nil and x ~= false end
+
+--- Ordre commun : grisées (trop hautes, « Tout afficher ») après ; opts.first(a, b) (true, false, ou nil = égalité) ; note
+--- (opts.score(e), défaut e.score ; écart relatif 1e-9, sans arrondi) ; ta zone ; distance connue puis la plus courte
+--- (opts.by = "dist" ou "travel", défaut "travel") ; opts.tie(e) (le plus grand d'abord) ; nom ; carte.
+function ns.ZoneLess(a, b, opts)
+    opts = opts or {}
+    if (a.grey and true or false) ~= (b.grey and true or false) then return not a.grey end
+    if opts.first then
+        local r = opts.first(a, b)
+        if r ~= nil then return r end
+    end
+    local sa = tonumber(opts.score and opts.score(a) or a.score) or 0
+    local sb = tonumber(opts.score and opts.score(b) or b.score) or 0
+    if abs(sa - sb) > 1e-9 * max(1, abs(sa), abs(sb)) then return sa > sb end
+    if (a.here and true or false) ~= (b.here and true or false) then return a.here and true or false end
+    local by = opts.by or "travel"
+    local da, db = a[by], b[by]
+    if Known(da) ~= Known(db) then return Known(da) end
+    if Known(da) and da ~= db then return da < db end
+    if opts.tie then
+        local ta, tb = tonumber(opts.tie(a)) or 0, tonumber(opts.tie(b)) or 0
+        if ta ~= tb then return ta > tb end
+    end
+    local na, nb = tostring(a.name or ""), tostring(b.name or "")
+    if na ~= nb then return na < nb end
+    return (tonumber(a.map) or 0) < (tonumber(b.map) or 0)
+end
+
+function ns.ZoneSort(list, opts)
+    table.sort(list, function(a, b) return ns.ZoneLess(a, b, opts) end)
+    return list
+end
+
+--- Lot « meilleurezone » (audit 3, Z4) : pied d'un onglet Zones : « 12 zones · 3 grisées » en comptant les seules lignes de
+--- zone (celles qui ont `sortv`), jamais les titres, « Aucun … coché » ni « Classement : calcul… » ; « aucune zone » sinon.
+function ns.ZoneCountText(view)
+    local ranked, grey = 0, 0
+    for _, d in ipairs(type(view) == "table" and view or {}) do
+        if type(d) == "table" and d.sortv then
+            if d.grey then grey = grey + 1 else ranked = ranked + 1 end
+        end
+    end
+    if ranked + grey == 0 then return "aucune zone" end
+    local t = ns.Count(ranked, "zone", "zones")
+    if grey > 0 then t = t .. " · " .. ns.Count(grey, "grisée", "grisées") end
+    return t
+end
+
+--- Objets visés par l'objectif Objets sans objet choisi : ceux de la liste du lanceur qui manquent encore (ns.GoalProgress,
+--- ns.GOAL_ZONE_ITEMS au plus), comme le « Où ? » (ns.GoalZones) ; « Partir » de chaque métier lit la même liste.
+function ns.GoalMissingIds()
+    local ids = {}
+    local ok, p = pcall(function() return ns.GoalProgress and ns.GoalProgress() end)
+    for _, e in ipairs(ok and type(p) == "table" and p.items or {}) do
+        if (tonumber(e.missing) or 0) > 0 and #ids < (ns.GOAL_ZONE_ITEMS or 12) then ids[#ids + 1] = e.id end
+    end
+    return ids
+end
+
+--------------------------------------------------------------------------------
+-- Or par heure montré : tes sessions dès ns.KPI_MIN_PAST, sinon l'estimation
+--------------------------------------------------------------------------------
+
+local NODE_PROFS = { minage = true, herbes = true }
+
+--- Vrai si n sessions suffisent pour que ta mesure remplace l'estimation (ns.KPI_MIN_PAST, 3).
+function ns.MeasuredEnough(n) return (tonumber(n) or 0) >= (ns.KPI_MIN_PAST or 3) end
+
+--- Empreinte des sessions archivées (nombre, début de la dernière) : un classement gardé qui lit l'or /h mesuré se refait
+--- quand une session est archivée ou effacée.
+function ns.HistVersion()
+    local f = ns.Sub and ns.Sub("farm")
+    local h = type(f) == "table" and type(f.hist) == "table" and f.hist or {}
+    local last = h[#h]
+    -- Le nombre, la table et la dernière session (leur identité : une liste remplacée ou une session refaite se voit).
+    return #h .. ":" .. tostring(h) .. ":" .. tostring(last) .. ":" .. tostring(type(last) == "table" and (last.start or last.stop) or "")
+end
+
+--- Or /h mesuré d'une zone pour un métier : cuivre /h et nombre de sessions (nil, 0 sans session). Minage, herboristerie :
+--- la part de la famille, sessions du même régime (regime "single" : une famille seule, défaut ; "combined" : les deux ;
+--- ns.CombinedSessionRates) ; les autres métiers : la moyenne de la zone (ns.ZoneGoldPerHour).
+function ns.ZoneMeasuredGold(map, prof, regime)
+    if map == nil then return nil, 0 end
+    if NODE_PROFS[prof] and ns.CombinedSessionRates then
+        local r = ns.CombinedSessionRates(map)
+        local x = type(r) == "table" and r[regime or "single"] and r[regime or "single"][prof]
+        if x and x.goldH then return x.goldH, tonumber(x.n) or 0 end
+        return nil, 0
+    end
+    local avg, _, n = ns.ZoneGoldPerHour(map, prof)
+    if not avg then return nil, 0 end
+    return avg, tonumber(n) or 0
+end
+
+--- L'or /h à montrer pour une zone (la règle de l'onglet Zones, partout) : tes sessions dès ns.KPI_MIN_PAST (✔, "m"),
+--- sinon l'estimation est (~, "e"), sinon tes 1 ou 2 sessions (?, "p"). Rend valeur, marque, mesuré (bool), sessions.
+function ns.ZoneGoldShown(map, prof, est, regime)
+    local gph, n = ns.ZoneMeasuredGold(map, prof, regime)
+    local v, mark, measured = ns.ShownRate(gph, n, est)
+    return v, mark, measured, n
+end
+
+--- Lot « meilleurezone » : LE rythme montré, quel qu'il soit (or /h d'une zone, objets /h d'un objet dans une zone) : ta mesure
+--- (measured, sur n sessions) dès ns.KPI_MIN_PAST sessions (« m », ✔), sinon l'estimation est (« e », ~), sinon ta mesure
+--- de 1 ou 2 sessions (« p », ?). Rend valeur, marque, mesuré (bool). Avant : le « Où ? » des objets prenait une seule
+--- session avant l'estimation, l'onglet Zones trois (audit 3, K13).
+function ns.ShownRate(measured, n, est)
+    measured, est = tonumber(measured), tonumber(est)
+    if measured and ns.MeasuredEnough(n) then return measured, "m", true end
+    if est then return est, "e", false end
+    if measured then return measured, "p", true end
+    return nil, nil, false
+end
+
+--------------------------------------------------------------------------------
+-- Rythmes plafonnés, temps d'un tour
+--------------------------------------------------------------------------------
+
+--- Un rythme (par heure) plafonné : min(own, cap) ; 2e valeur : vrai si le plafond a servi. cap nil ou ≤ 0 : pas de plafond.
+function ns.CappedRate(own, cap)
+    own, cap = tonumber(own) or 0, tonumber(cap)
+    if cap and cap > 0 and cap < own then return cap, true end
+    return own, false
+end
+
+--- Tours utiles par heure pour un tour de lap secondes : 3600 ÷ tour, au plus un passage par réapparition (respawn s) ;
+--- raw : sans plafond. 2e valeur : vrai si le tour finit avant la réapparition (tu attends). 0 sans tour.
+function ns.LapsPerHour(lap, respawn, raw)
+    lap = tonumber(lap)
+    if not lap or lap <= 0 then return 0, false end
+    local own = ns.PerHour(1, lap, 0)
+    if raw then return own, false end
+    return ns.CappedRate(own, ns.PerHour(1, tonumber(respawn) or 0, 0))
+end
+
+--------------------------------------------------------------------------------
+-- Tables apprises : données d'avance mêlées à tes relevés
+--------------------------------------------------------------------------------
+
+ns.LEARN = { prior = 20, measured = 20 }   -- 20 essais Classic d'avance ; « mesuré » dès 20 essais à toi
+
+--- "m" dès min (défaut ns.LEARN.measured) essais à toi, sinon "e".
+function ns.LearnFiab(n, minN) return (tonumber(n) or 0) >= (tonumber(minN) or ns.LEARN.measured) and "m" or "e" end
+
+--- Mélange bayésien d'une table de butin : prior = { { item, p (chance par essai), c (quantité quand il tombe) } } (un objet
+--- répété s'additionne), seen = { [item] = { k (fois vu), q (quantité) } }, n = tes essais. opts.weight = poids des données
+--- d'avance en essais (défaut ns.LEARN.prior s'il y a une table d'avance, sinon 0). Chance = (W·p + k) ÷ (W + n), quantité =
+--- (W·p·c + q) ÷ (W·p + k). Rend rows = { { item, p, c, k, q, wk (W·p + k), wq (W·p·c + q), prior = { p, c } | nil, new } }
+--- (chance la plus haute d'abord), n, fiab (ns.LearnFiab). Sans relevé : exactement la table d'avance ; sans table : tes relevés.
+function ns.LearnBlend(prior, seen, n, opts)
+    opts = opts or {}
+    n = tonumber(n) or 0
+    local W = tonumber(opts.weight) or ((type(prior) == "table" and #prior > 0) and ns.LEARN.prior or 0)
+    local rows, by = {}, {}
+    for _, r in ipairs(type(prior) == "table" and prior or {}) do
+        local id = tonumber(r.item)
+        if id then
+            local x = by[id]
+            if not x then
+                x = { item = id, pk = 0, pq = 0, k = 0, q = 0, prior = { p = tonumber(r.p) or 0, c = tonumber(r.c) or 0 } }
+                by[id] = x
+                rows[#rows + 1] = x
+            end
+            local p, c = tonumber(r.p) or 0, tonumber(r.c) or 0
+            x.pk, x.pq = x.pk + W * p, x.pq + W * p * c
+        end
+    end
+    for item, s in pairs(type(seen) == "table" and seen or {}) do
+        local id = tonumber(item)
+        if id and type(s) == "table" then
+            local x = by[id]
+            if not x then
+                x = { item = id, pk = 0, pq = 0, k = 0, q = 0, new = true }
+                by[id] = x
+                rows[#rows + 1] = x
+            end
+            x.k, x.q = x.k + (tonumber(s.k) or 0), x.q + (tonumber(s.q) or 0)
+        end
+    end
+    local trials = W + n
+    for _, x in ipairs(rows) do
+        x.wk, x.wq = x.pk + x.k, x.pq + x.q
+        x.p = trials > 0 and x.wk / trials or 0
+        x.c = x.wk > 0 and x.wq / x.wk or (x.prior and x.prior.c) or 0
+        x.pk, x.pq = nil, nil
+    end
+    ns.OrderBy(rows, "-p", "item")
+    return rows, n, ns.LearnFiab(n, opts.measured)
+end
+
+--------------------------------------------------------------------------------
+-- Temps de montée
+--------------------------------------------------------------------------------
+
+--- Secondes pour passer de from à to quand les points /h dépendent de la compétence : rateAt(x) = points /h à x, constant
+--- jusqu'au seuil suivant ; cuts = seuils (couleurs) ou "point" (chaque point). 0 si déjà au palier ; nil si le rythme
+--- tombe à 0 avant (plus rien ne rapporte).
+function ns.SkillEtaCurve(from, to, rateAt, cuts)
+    from, to = tonumber(from), tonumber(to)
+    if not from or not to then return nil end
+    if from >= to then return 0 end
+    local set = { [to] = true }
+    if cuts == "point" then
+        for v = from + 1, to - 1 do set[v] = true end
+    else
+        for _, v in ipairs(type(cuts) == "table" and cuts or {}) do
+            v = tonumber(v)
+            if v and v > from and v < to then set[v] = true end
+        end
+    end
+    local list = {}
+    for v in pairs(set) do list[#list + 1] = v end
+    table.sort(list)
+    local t, x = 0, from
+    for _, nx in ipairs(list) do
+        local rate = tonumber(rateAt(x))
+        if not rate or rate <= 0 then return nil end
+        t = t + ns.TimeAtRate(nx - x, rate)
+        x = nx
+    end
+    return t
+end
