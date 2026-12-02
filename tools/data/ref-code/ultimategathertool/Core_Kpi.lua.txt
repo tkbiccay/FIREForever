@@ -1,0 +1,871 @@
+-- UltimateGatherTool : chiffres clés de la session de farm (calcul seul ; l'affichage viendra avec la refonte de
+-- l'interface). Écrit ici (pas de source copiée). Validés par l'auteur le 14/11/2026 (« Ok alors met tout en place »,
+-- sauf le plafond de saturation de l'HV, non fait).
+--
+-- Chaque chiffre est une fonction qui rend : valeur, fiabilité, détail (table). Fiabilité : ns.KPI_MESURE « mesuré »,
+-- ns.KPI_ESTIME « estimé » (une part vient d'un prix HV, d'une estimation ou d'une donnée illisible), ns.KPI_PEU
+-- « peu de données » (valeur nil ou à prendre avec prudence). Ce qui est illisible est estimé ou exclu, jamais deviné.
+--
+--  1. ns.KpiNetGold(s, now)        or /h en tête = (ramassé − réparations − composants achetés) ÷ temps actif (le transformé est à part, d.craft) ;
+--                                  session de récolte (ns.FarmGathering) : sans les dépenses (lot « achatsapart », 0.8.5)
+--  2. ns.KpiVsAverage(s, now)      écart en % à ta moyenne (même zone principale, mêmes métiers), dès 3 sessions passées
+--  3. ns.KpiDeadTime(s, now)       part du temps actif passée plus de 20 s sans récolte ni combat
+--  4. ns.KpiSkillPerHour(s, now)   points de métier par heure, par source (compétence sans bonus, ns.FarmSkillGain)
+--  5. ns.KpiProjection(s, itemID, target, have, now)  temps pour avoir target objets au rythme de la session
+--  6. ns.KpiLuck(s, now)           part de la valeur due aux objets rares (qualité ≥ 3, ou chance de butin < 2 %)
+--  7. ns.KpiSeries(n)              les 20 dernières sessions (date, zone, or /h, or net /h), la plus ancienne d'abord
+--  8. ns.KpiSellChoice(itemID, qty, deposit) / ns.KpiSellList(s)  marchand ou HV (net de la commission), marge ; 0.8.11 :
+--     « désenchanter » quand il rapporte plus ; 0.8.13 (lot « plusoffrant ») : une vue de ns.BestSale (Core/Items.lua)
+--  9. ns.KpiCompetition(s)         [S] kills d'une même créature plus espacés (> 50 %) que d'habitude sur la zone
+--  ns.KpiAll(s, now) : tout d'un coup ({ value, fiab, detail } par chiffre). ns.KpiArchived(h) : h.kpi ou nil.
+--
+-- État dans la session (s.kpi, gardé avec elle : /reload) = { v, full (suivi depuis le démarrage), last (dernière
+-- récolte ou fin de combat ; nil en pause), fight, dead (s), repairs, repairEst, buys, buyItems = { [itemID] = cuivre },
+-- other (dépenses chez un marchand exclues), kills = { [npcID] = { last, s, n } }, seen = { GUID … }, combat (s en combat,
+-- combats finis), combatAt (début du combat en cours, session comptée ; nil sinon), killN (kills : cadavres distincts),
+-- combatFull (vrai : combat et killN notés depuis le démarrage ; une session lancée avant le lot « tempsrecherche » ne l'a pas) }.
+-- Résumé archivé : h.kpi = { v = 2 (1 avant le lot « transforme2 » : net et netH comptaient craft), full, mix, net, netH, netFiab, craft, repairs, repairEst, buys, other, dead,
+-- deadShare, luck, luckShare, skillH = { [source] = points /h }, kills = { [npcID] = { s, n } }, combat (s en combat) et
+-- killN (kills : cadavres distincts) (lot « tempsrecherche », 0.8.15 : absents des résumés d'avant et d'une session lancée
+-- avant la mise à jour, qui n'a noté qu'une partie) }. Un résumé plus ancien n'a pas de h.kpi : les fonctions rendent
+-- nil ou l'ignorent.
+-- Lot « tempsrecherche » (le joueur : « justement dans la session on enregistre le temps mort je crois que c'est calculé en
+-- gros le temps hors combat et hors dépecage ») : le temps mort ne compte que les écarts de plus de 20 s ; le temps passé à
+-- chercher le mob suivant se lit donc par (temps actif − temps en combat − dépeçage) ÷ kills (Depecage/Model.lua,
+-- ns.SkinSearch). Le temps en combat est noté ici, une seule fois : PLAYER_REGEN_DISABLED → ENABLED pendant que la session
+-- compte (une pause ferme le combat en cours ; la reprise en combat en rouvre un ; un combat fini pendant que la session ne
+-- comptait pas (enregistrement coupé, session Dépeceur) n'est pas compté) ; ns.KpiCombatTime(s, now). Les kills aussi
+-- (k.killN : chaque cadavre neuf, par son GUID) : h.found.mob compte des fenêtres de butin (un butin de zone en a une pour
+-- plusieurs cadavres).
+--
+-- API du jeu (officielle) : GetMoney, CanMerchantRepair, GetRepairAllCost, GetMerchantItemID (sinon
+-- GetMerchantItemLink), BuyMerchantItem (hooksecurefunc), C_Item.GetItemCount (sinon GetItemCount), UnitAffectingCombat ;
+-- événements MERCHANT_SHOW, MERCHANT_UPDATE, MERCHANT_CLOSED, PLAYER_MONEY, PLAYER_REGEN_DISABLED / ENABLED ; bus GATHER.
+local _, ns = ...
+
+local Clean, Call = ns.Clean, ns.Call
+
+ns.KPI_MESURE, ns.KPI_ESTIME, ns.KPI_PEU = "mesuré", "estimé", "peu de données"
+local MES, EST, PEU = ns.KPI_MESURE, ns.KPI_ESTIME, ns.KPI_PEU
+
+ns.KPI_DEAD_GAP = 20        -- s sans récolte ni combat au-delà desquelles l'écart entier est du temps mort
+ns.KPI_MIN_PAST = 3         -- sessions passées pour une moyenne
+ns.KPI_RARE_QUALITY = 3     -- qualité « rare » (bleu) et au-dessus
+ns.KPI_RARE_CHANCE = 0.02   -- chance de butin estimée sous laquelle un objet est de la chance
+ns.KPI_SERIES = 20          -- sessions de la série
+ns.KPI_DISPUTE = 1.5        -- kills 50 % plus espacés que d'habitude : zone disputée ?
+ns.KPI_KILLS_MIN = 3        -- intervalles de la session pour comparer une créature
+ns.KPI_KILLS_PAST = 5       -- intervalles passés (sur la zone) pour avoir une habitude
+ns.KPI_DISPUTE_TEXT = "zone disputée ?"
+
+local PAUSE = 300           -- comme Core/Session.lua : un écart plus long est une pause, hors du temps actif
+local BUY_WINDOW = 2        -- s entre BuyMerchantItem et le PLAYER_MONEY qui le paie
+local SEEN = 50             -- cadavres gardés pour ne compter un kill qu'une fois
+local TRADEGOODS = (Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods) or 7
+local REAGENT = (Enum and Enum.ItemClass and Enum.ItemClass.Reagent) or 5
+local LUCK_KEEP = 5         -- s de cache de la part de chance
+
+local function MinActive() return ns.FARM_MIN_ACTIVE or 300 end
+
+--------------------------------------------------------------------------------
+-- État
+--------------------------------------------------------------------------------
+
+local function KState(s, full)
+    if type(s) ~= "table" then return nil end
+    local k = s.kpi
+    if type(k) ~= "table" then
+        k = { v = 1, full = full and true or false, last = s.last or time() }
+        s.kpi = k
+    end
+    k.dead = tonumber(k.dead) or 0
+    k.combat = tonumber(k.combat) or 0
+    k.repairs, k.repairEst = tonumber(k.repairs) or 0, tonumber(k.repairEst) or 0
+    k.buys, k.other = tonumber(k.buys) or 0, tonumber(k.other) or 0
+    for _, key in ipairs({ "buyItems", "kills", "seen" }) do
+        if type(k[key]) ~= "table" then k[key] = {} end
+    end
+    return k
+end
+
+--- La session en cours si elle compte. Lot « sessionetat » : la règle de la session (ns.FarmCounting : ni pause, ni
+--- enregistrement coupé, ni session Dépeceur en cours) ; avant, une session Dépeceur n'arrêtait pas les achats ici.
+local function Live()
+    return ns.FarmCounting and ns.FarmCounting() or nil
+end
+
+--- Une récolte, un début ou une fin de combat à l'instant t : l'écart depuis la précédente est du temps mort s'il dépasse
+--- 20 s sans combat (au-delà de 5 min, c'est une pause : hors du temps actif, pas compté).
+local function Activity(k, t)
+    if not k.fight and type(k.last) == "number" then
+        local gap = t - k.last
+        if gap > ns.KPI_DEAD_GAP and gap <= PAUSE then k.dead = k.dead + gap end
+    end
+    k.last = t
+end
+
+--- Lot « tempsrecherche » : le temps en combat de la session (le seul écrivain : ouvrir à PLAYER_REGEN_DISABLED ou à la
+--- reprise en combat, fermer à PLAYER_REGEN_ENABLED ou à la pause).
+local function CombatOpen(k, t)
+    if type(k.combatAt) ~= "number" then k.combatAt = t end
+end
+
+local function CombatClose(k, t)
+    local at = tonumber(k.combatAt)
+    if at and t >= at then k.combat = (tonumber(k.combat) or 0) + (t - at) end
+    k.combatAt = nil
+end
+
+-- Crochets de Core/Session.lua.
+function ns.KpiStart(s)
+    if type(s) ~= "table" then return end
+    s.kpi = nil
+    local k = KState(s, true)
+    k.last = s.start or time()
+    k.fight = ns.InCombat()
+    k.combatFull, k.killN = true, 0
+    if k.fight then CombatOpen(k, k.last) end
+end
+
+function ns.KpiPause(s, now)
+    local k = type(s) == "table" and type(s.kpi) == "table" and KState(s)
+    if not k then return end
+    now = now or time()
+    Activity(k, now)
+    CombatClose(k, now)     -- la pause ne compte pas, même en combat
+    k.last = nil            -- la pause ne compte pas
+end
+
+function ns.KpiResume(s, now)
+    local k = type(s) == "table" and type(s.kpi) == "table" and KState(s)
+    if not k then return end
+    k.last = now or time()
+    k.combatAt = nil
+    k.fight = ns.InCombat()
+    if k.fight then CombatOpen(k, k.last) end
+end
+
+--- Lot « tempsrecherche » : secondes passées en combat pendant que la session comptait (combat en cours compris jusqu'à now,
+--- ou jusqu'à l'arrêt) ; 0 sans état.
+function ns.KpiCombatTime(s, now)
+    local k = type(s) == "table" and type(s.kpi) == "table" and s.kpi
+    if not k then return 0 end
+    local total = tonumber(k.combat) or 0
+    local at = tonumber(k.combatAt)
+    -- Le combat ouvert compte jusqu'à l'arrêt, ou jusqu'à maintenant tant que la session compte (pas en pause, enregistrement
+    -- pas coupé).
+    if at and not s.paused and (s.stop or Live() == s) then
+        local ref = s.stop or now or time()
+        if ref > at then total = total + (ref - at) end
+    end
+    return total
+end
+
+local luckCache
+
+function ns.KpiResetCache() luckCache = nil end
+
+--------------------------------------------------------------------------------
+-- Événements : récoltes, combat, kills, marchand
+--------------------------------------------------------------------------------
+
+local function SeenKill(k, guid)
+    for _, g in ipairs(k.seen) do if g == guid then return true end end
+    table.insert(k.seen, guid)
+    while #k.seen > SEEN do table.remove(k.seen, 1) end
+    return false
+end
+
+local function NoteKill(k, npcID, t)
+    k.killN = (tonumber(k.killN) or 0) + 1          -- lot « tempsrecherche » : chaque cadavre neuf (SeenKill l'a déjà filtré)
+    local e = k.kills[npcID]
+    if type(e) ~= "table" then
+        k.kills[npcID] = { last = t, s = 0, n = 0 }
+        return
+    end
+    local gap = t - (tonumber(e.last) or t)
+    if type(e.last) == "number" and gap >= 0 and gap <= PAUSE then
+        e.s, e.n = (tonumber(e.s) or 0) + gap, (tonumber(e.n) or 0) + 1
+    end
+    e.last = t
+end
+
+ns.Listen(ns.GATHER, function(info)
+    local s = Live()
+    if not s or type(info) ~= "table" then return end
+    local k = KState(s)
+    local t = time()
+    Activity(k, t)
+    -- Un kill : un cadavre neuf (pas une extraction suivante, un dépeçage ou une réouverture d'un cadavre déjà vu).
+    if Clean(info.kind) ~= "mob" or Clean(info.again) == true or type(info.first) == "table" then return end
+    local list = type(info.sources) == "table" and info.sources or nil
+    if not list then
+        local guid = Clean(info.guid)
+        if type(guid) == "string" then list = { [guid] = { npcID = Clean(info.entry) } } end
+    end
+    for guid, src in pairs(list or {}) do
+        guid = Clean(guid)
+        local npc = type(src) == "table" and tonumber(Clean(src.npcID)) or nil
+        if not npc and type(guid) == "string" and ns.NpcID then npc = ns.NpcID(guid) end
+        if type(guid) == "string" and npc and not SeenKill(k, guid) then NoteKill(k, npc, t) end
+    end
+end)
+
+--- Lot « tempsrecherche » (revue) : un combat qui commence ou finit pendant que la session ne compte pas (enregistrement
+--- coupé, session Dépeceur, sans pause) : le combat ouvert est oublié (sinon le prochain « fin de combat » compté ajoutait
+--- toute la durée sans compter).
+local function DropOpenCombat()
+    local cur = ns.FarmLive and ns.FarmLive()
+    if type(cur) == "table" and type(cur.kpi) == "table" then cur.kpi.combatAt = nil end
+end
+
+ns.On("PLAYER_REGEN_DISABLED", function()
+    local s = Live()
+    if not s then return DropOpenCombat() end
+    local k = KState(s)
+    local t = time()
+    Activity(k, t)
+    k.fight = true
+    CombatOpen(k, t)
+end)
+
+ns.On("PLAYER_REGEN_ENABLED", function()
+    local s = Live()
+    if not s then return DropOpenCombat() end
+    local k = KState(s)
+    local t = time()
+    k.fight = false
+    CombatClose(k, t)
+    k.last = t
+end)
+
+table.insert(ns.onLogin, function()
+    local s = ns.FarmLive and ns.FarmLive()
+    if s and type(s.kpi) == "table" then
+        s.kpi.fight = ns.InCombat()
+        -- Lot « tempsrecherche » : un combat ouvert avant le /reload et fini depuis : sa fin n'est pas connue, il n'est pas
+        -- compté ; toujours en combat : il continue.
+        if not s.kpi.fight then s.kpi.combatAt = nil end
+    end
+end)
+
+-- Marchand : l'argent dépensé pendant que sa fenêtre est ouverte. Achat juste demandé (BuyMerchantItem) : composant
+-- d'artisanat (classe artisanat ou composant, ou ns.IsReagent) compté, autre achat exclu ; sinon, chez un marchand qui
+-- répare, une baisse du coût de réparation = réparation (coût illisible : réparation estimée) ; le reste (rachat…) exclu.
+-- Une vente (l'argent monte) n'est rien : le butin est déjà valorisé.
+local merchant, pendingBuy
+
+local function RepairCost()
+    local cost = Call(GetRepairAllCost)
+    return type(cost) == "number" and cost or nil
+end
+
+local function OpenMerchant()
+    merchant = { repair = Call(CanMerchantRepair) == true, money = ns.PlayerMoney(), cost = RepairCost() }
+end
+
+ns.On("MERCHANT_SHOW", OpenMerchant)
+ns.On("MERCHANT_UPDATE", function() if not merchant then OpenMerchant() end end)
+ns.On("MERCHANT_CLOSED", function() merchant, pendingBuy = nil, nil end)
+
+local function IsReagent(id)
+    if type(id) ~= "number" then return false end
+    if ns.IsReagent then
+        local ok, r = pcall(ns.IsReagent, id)
+        if ok and r then return true end
+    end
+    local info = ns.ItemInfo(id)
+    return type(info) == "table" and (info.c == TRADEGOODS or info.c == REAGENT)
+end
+
+local function MerchantItem(index)
+    local id = tonumber(Call(GetMerchantItemID, index))
+    if not id then
+        local link = Call(GetMerchantItemLink, index)
+        id = ns.LinkItemID(link)
+    end
+    return id
+end
+
+if type(BuyMerchantItem) == "function" then
+    hooksecurefunc("BuyMerchantItem", function(index)
+        local id = MerchantItem(index)
+        pendingBuy = { id = id, reagent = IsReagent(id), at = GetTime() }
+    end)
+end
+
+ns.On("PLAYER_MONEY", function()
+    if not merchant then return end
+    local money = ns.PlayerMoney()
+    local before = merchant.money
+    merchant.money = money
+    local buy = pendingBuy
+    if buy and GetTime() - buy.at > BUY_WINDOW then buy = nil end
+    local cost, oldCost = RepairCost(), merchant.cost
+    merchant.cost = cost
+    local s = Live()
+    if not s or type(money) ~= "number" or type(before) ~= "number" or money >= before then return end
+    local spent = before - money
+    local k = KState(s)
+    if buy then
+        pendingBuy = nil
+        if buy.reagent then
+            k.buys = k.buys + spent
+            k.buyItems[buy.id] = (tonumber(k.buyItems[buy.id]) or 0) + spent
+        else
+            k.other = k.other + spent
+        end
+    elseif merchant.repair and cost and oldCost and cost < oldCost then
+        k.repairs = k.repairs + spent
+    elseif merchant.repair and not (cost and oldCost) then
+        k.repairs, k.repairEst = k.repairs + spent, k.repairEst + spent
+    else
+        k.other = k.other + spent
+    end
+end)
+
+--------------------------------------------------------------------------------
+-- 1. Or net par heure
+--------------------------------------------------------------------------------
+
+local function Active(s, now) return (ns.FarmActive(s, now)) or 0 end
+
+local function Craft(s)
+    if not ns.FarmCraft or not ns.FarmCraftGain then return 0 end
+    local ok, c = pcall(ns.FarmCraft, s)
+    if not ok or type(c) ~= "table" then return 0 end
+    local ok2, g = pcall(ns.FarmCraftGain, c)
+    return ok2 and tonumber(g) or 0
+end
+
+--- all : tout le ramassé (le résumé archivé garde le net complet) ; sinon ns.FarmRateValue, qui depuis le lot « encadre2 » (0.8.8)
+--- rend aussi tout le ramassé : d.bonus vaut toujours 0, d.total = le ramassé (l'ancienne règle « récolte seule » est partie).
+--- Rend l'or /h EN TÊTE, sa fiabilité, le détail d. Session de récolte (d.apart, ns.FarmGathering, lot « achatsapart » :
+--- l'auteur : « Non, à part ») : en tête = (récolte + transformé) ÷ temps actif, jamais moins les réparations et les achats,
+--- qui restent à part (d.repairs, d.buys) ; d.net = net après dépenses (montant), d.netPerHour (par heure), d.head = le
+--- montant de la tête. Autre session (dépeçage, libre, sans métier) : la tête est le net, d.head = d.net.
+--- Lot « transforme2 » (0.8.11) : le TRANSFORMÉ n'entre plus ni dans la tête ni dans le net (il comptait deux fois ce qui est
+--- déjà ramassé : la peau et le cuir qu'on en tire) : tête = le ramassé réel, net = ramassé − dépenses. Il reste à part,
+--- estimé : d.craft (le gain en plus si tu fabriques au lieu de vendre brut, matières comptées) et d.craftPerHour.
+function ns.KpiNetGold(s, now, all)
+    if type(s) ~= "table" then return nil, PEU end
+    local active = Active(s, now)
+    local gross, bonus, total, unknown
+    if all then
+        gross, _, unknown = ns.FarmShownValue(s)
+        bonus, total = 0, gross
+    else
+        gross, bonus, total, _, unknown = ns.FarmRateValue(s)
+    end
+    local k = type(s.kpi) == "table" and KState(s) or { repairs = 0, repairEst = 0, buys = 0, other = 0, buyItems = {} }
+    local craft = Craft(s)
+    local net = (gross or 0) - k.repairs - k.buys
+    local apart = ns.FarmGathering(s)
+    local head = apart and (gross or 0) or net
+    local perHour = ns.FarmPerHour(head, active)
+    local d = { gross = gross or 0, craft = craft, craftPerHour = ns.FarmPerHour(craft, active), repairs = k.repairs, repairEst = k.repairEst, buys = k.buys,
+        other = k.other, buyItems = k.buyItems, net = net, active = active, unknown = unknown or 0,
+        grossPerHour = ns.FarmPerHour(gross or 0, active), bonus = bonus or 0, total = total or gross or 0,
+        apart = apart, head = head, netPerHour = ns.FarmPerHour(net, active) }
+    -- Fiabilité du net (les dépenses : estimées si une réparation l'est ou si le suivi n'a pas couvert la session).
+    local netFiab = PEU
+    if d.netPerHour and active >= MinActive() then
+        netFiab = ((unknown or 0) > 0 or k.repairEst > 0 or k.full ~= true) and EST or MES
+    end
+    d.netFiab = netFiab
+    if not perHour or active < MinActive() then return perHour, PEU, d end
+    if apart then      -- la tête ne dépend pas des dépenses : leur suivi n'entre pas dans sa fiabilité
+        return perHour, (unknown or 0) > 0 and EST or MES, d
+    end
+    return perHour, netFiab, d
+end
+
+--------------------------------------------------------------------------------
+-- 2. Écart à ta moyenne
+--------------------------------------------------------------------------------
+
+-- Groupe du butin -> métier (anciens résumés sans h.kpi.mix).
+local GROUP_PROF = { depecage = "depecage", mob = "depecage", minage = "minage", herbes = "herbes" }
+
+local function MixText(set)
+    local list = {}
+    for p in pairs(set) do list[#list + 1] = p end
+    table.sort(list)
+    return table.concat(list, "+")
+end
+
+--- Les métiers d'une session : ceux des sources qui ont au moins une récolte (« depecage+minage »).
+local function Mix(s)
+    local set = {}
+    for _, src in ipairs(ns.SessionSources()) do
+        if (tonumber(type(s.bySrc) == "table" and s.bySrc[src.id]) or 0) > 0 then set[src.prof or src.id] = true end
+    end
+    return MixText(set)
+end
+ns.KpiMix = Mix
+
+--- Les métiers d'un résumé : h.kpi.mix, sinon déduits de ses groupes, sinon son métier principal.
+local function HistMix(h)
+    if type(h.kpi) == "table" and type(h.kpi.mix) == "string" then return h.kpi.mix end
+    local set = {}
+    for key, g in pairs(type(h.groups) == "table" and h.groups or {}) do
+        if GROUP_PROF[key] and type(g) == "table" and (tonumber(g.value) or 0) > 0 then set[GROUP_PROF[key]] = true end
+    end
+    if next(set) == nil and type(h.prof) == "string" and h.prof ~= "ugt" then set[h.prof] = true end
+    return MixText(set)
+end
+
+local function History()
+    local f = ns.Sub("farm")
+    return type(f) == "table" and type(f.hist) == "table" and f.hist or {}
+end
+
+--- Le métier est-il dans la session h (son métier principal ou un de ses métiers h.kpi.mix) ?
+local function ProfIn(h, prof)
+    if h.prof == prof then return true end
+    local mix = type(h.kpi) == "table" and h.kpi.mix
+    if type(mix) == "string" then
+        for p in mix:gmatch("[^+]+") do if p == prof then return true end end
+    end
+    return false
+end
+
+--- Lot « stockkpi » (0.8.13) : LA moyenne d'or /h de tes sessions archivées (brut : Σ valeur comptée dans le taux,
+--- ns.FarmRateArchived, ÷ Σ temps actif). filter = { zone (carte), prof (métier de la session), mix (mêmes métiers que
+--- ns.KpiMix), exclude (début de la session à écarter : elle-même), minActive (s, défaut 60 : une session plus courte ne
+--- compte pas) } ; un champ absent ne filtre pas. Rend cuivre /h ou nil, n (sessions), fiabilité ("m" dès ns.KPI_MIN_PAST,
+--- "p" avant). Le HUD (« ±% vs ta moyenne »), l'onglet Sessions, l'or /h d'une zone ou d'un métier passent ici.
+function ns.GoldPerHourAverage(filter)
+    filter = type(filter) == "table" and filter or {}
+    local minA = tonumber(filter.minActive) or 60
+    local sumV, sumA, n = 0, 0, 0
+    for _, h in ipairs(History()) do
+        local a = type(h) == "table" and tonumber(h.active)
+        if a and a > 0 and a >= minA and (filter.exclude == nil or h.start ~= filter.exclude)
+            and (filter.zone == nil or h.zone == filter.zone) and (filter.prof == nil or ProfIn(h, filter.prof))
+            and (filter.mix == nil or HistMix(h) == filter.mix) then
+            local v = ns.FarmRateArchived(h)
+            if v then sumV, sumA, n = sumV + v, sumA + a, n + 1 end
+        end
+    end
+    if n == 0 then return nil, 0 end
+    return ns.PerHour(sumV, sumA, 0), n, n >= ns.KPI_MIN_PAST and "m" or "p"
+end
+
+--- Lot « stockkpi » : l'écart d'une session à ta moyenne, une règle pour le HUD et l'onglet Sessions : même zone principale,
+--- mêmes métiers, la session elle-même écartée, sessions d'au moins 60 s, au moins ns.KPI_MIN_PAST. x = la session en cours
+--- (raw : vrai) ou un résumé (ns.FarmSummary, archive). Rend fraction (0,12 = +12 %) ou nil, avg, n, zone, mix.
+function ns.GoldPerHourVs(x, perHour, raw)
+    if type(x) ~= "table" then return nil, nil, 0 end
+    local zone = raw and ns.FarmZone(x) or x.zone
+    local mix = raw and Mix(x) or HistMix(x)
+    if not zone then return nil, nil, 0, zone, mix end
+    local avg, n = ns.GoldPerHourAverage({ zone = zone, mix = mix, exclude = x.start })
+    if not perHour or not avg or avg <= 0 or n < ns.KPI_MIN_PAST then return nil, avg, n, zone, mix end
+    return perHour / avg - 1, avg, n, zone, mix
+end
+
+function ns.KpiVsAverage(s, now)
+    if type(s) ~= "table" then return nil, PEU end
+    local active = Active(s, now)
+    local cur = ns.FarmPerHour((ns.FarmRateValue(s)) or 0, active)
+    local vs, avg, n, zone, mix = ns.GoldPerHourVs(s, cur, true)
+    local d = { cur = cur, avg = avg, n = n, zone = zone, mix = mix }
+    if not vs then return nil, PEU, d end
+    return vs * 100, active >= MinActive() and MES or PEU, d
+end
+
+--------------------------------------------------------------------------------
+-- 3. Temps mort
+--------------------------------------------------------------------------------
+
+local function DeadAt(s, k, now)
+    local dead = k.dead
+    local ref = s.stop or now or time()
+    if not s.paused and not k.fight and type(k.last) == "number" then
+        local gap = ref - k.last
+        if gap > ns.KPI_DEAD_GAP and gap <= PAUSE then dead = dead + gap end
+    end
+    return dead
+end
+
+function ns.KpiDeadTime(s, now)
+    if type(s) ~= "table" or type(s.kpi) ~= "table" then return nil, PEU end
+    local k = KState(s)
+    local active = Active(s, now)
+    local dead = DeadAt(s, k, now)
+    local d = { dead = dead, active = active }
+    if active <= 0 then return nil, PEU, d end
+    local share = math.min(1, dead / active)
+    if active < MinActive() then return share, PEU, d end
+    return share, k.full == true and MES or EST, d
+end
+
+--------------------------------------------------------------------------------
+-- 4. Points de métier par heure
+--------------------------------------------------------------------------------
+
+function ns.KpiSkillPerHour(s, now)
+    local list = {}
+    if type(s) ~= "table" then return list, PEU end
+    local active = Active(s, now)
+    for _, src in ipairs(ns.SessionSources()) do
+        if src.lignes then
+            local gain = ns.FarmSkillGain(s, src.id)
+            if gain then
+                list[#list + 1] = { id = src.id, nom = src.skillLabel or src.nom, gain = gain,
+                    perHour = ns.FarmPerHour(gain, active) }
+            end
+        end
+    end
+    if #list == 0 or active < MinActive() then return list, PEU end
+    return list, MES
+end
+
+--------------------------------------------------------------------------------
+-- 5. Projection d'un objectif
+--------------------------------------------------------------------------------
+
+--- Lot « etapesuivante » (0.8.13) : la case « Objectif » des chiffres clés lit ns.GoalProgress (Core/Objectifs.lua), la même
+--- réponse que la section Objectif de l'encadré et le lanceur (stock de départ + ramassé, borné à la quantité voulue) :
+--- l'objet visé encore à faire (sinon le premier), pour la session en cours seulement. Rend Pack-able secs, fiab, détail.
+local function GoalProjection(s)
+    if type(s) ~= "table" or s.stop or not (ns.GoalActive and ns.GoalActive() and ns.GoalProgress) then return nil end
+    local cur = ns.FarmCurrent and ns.FarmCurrent()
+    if cur ~= s then return nil end
+    local ok, g = pcall(ns.GoalProgress)
+    if not ok or type(g) ~= "table" or type(g.items) ~= "table" then return nil end
+    local pick
+    for _, e in ipairs(g.items) do if not e.reached then pick = e break end end
+    pick = pick or g.items[1]
+    if not pick then return nil end
+    local d = { itemID = pick.id, target = pick.qty, have = pick.done, got = pick.got, goal = true }
+    if pick.reached then return 0, MES, d end
+    return pick.eta, pick.etaFiab or PEU, d
+end
+
+local function SessionCount(s, itemID)
+    local n = type(s.items) == "table" and tonumber(s.items[itemID]) or 0
+    return n or 0
+end
+
+--- Lot « stockkpi » : ce que tu as = le stock utilisable (ns.StockUsable), le tien lu en direct (sacs et banque, ns.BagCount) ;
+--- nil si le jeu ne le dit pas.
+local function BagCount(itemID)
+    if not ns.BagCount(itemID, true) then return nil end
+    return (ns.StockUsable(itemID, { live = true }))
+end
+
+--- Secondes pour avoir target exemplaires de itemID au rythme de la session ;
+--- have : ce que tu as déjà (défaut : sacs et banque lus par le jeu ; illisible : le ramassé de la session, estimé).
+function ns.KpiProjection(s, itemID, target, have, now)
+    if type(s) ~= "table" then return nil, PEU end
+    target = tonumber(target)
+    if type(itemID) ~= "number" or not target then return nil, PEU end
+    local got = SessionCount(s, itemID)
+    local haveKnown = have ~= nil
+    if have == nil then
+        have = BagCount(itemID)
+        haveKnown = have ~= nil
+        have = have or got
+    end
+    local active = Active(s, now)
+    local d = { itemID = itemID, target = target, have = have, got = got, active = active }
+    d.remaining = math.max(0, target - have)
+    if d.remaining == 0 then return 0, haveKnown and MES or EST, d end
+    if got <= 0 or active < 60 then return nil, PEU, d end
+    d.rate = ns.PerHour(got, active)
+    local secs = ns.TimeAtRate(d.remaining, d.rate)
+    if active < MinActive() or got < 3 then return secs, PEU, d end
+    return secs, EST, d
+end
+
+--------------------------------------------------------------------------------
+-- 6. Part de chance
+--------------------------------------------------------------------------------
+
+--- Chance de butin estimée d'un objet ramassé sur des mobs de la session (données du dépeçage, ns.MobValue), la plus
+--- haute des mobs qui l'ont donné ; nil sans donnée.
+local function DropChance(s, itemID)
+    if not ns.MobValue or not ns.ItemPerMob then return nil end
+    local st = type(s.src) == "table" and type(s.src.mob) == "table" and s.src.mob or nil
+    local best
+    for npcID, e in pairs(st and type(st.mobs) == "table" and st.mobs or {}) do
+        if type(npcID) == "number" and type(e) == "table" and type(e.items) == "table" and e.items[itemID] then
+            local ok, stats = pcall(ns.MobValue, npcID)
+            if ok and type(stats) == "table" then
+                local ok2, c = pcall(ns.ItemPerMob, stats, itemID)
+                c = ok2 and tonumber(c) or nil
+                if c and c > 0 and (not best or c > best) then best = c end
+            end
+        end
+    end
+    return best
+end
+
+function ns.KpiLuck(s, now)
+    if type(s) ~= "table" then return nil, PEU end
+    local t = GetTime()
+    local total, _, unknown, rows = ns.FarmShownValue(s)
+    local key = tostring(total) .. ":" .. #rows
+    local c = luckCache
+    local luck, byChance
+    if c and c.s == s and c.key == key and (s.stop or t - c.t < LUCK_KEEP) then
+        luck, byChance = c.luck, c.byChance
+    else
+        luck, byChance = 0, false
+        local rare = {}
+        for _, r in ipairs(rows) do
+            if type(r.key) == "number" and (r.total or 0) > 0 then
+                local info = ns.ItemInfo(r.key)
+                local q = type(info) == "table" and tonumber(info.q) or nil
+                local why
+                if q and q >= ns.KPI_RARE_QUALITY then
+                    why = "qualité"
+                else
+                    local chance = DropChance(s, r.key)
+                    if chance and chance < ns.KPI_RARE_CHANCE then why, byChance = "chance", true end
+                end
+                if why then
+                    luck = luck + r.total
+                    rare[#rare + 1] = { key = r.key, name = r.name, total = r.total, why = why }
+                end
+            end
+        end
+        luckCache = { s = s, key = key, t = t, luck = luck, byChance = byChance, rare = rare }
+        c = luckCache
+    end
+    local active = Active(s, now)
+    local d = { luck = luck, total = total or 0, rare = c.rare, withoutPerHour = ns.FarmPerHour((total or 0) - luck, active),
+        perHour = ns.FarmPerHour(total or 0, active), unknown = unknown or 0 }
+    if (total or 0) <= 0 then return nil, PEU, d end
+    local share = luck / total
+    if active < MinActive() then return share, PEU, d end
+    return share, byChance and EST or MES, d
+end
+
+--------------------------------------------------------------------------------
+-- 7. Série des dernières sessions
+--------------------------------------------------------------------------------
+
+--- Lot « transforme2 » (0.8.11) : h.kpi.v < 2 = résumé d'avant, dont net et netH comptaient le transformé (h.kpi.craft) quand la
+--- session n'était pas une session de récolte ; on le retire à la lecture quand h.kpi.craft est connu (sinon, rien à retirer).
+local function OldCraft(k)
+    if (tonumber(k.v) or 1) >= 2 then return 0 end
+    return tonumber(k.craft) or 0
+end
+
+--- Or /h EN TÊTE d'un résumé archivé (même règle que ns.KpiNetGold à la lecture) : une session de récolte (ns.FarmGathering)
+--- lit sa récolte comptée dans le taux (ns.FarmRateArchived : tout le ramassé), sans h.kpi.repairs ni h.kpi.buys, qui sont
+--- rangés à part, et sans le transformé. Autre session : h.kpi.netH (net après dépenses, sans le transformé : celui des
+--- anciens résumés est retiré). Rend l'or /h, fiabilité ; nil sans h.kpi (ou sans minute active).
+function ns.KpiArchivedNetH(h)
+    local k = type(h) == "table" and type(h.kpi) == "table" and h.kpi or nil
+    if not k or not tonumber(k.netH) then return nil end
+    local active = tonumber(h.active)
+    if not ns.FarmGathering(h) then
+        local old = OldCraft(k)
+        local oldH = old ~= 0 and ns.PerHour(old, active)
+        if oldH then return tonumber(k.netH) - oldH, k.netFiab end
+        return tonumber(k.netH), k.netFiab
+    end
+    local rv, _, _, _, unknown = ns.FarmRateArchived(h)
+    local perHour = ns.PerHour(rv or 0, active)
+    if not perHour then return nil end
+    local fiab = active < MinActive() and PEU or ((unknown or 0) > 0 and EST or MES)
+    return perHour, fiab
+end
+
+--- Net après dépenses /h d'un résumé archivé : la récolte comptée dans le taux − réparations − composants achetés (session de
+--- récolte), sinon h.kpi.netH (sans le transformé). Rend l'or /h, fiabilité ; nil sans h.kpi.
+function ns.KpiArchivedNetAfter(h)
+    local k = type(h) == "table" and type(h.kpi) == "table" and h.kpi or nil
+    if not k or not tonumber(k.netH) then return nil end
+    if not ns.FarmGathering(h) then return ns.KpiArchivedNetH(h) end
+    local rv = ns.FarmRateArchived(h)
+    local perHour = ns.PerHour((rv or 0) - (tonumber(k.repairs) or 0) - (tonumber(k.buys) or 0), h.active)
+    if not perHour then return nil end
+    return perHour, k.netFiab
+end
+
+--- Net après dépenses (montant, cuivre) d'un résumé archivé, sans le transformé ; nil sans h.kpi.net.
+function ns.KpiArchivedNet(h)
+    local k = type(h) == "table" and type(h.kpi) == "table" and h.kpi or nil
+    if not k or not tonumber(k.net) then return nil end
+    return tonumber(k.net) - OldCraft(k)
+end
+
+--- Le transformé (estimé, à part) d'un résumé archivé : gain en plus, et par heure (nil sans minute active) ; 0 sans lui.
+function ns.KpiArchivedCraft(h)
+    local k = type(h) == "table" and type(h.kpi) == "table" and h.kpi or nil
+    local craft = k and tonumber(k.craft) or 0
+    if craft <= 0 then return 0, nil end
+    return craft, ns.FarmPerHour(craft, tonumber(h.active))
+end
+
+function ns.KpiSeries(n)
+    n = n or ns.KPI_SERIES
+    local out = {}
+    for _, h in ipairs(History()) do
+        if #out >= n then break end
+        if type(h) == "table" and tonumber(h.start) then
+            local netH, netFiab = ns.KpiArchivedNetH(h)
+            out[#out + 1] = { start = tonumber(h.start), zone = h.zone, zoneName = h.zone and ns.MapName(h.zone) or nil,
+                goldH = ns.FarmPerHour((ns.FarmRateArchived(h)) or 0, tonumber(h.active)),
+                netH = netH, netFiab = netFiab, prof = h.prof, main = h.main }
+        end
+    end
+    -- La plus ancienne d'abord (axe du temps d'un graphique).
+    for i = 1, math.floor(#out / 2) do out[i], out[#out + 1 - i] = out[#out + 1 - i], out[i] end
+    return out, #out >= ns.KPI_MIN_PAST and MES or PEU
+end
+
+--------------------------------------------------------------------------------
+-- 8. Marchand ou HV
+--------------------------------------------------------------------------------
+
+ns.KPI_SELL_DE = "désenchanter"
+
+--- Libellé court d'un choix : « HV », « Marchand », « Désench. » (« Désench. (Nom) » si seul un autre perso peut).
+function ns.KpiSellLabel(d)
+    local best = type(d) == "table" and d.best or d
+    if best == "HV" then return "HV net" end           -- lot « commissionfixe » : une vente HV est nette de la commission
+    if best == ns.KPI_SELL_DE then
+        return "Désench." .. ((type(d) == "table" and d.deWho) and (" (" .. d.deWho .. ")") or "")
+    end
+    return "Marchand"
+end
+
+--- Meilleure vente d'un objet (lot « plusoffrant », 0.8.13 : une vue de ns.BestSale, Core/Items.lua, la même règle que la
+--- fin de session, l'infobulle et les recettes) : "HV" (prix Auctionator moins la commission, tronqué, moins le dépôt s'il
+--- est connu), "marchand" ou « désenchanter » (ns.KPI_SELL_DE : un enchanteur du compte peut et il rapporte plus) ; à
+--- égalité, le moins d'effort. Marge = écart avec le second meilleur choix, pour qty (0 sans second choix). Objet gris,
+--- lié ou de quête : marchand (mesuré). Sans prix HV : marchand, peu de données. Avec un prix HV ou le désenchantement :
+--- estimé (une annonce, pas une vente ; une moyenne sur la table). d.de, d.deWho (nil = toi, sinon le nom de l'autre
+--- perso), d.deFiab gardés même quand la vente gagne.
+function ns.KpiSellChoice(itemID, qty, deposit)
+    qty = tonumber(qty) or 1
+    local info = type(itemID) == "number" and ns.ItemInfo(itemID) or nil
+    if type(info) ~= "table" then return nil, PEU end
+    local unit, how, s = ns.BestSale(itemID, { qty = qty, deposit = deposit })
+    local d = { item = itemID, qty = qty, vendor = s.vendor, ah = s.ah, ahNet = s.ahNet, cut = s.cut }
+    if s.deOk and s.de then d.de, d.deWho, d.deFiab = s.de, s.who, s.deInfo and s.deInfo.fiab end
+    if how == "quête" or how == "inconnu" then how, unit = "marchand", s.vendor end
+    d.best, d.unit = how == "désenchanter" and ns.KPI_SELL_DE or how, unit
+    d.margin = s.secondUnit and (unit - s.secondUnit) * qty or 0
+    local QUEST = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
+    local fiab = EST
+    if how == "désenchanter" then fiab = EST                -- une moyenne sur la table du désenchantement
+    elseif info.quest or info.c == QUEST or info.q == 0 or info.b == 1 then fiab = MES
+    elseif not s.ah then fiab = PEU end
+    return d.best, fiab, d
+end
+
+--- Choix pour chaque objet ramassé dans la session (figé à l'arrêt : mêmes quantités), la plus grosse marge d'abord.
+function ns.KpiSellList(s)
+    local out = {}
+    if type(s) ~= "table" then return out end
+    local _, _, _, rows = ns.FarmShownValue(s)
+    for _, r in ipairs(rows) do
+        if type(r.key) == "number" and not r.spent and (tonumber(r.q) or 0) > 0 then   -- pas un objet désenchanté
+            local best, fiab, d = ns.KpiSellChoice(r.key, r.q)
+            if best then
+                d.fiab = fiab
+                out[#out + 1] = d
+            end
+        end
+    end
+    ns.OrderBy(out, "-margin", "item")
+    return out
+end
+
+--------------------------------------------------------------------------------
+-- 9. Zone disputée ? [S]
+--------------------------------------------------------------------------------
+
+--- [S] Indice seulement (non vérifié en jeu) : le temps moyen entre deux kills d'une même créature dans la session,
+--- comparé à celui de tes sessions passées sur la même zone principale ; plus de 50 % au-dessus : « zone disputée ? ».
+--- Rend vrai / faux, fiabilité (estimé, ou peu de données sans créature comparable), { zone, list }.
+function ns.KpiCompetition(s)
+    if type(s) ~= "table" or type(s.kpi) ~= "table" then return false, PEU, { list = {} } end
+    local k = KState(s)
+    local zone = ns.FarmZone(s)
+    local list, flag = {}, false
+    for npcID, e in pairs(k.kills) do
+        local n = tonumber(e.n) or 0
+        if type(npcID) == "number" and n >= ns.KPI_KILLS_MIN and zone then
+            local ps, pn = 0, 0
+            for _, h in ipairs(History()) do
+                local hk = type(h) == "table" and h.zone == zone and h.start ~= s.start and type(h.kpi) == "table"
+                    and type(h.kpi.kills) == "table" and h.kpi.kills[npcID]
+                if type(hk) == "table" then
+                    ps, pn = ps + (tonumber(hk.s) or 0), pn + (tonumber(hk.n) or 0)
+                end
+            end
+            if pn >= ns.KPI_KILLS_PAST and ps > 0 then
+                local cur, usual = (tonumber(e.s) or 0) / n, ps / pn
+                local ratio = cur / usual
+                local disputed = ratio > ns.KPI_DISPUTE
+                if disputed then flag = true end
+                list[#list + 1] = { npcID = npcID, name = ns.CreatureName and ns.CreatureName(npcID) or nil, cur = cur,
+                    usual = usual, ratio = ratio, n = n, pastN = pn, disputed = disputed }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.ratio > b.ratio end)
+    local d = { zone = zone, list = list, text = flag and ns.KPI_DISPUTE_TEXT or nil }
+    if #list == 0 then return false, PEU, d end
+    return flag, EST, d
+end
+
+--------------------------------------------------------------------------------
+-- Tout, résumé archivé
+--------------------------------------------------------------------------------
+
+local function Pack(v, f, d) return { value = v, fiab = f, detail = d } end
+
+--- Tous les chiffres de la session s (en cours ou arrêtée), pour l'interface.
+function ns.KpiAll(s, now)
+    local skill, skillF = ns.KpiSkillPerHour(s, now)
+    local series, seriesF = ns.KpiSeries()
+    local goal = { GoalProjection(s) }
+    return {
+        net = Pack(ns.KpiNetGold(s, now)),
+        vsAverage = Pack(ns.KpiVsAverage(s, now)),
+        dead = Pack(ns.KpiDeadTime(s, now)),
+        skill = { value = skill, fiab = skillF },
+        projection = goal[3] and Pack(goal[1], goal[2], goal[3]) or nil,
+        luck = Pack(ns.KpiLuck(s, now)),
+        series = { value = series, fiab = seriesF },
+        sell = { value = ns.KpiSellList(s) },
+        competition = Pack(ns.KpiCompetition(s)),
+    }
+end
+
+--- Chiffres clés d'un résumé archivé, ou nil (résumé d'avant les chiffres clés, ou importé).
+function ns.KpiArchived(h)
+    return type(h) == "table" and type(h.kpi) == "table" and h.kpi or nil
+end
+
+--- Champs archivés dans h.kpi (crochet de ns.FarmSummary).
+function ns.KpiSummary(s, h, now)
+    if type(s) ~= "table" then return nil end
+    local _, _, nd = ns.KpiNetGold(s, now, true)     -- net complet (après dépenses) : les règles du taux et des dépenses s'appliquent à la lecture
+    local netH, netF = nd.netPerHour, nd.netFiab
+    local deadShare, _, dd = ns.KpiDeadTime(s, now)
+    local luckShare, _, ld = ns.KpiLuck(s, now)
+    local skill = ns.KpiSkillPerHour(s, now)
+    local k = type(s.kpi) == "table" and KState(s) or nil
+    local out = { v = 2, full = k and k.full == true or false, mix = Mix(s), net = nd.net, netH = netH, netFiab = netF,
+        craft = nd.craft, repairs = nd.repairs, repairEst = nd.repairEst, buys = nd.buys, other = nd.other,
+        dead = dd and dd.dead or nil, deadShare = deadShare, luck = ld and ld.luck or nil, luckShare = luckShare,
+        skillH = {}, kills = {},
+        -- Lot « tempsrecherche » : seulement pour une session suivie depuis son démarrage par cette version (sinon partiels).
+        combat = k and k.combatFull and math.floor(ns.KpiCombatTime(s, now) + 0.5) or nil,
+        killN = k and k.combatFull and tonumber(k.killN) or nil }
+    for _, r in ipairs(skill) do if r.perHour then out.skillH[r.id] = r.perHour end end
+    for npcID, e in pairs(k and k.kills or {}) do
+        if type(e) == "table" and (tonumber(e.n) or 0) > 0 then out.kills[npcID] = { s = e.s, n = e.n } end
+    end
+    return out
+end

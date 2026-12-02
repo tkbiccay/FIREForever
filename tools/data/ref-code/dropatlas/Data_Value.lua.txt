@@ -1,0 +1,262 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Modèle de valeur d'un farm. Tout est recalculé à l'affichage avec les prix ACTUELS :
+-- un nouveau scan de l'HV revalorise donc tout l'historique de kills, sans rien
+-- recalculer en base. Pas d'appel d'interface ici (seulement la lecture d'un prix
+-- marchand absent du cache) : ce module est testable hors du jeu.
+local Value = {}
+ns.Value = Value
+
+-- Commission prélevée par l'hôtel des ventes sur une vente.
+Value.AH_CUT = 0.05
+
+-- Lecture via la vue (ns.Index) : la valeur suit les données affichées (perso,
+-- communauté ou les deux).
+local function sources() return ns.Index.sources end
+local function items() return ns.Index.items end
+
+-- Prix marchand, mis en cache dans la méta de l'item. S'il manquait au moment du loot
+-- (item pas encore en cache client), on le complète dès que le client le connaît. Public :
+-- les bonnes affaires (Data/Deals.lua) comparent l'HV au rachat du marchand.
+-- Cache de session pour les items SANS méta : les bonnes affaires demandent le prix marchand
+-- de chaque objet relevé à l'HV (des dizaines de milliers, presque jamais lootés). Sans ce
+-- cache, chaque recalcul rappelait GetItemInfo sur tous : ~6 Mo de valeurs temporaires et
+-- un gel de ~150 ms (mesuré en jeu). Seule une valeur connue est gardée : nil = item pas
+-- encore chargé par le client, on redemandera au prochain calcul.
+local vendorCache = {}
+
+local function vendorPrice(itemID)
+    local meta = items()[itemID]
+    if meta and meta.v then return meta.v end
+    local v = vendorCache[itemID]
+    if v then return v end
+    v = C_Item and select(11, C_Item.GetItemInfo(itemID))
+    if v then
+        vendorCache[itemID] = v
+        if meta then meta.v = v end
+    end
+    return v or 0
+end
+Value.VendorPrice = vendorPrice
+
+-- Prix d'un item = ce qu'on en tire au mieux : la revente au PNJ est un plancher toujours
+-- disponible, et l'HV rapporte son prix moins la commission. Un prix HV périmé est
+-- ignoré (voir Prices.STALE_DAYS) : seul le plancher marchand reste sûr.
+-- Ce que rapporte une vente à l'HV, commission déduite ; nil sans prix frais. Partagé
+-- avec les conseils de l'onglet HV (Data/Market.lua) : une seule règle « prix HV utilisable ».
+function Value.AhNet(itemID, now)
+    local ah, t = ns.Prices.Get(itemID)
+    if not ah or not ns.Prices.IsFresh(t, now) then return nil end
+    return ah * (1 - Value.AH_CUT)
+end
+
+-- Unités en vente à partir desquelles un prix HV compte pour MOITIÉ (voir Value.Price).
+Value.DEPTH_K = 5
+
+-- Ce qu'un objet rapporte RÉELLEMENT au joueur qui farme. Une annonce n'est pas une vente :
+-- mesuré sur une vraie sauvegarde (15/11/2026), une « Robe râpée » grise à 4 pc chez le
+-- marchand valait 5 po parce qu'UNE annonce fantaisiste avait été vue, et faisait à elle
+-- seule 98 % de la valeur d'un loup. Trois garde-fous, du plus sûr au plus fin :
+--  1. un objet gris se vend au marchand, personne ne l'achète à l'HV ;
+--  2. cours LISSÉ : le plus petit du prix du moment et de sa moyenne (dès TREND_MIN
+--     mesures), pour qu'un pic d'un jour ne gonfle pas la valeur ;
+--  3. PROFONDEUR : la part du prix au-dessus du marchand est pondérée par les unités en
+--     vente, n / (n + DEPTH_K). Un prix porté par une ou deux annonces n'est pas un marché
+--     où écouler son butin ; 0 en vente = seul le marchand est sûr. Limite assumée : un
+--     objet rare ÉPUISÉ est compté au marchand jusqu'au prochain relevé qui le voit en
+--     vente (rien ne le distingue d'une annonce fantaisiste disparue).
+-- Renvoie le prix, puis de quoi l'expliquer quand l'HV a été réduit : le prix sans
+-- garde-fou, la raison ("grey" ou "depth") et les unités en vente.
+function Value.Price(itemID, now)
+    local vendor = vendorPrice(itemID)
+    local raw = Value.AhNet(itemID, now or time())
+    if not raw or raw <= vendor then return vendor end
+    local meta = items()[itemID]
+    if meta and meta.q == 0 then return vendor, raw, "grey" end
+    local entry = ns.Prices.Entry(itemID)
+    local net = raw
+    if entry.a and (entry.an or 0) >= ns.Market.TREND_MIN then net = math.min(net, entry.a * (1 - Value.AH_CUT)) end
+    if net <= vendor then return vendor, raw, "depth", entry.n end
+    -- Quantité jamais relevée (prix vu en passant, sans scan) : ni marché prouvé ni marché
+    -- vide, on compte comme DEPTH_K unités (moitié).
+    local n = entry.n or Value.DEPTH_K
+    local price = vendor + (net - vendor) * n / (n + Value.DEPTH_K)
+    return price, raw, "depth", entry.n
+end
+
+-- Écarts types retirés de l'estimation pour la valeur PRUDENTE (environ 84 % de chances
+-- que la vraie valeur soit au-dessus). 1 et non 1,96 : sur une table de butin à queue
+-- longue, 1,96 ramenait presque tous les monstres à zéro.
+Value.SAFE_Z = 1
+
+-- Valeur des drops d'une source rapportée à UN kill (divisor = kills de la créature), et
+-- VARIANCE de cette valeur. Par objet : valeur d'un drop × taux ESTIMÉ (Estimate.Rate, et
+-- non la fréquence brute drops / kills : voir Data/Estimate.lua). Seul le taux porte une
+-- incertitude ici : le prix a déjà ses propres garde-fous (Value.Price).
+-- detail (facultatif) = { parts, cuts } : reçoit chaque objet avec son taux et ce qu'il
+-- rapporte par kill, et à part ceux dont le prix HV a été réduit (pour l'infobulle).
+local function dropsPerKill(src, divisor, detail)
+    local total, variance = 0, 0
+    if not src or src.tries <= 0 then return total, variance end
+    for itemID, d in pairs(src.drops) do
+        if d.n > 0 then
+            local price, raw, why, onSale = Value.Price(itemID)
+            local meta = items()[itemID]
+            local rate, rateVar = ns.Estimate.Rate(d.n, divisor, meta and meta.q or ns.LocalNames.ItemQuality(itemID))
+            local worth = price * d.q / d.n
+            total = total + worth * rate
+            variance = variance + worth ^ 2 * rateVar
+            if detail then
+                local part = { itemID = itemID, rate = rate, worth = worth, perKill = worth * rate }
+                detail.parts[#detail.parts + 1] = part
+                if why and raw > price then
+                    part.why, part.n = why, onSale
+                    part.share = (price - vendorPrice(itemID)) / (raw - vendorPrice(itemID))
+                    part.lost = (raw - price) * d.q / d.n * rate
+                    detail.cuts[#detail.cuts + 1] = part
+                end
+            end
+        end
+    end
+    return total, variance
+end
+
+-- Valeur attendue d'UN kill du monstre : pièces + items + dépeçage. Le dépeçage est
+-- rapporté aux kills, pas aux dépeçages : c'est ce qu'il t'a réellement rapporté par kill,
+-- y compris les cadavres que tu n'as pas dépecés.
+-- sd = écart type de l'estimation, sur la SOMME (les variances s'additionnent, pas les
+-- écarts types : sur une table variée, les erreurs des objets se compensent en partie).
+-- Les pièces y entrent aussi, avec une dispersion relative de 1 (le butin en pièces d'un
+-- kill varie du simple au double, et un cadavre sur deux n'en a pas) : comptées comme
+-- certaines, elles plaçaient un monstre tué UNE fois au niveau de sa seule mesure.
+-- safe = valeur PRUDENTE, celle qui ordonne les tris : estimation moins SAFE_Z écarts types.
+-- withDetail : joindre le détail par objet (fiche du monstre seulement, pas les tris).
+function Value.PerKill(key, withDetail)
+    local src = sources()[key]
+    if not src or src.tries <= 0 then return nil end
+    local _, id = U.SplitKey(key)
+    local money = U.MoneyStats(src) -- même moyenne que le bloc Argent (DRY)
+    local coins = money and money.avg or 0
+    local detail = withDetail and { parts = {}, cuts = {} } or nil
+    local items, itemsVar = dropsPerKill(src, src.tries, detail)
+    local skin, skinVar = dropsPerKill(sources()[U.SourceKey("s", id)], src.tries, detail)
+    local total = coins + items + skin
+    local sd = math.sqrt(coins ^ 2 / src.tries + itemsVar + skinVar)
+    local v = { coins = coins, items = items, skin = skin, total = total, sd = sd, safe = math.max(0, total - Value.SAFE_Z * sd) }
+    if detail then
+        table.sort(detail.parts, function(a, b) return a.perKill > b.perKill end)
+        table.sort(detail.cuts, function(a, b) return a.lost > b.lost end)
+        v.parts, v.cuts = detail.parts, detail.cuts
+    end
+    return v
+end
+
+-- Kills par heure, au rythme ESTIMÉ (Estimate.Pace) : une seule définition du rythme pour
+-- la tuile, l'or par heure et la durée d'un objectif, sinon le joueur qui multiplie la
+-- valeur par kill par les kills par heure ne retrouverait pas l'or par heure affiché.
+function Value.KillsPerHour(src)
+    local ttk = ns.Estimate.Pace(src)
+    return ttk and 3600 / ttk
+end
+
+-- Renvoie l'or/heure estimé puis prudent ; nil sans rythme mesuré. Produit de deux
+-- estimations indépendantes (valeur d'un kill, kills par heure) : au premier ordre, les
+-- variances RELATIVES s'additionnent. Aucun seuil de kills : un monstre tué deux fois a un
+-- or/heure, mais une marge si large que son chiffre prudent le laisse en bas du classement.
+function Value.GoldPerHour(key)
+    local ttk, paceVar = ns.Estimate.Pace(sources()[key])
+    if not ttk then return nil end
+    local perKill = Value.PerKill(key)
+    if perKill.total <= 0 then return 0, 0 end
+    local gph = perKill.total * 3600 / ttk
+    local relative = math.sqrt((perKill.sd / perKill.total) ^ 2 + paceVar)
+    return gph, math.max(0, gph * (1 - Value.SAFE_Z * relative))
+end
+
+-- Seuils de confiance d'une estimation, sur l'écart relatif killsHi / killsLo : « ton
+-- temps peut varier du simple au double » est ce que le joueur subit concrètement.
+Value.CONFIDENCE_HIGH = 1.5
+Value.CONFIDENCE_MEDIUM = 3
+
+local function confidence(killsLo, killsHi, tries, lowSample)
+    if tries < (lowSample or 0) then return "low" end
+    local spread = killsHi / killsLo
+    if spread <= Value.CONFIDENCE_HIGH then return "high" end
+    if spread <= Value.CONFIDENCE_MEDIUM then return "medium" end
+    return "low"
+end
+
+-- Meilleure source de la liste (rendement par essai = quantité totale / essais) parmi
+-- celles qui passent le filtre. drop.n > 0 : la taille moyenne des piles (q / n) et la
+-- borne basse de Wilson (> 0 dès un drop) en ont besoin.
+local function bestOf(list, filter)
+    local best, bestYield
+    for _, s in ipairs(list) do
+        local yield = s.drop.q / s.src.tries
+        if s.drop.n > 0 and yield > 0 and (not filter or filter(s)) and (not bestYield or yield > bestYield) then
+            best, bestYield = s, yield
+        end
+    end
+    return best, bestYield
+end
+
+-- Source sur laquelle porte l'estimation, dans cet ordre :
+--  1. celle que le joueur a choisie (clic sur une ligne de la fiche) : un choix explicite
+--     l'emporte toujours ;
+--  2. sinon la meilleure de SA zone actuelle : c'est là qu'il farme, une source à l'autre
+--     bout du continent ne le concerne pas ;
+--  3. sinon la meilleure du monde (inZone = false, signalé dans le panneau).
+-- La zone choisit QUEL monstre, elle ne change pas son taux : les drops sont comptés par
+-- monstre, pas par position.
+function Value.PickSource(list, key, mapID)
+    local best, yield
+    if key then best, yield = bestOf(list, function(s) return s.key == key end) end
+    if not best and mapID then best, yield = bestOf(list, function(s) return s.src.maps[mapID] ~= nil end) end
+    if not best then best, yield = bestOf(list) end
+    return best, yield
+end
+
+-- Objectif de farm : source retenue (voir PickSource), essais restants, durée estimée. Pour le dépeçage (s:), le rythme est celui
+-- des kills de la créature (c:), car on dépèce au rythme où on tue.
+-- Fourchette : le taux de drop est l'incertitude dominante d'un farm (5 % mesuré sur 20
+-- kills, c'est en vérité 1 à 24 %), d'où les bornes de Wilson appliquées au taux, la
+-- taille moyenne des piles et le rythme de kill restant fixes (le rythme est déjà lissé).
+-- Tout est relu depuis l'index à chaque appel : chaque kill, avec ou sans drop, recale
+-- l'estimation et resserre la fourchette, sans état à tenir à jour.
+-- opts (facultatif) = { key = source choisie, mapID = zone du joueur, lowSample = seuil
+-- d'essais sous lequel la confiance est faible (Style.LOW_SAMPLE) }. Tout est passé par
+-- l'appelant : ce module reste pur, sans API de jeu ni dépendance à l'interface.
+function Value.GoalEstimate(itemID, remaining, opts)
+    opts = opts or {}
+    local best, bestYield = Value.PickSource(ns.Index:GetSources(itemID), opts.key, opts.mapID)
+    if not best then return nil end
+    local kills = math.ceil(remaining / bestYield)
+    local perDrop = best.drop.q / best.drop.n
+    local lo, hi = U.Wilson(best.drop.n, best.src.tries)
+    -- min/max : un nœud récolté peut compter plus de drops que d'essais (taux borné à 1
+    -- par Wilson) ; la fourchette doit quand même encadrer l'estimation centrale.
+    local killsLo = math.min(kills, math.ceil(remaining / (hi * perDrop)))
+    local killsHi = math.max(kills, math.ceil(remaining / (lo * perDrop)))
+    local pace = sources()[U.SourceKey("c", best.id)]
+    local kph = (best.kind == "c" or best.kind == "s") and Value.KillsPerHour(pace)
+    local function seconds(k) return kph and k / kph * 3600 or nil end
+    -- nil sans zone connue (instance, tests) : le panneau n'affiche alors rien de plus. Un
+    -- if et non « a and b or nil », qui changerait un false (hors zone) en nil.
+    local inZone
+    if opts.mapID then inZone = best.src.maps[opts.mapID] ~= nil end
+    return {
+        key = best.key, kills = kills, seconds = seconds(kills),
+        killsLo = killsLo, killsHi = killsHi, secondsLo = seconds(killsLo), secondsHi = seconds(killsHi),
+        confidence = confidence(killsLo, killsHi, best.src.tries, opts.lowSample),
+        inZone = inZone,
+    }
+end
+
+-- Clés de tri du MobDex, sur la valeur PRUDENTE : un coup de chance sur deux kills ne
+-- doit pas faire passer un mob devant un farm régulier mesuré sur 200 kills.
+-- nil = inconnu : ces monstres passent en fin de liste.
+Value.SORTS = {
+    value = function(key) local v = Value.PerKill(key) return v and v.safe end,
+    gph = function(key) return select(2, Value.GoldPerHour(key)) end,
+}

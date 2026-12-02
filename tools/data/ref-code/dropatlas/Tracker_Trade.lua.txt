@@ -1,0 +1,311 @@
+local _, ns = ...
+local U = ns.Utils
+local Sales = ns.Sales
+
+-- Tout ce que l'onglet HV lit dans le client : tes annonces (HV ouvert), les ventes
+-- annoncées au chat, les factures du courrier, le contenu du sac. Les règles (appariement,
+-- purge, registre, conseils) vivent dans Data/Sales.lua et Data/Market.lua, testés hors du
+-- jeu ; ce fichier ne fait que leur passer les données, puis prévenir l'interface.
+local Trade = {}
+ns.Trade = Trade
+
+local NO_ICON = 134400 -- point d'interrogation
+
+-- Personnage courant ------------------------------------------------------------------------
+
+-- Annonces, courrier et statistiques sont propres au personnage, alors que DropAtlasDB est
+-- commune au compte : un état par « Nom-Royaume ». La clé est calculée au premier usage, car
+-- le royaume peut manquer tout au début du chargement.
+local charKey
+function Trade.Char()
+    if not charKey then
+        local realm = GetNormalizedRealmName()
+        if not realm then return nil end
+        charKey = UnitName("player") .. "-" .. realm
+    end
+    return Sales.Char(ns.db.ah, charKey, time())
+end
+
+local function changed()
+    ns.Fire("ID_AH_CHANGED")
+end
+
+-- Nom de l'item tel que le client l'écrit (dans sa langue) : c'est celui du message de vente
+-- et des factures, donc la clé d'appariement entre les trois témoins.
+local function linkName(link)
+    return link and link:match("%[(.-)%]")
+end
+
+-- Méta d'affichage : la base (items lootés), sinon l'API pour un objet jamais looté.
+function Trade.Meta(itemID)
+    local meta = itemID and ns.Index.items[itemID]
+    if meta then return meta end
+    if not itemID then return { i = NO_ICON } end
+    -- c / sc : la plupart des bonnes affaires n'ont jamais été lootées, et le filtre Type
+    -- en a besoin ; l'API instantanée les lit sans requête serveur.
+    local c, sc = ns.Utils.ItemClass(itemID)
+    return { n = C_Item.GetItemNameByID(itemID), q = ns.LocalNames.ItemQuality(itemID),
+        i = C_Item.GetItemIconByID(itemID) or NO_ICON, c = c, sc = sc }
+end
+
+-- 1. Tes annonces (HV ouvert) ----------------------------------------------------------------
+
+-- buyoutAmount est lu comme un prix UNITAIRE : dans l'HV moderne, un objet en quantité > 1
+-- est une marchandise, affichée au prix unitaire. Hypothèse vérifiable en jeu avec
+-- /datlas probe (quantité et prix de la 1re annonce).
+local function readOwned()
+    local list = {}
+    for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
+        local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
+        if a and a.itemKey then
+            list[#list + 1] = {
+                auctionID = a.auctionID, itemID = a.itemKey.itemID,
+                name = linkName(a.itemLink) or C_Item.GetItemNameByID(a.itemKey.itemID),
+                qty = a.quantity or 1, unit = a.buyoutAmount, sold = a.status == 1, timeLeft = a.timeLeftSeconds,
+            }
+        end
+    end
+    return list
+end
+
+ns.On("AUCTION_HOUSE_SHOW", function()
+    -- Le relevé n'arrive qu'après cette demande (OWNED_AUCTIONS_UPDATED). Une seule par
+    -- visite : l'HV de Blizzard redemande lui-même la liste après chaque mise en vente.
+    C_AuctionHouse.QueryOwnedAuctions({})
+end)
+
+ns.On("OWNED_AUCTIONS_UPDATED", function()
+    local c = Trade.Char()
+    if not c then return end
+    Sales.SetOwned(c, readOwned(), time())
+    changed()
+end)
+
+-- 2. Vente annoncée au chat (même HV fermé) --------------------------------------------------
+
+-- Motif tiré du texte du client (« Un acheteur a été trouvé pour votre vente aux enchères de
+-- %s. ») : il suit la langue du jeu sans traduction de notre part. Les caractères spéciaux
+-- des motifs Lua sont échappés (% compris : %s devient %%s), puis ce %%s devient une capture.
+local soldPattern
+local function salePattern()
+    if not soldPattern and ERR_AUCTION_SOLD_S then
+        soldPattern = "^" .. ERR_AUCTION_SOLD_S:gsub("[%%%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%%%s", "(.+)") .. "$"
+    end
+    return soldPattern
+end
+
+ns.On("CHAT_MSG_SYSTEM", function(msg)
+    local pattern = salePattern()
+    -- Texte secret (client récent) : on n'y touche pas, comme pour les GUID.
+    if not pattern or type(msg) ~= "string" or U.IsSecret(msg) then return end
+    local name = msg:match(pattern)
+    local c = name and Trade.Char()
+    if not c then return end
+    Sales.MarkSold(c, name, time())
+    changed()
+end)
+
+-- 3. Courrier ---------------------------------------------------------------------------
+
+-- Signature d'une facture : le temps restant (fractionnaire, propre à l'heure d'arrivée)
+-- distingue deux ventes identiques. Elle sert de garde : un double clic, ou une relecture
+-- de la boîte avant que le serveur n'ait retiré le courrier, ne compte pas deux fois.
+local taken = {}
+
+local function invoice(index)
+    local _, _, _, _, money, _, daysLeft, hasItem = GetInboxHeaderInfo(index)
+    local kind, name, _, bid, _, _, consignment, _, _, count = GetInboxInvoiceInfo(index)
+    if not kind then return nil end
+    return { kind = kind, name = name, bid = bid, consignment = consignment, count = tonumber(count),
+        money = money or 0, hasItem = hasItem, sig = ("%s|%s|%s|%.5f"):format(kind, name or "", bid or 0, daysLeft or 0) }
+end
+
+-- Une vente au courrier : facture de vente pas encore encaissée, ou vente « en attente »
+-- (l'or arrive une heure plus tard). Une facture déjà encaissée (0 or) n'en est plus une.
+local function isSale(inv)
+    return (inv.kind == "seller" and inv.money > 0) or inv.kind == "seller_temp_invoice"
+end
+
+ns.On("MAIL_INBOX_UPDATE", function()
+    local c = Trade.Char()
+    if not c then return end
+    local sales, present = {}, {}
+    for i = 1, GetInboxNumItems() do
+        local inv = invoice(i)
+        if inv then
+            present[inv.sig] = true
+            if isSale(inv) and not taken[inv.sig] then sales[#sales + 1] = { name = inv.name, bid = inv.bid, count = inv.count } end
+        end
+    end
+    -- Un courrier encaissé a quitté la boîte : sa garde ne sert plus.
+    for sig in pairs(taken) do
+        if not present[sig] then taken[sig] = nil end
+    end
+    Sales.Reconcile(c, sales, time())
+    changed()
+end)
+
+-- Encaissement : post-hooks (hooksecurefunc ne modifie pas la fonction de Blizzard, donc
+-- aucun risque de taint). Le courrier est encore lisible à cet instant : le serveur ne le
+-- retire qu'ensuite. Vente : l'or est pris ; achat : l'objet est pris.
+local function onTake(index)
+    local c = Trade.Char()
+    local inv = c and invoice(index)
+    if not inv or taken[inv.sig] then return end
+    if (inv.kind == "seller" and inv.money > 0) or (inv.kind == "buyer" and inv.hasItem) then
+        taken[inv.sig] = true
+        Sales.Collect(c, inv, time())
+        changed()
+    end
+end
+
+hooksecurefunc("TakeInboxMoney", onTake)
+hooksecurefunc("TakeInboxItem", onTake)
+hooksecurefunc("AutoLootMailItem", onTake)
+
+-- 4. Sac -----------------------------------------------------------------------------------
+
+-- Sacs portés (0 à NUM_BAG_SLOTS) et sac de composants s'il existe. Lu à la demande (onglet
+-- HV affiché) : une centaine d'emplacements, rien à mettre en cache.
+local function bagIDs()
+    local ids = {}
+    for bag = 0, NUM_BAG_SLOTS do ids[#ids + 1] = bag end
+    local reagent = Enum.BagIndex and Enum.BagIndex.ReagentBag
+    if reagent then ids[#ids + 1] = reagent end
+    return ids
+end
+
+-- Contenu du sac par item : { count, bound, quality, icon, name, vendor }. Un objet n'est
+-- « lié » que si TOUTES ses piles le sont : une seule pile libre se vend encore à l'HV.
+function Trade.Bag()
+    local items = {}
+    for _, bag in ipairs(bagIDs()) do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID then
+                local it = items[info.itemID]
+                if not it then
+                    it = { count = 0, bound = true, quality = info.quality, icon = info.iconFileID,
+                        name = linkName(info.hyperlink), noValue = info.hasNoValue }
+                    items[info.itemID] = it
+                end
+                it.count = it.count + (info.stackCount or 1)
+                it.bound = it.bound and info.isBound == true
+            end
+        end
+    end
+    for itemID, it in pairs(items) do
+        it.vendor = (not it.noValue and select(11, C_Item.GetItemInfo(itemID))) or 0
+    end
+    return items
+end
+
+-- Tous les retours d'une fonction, en texte (nil compris : table.concat s'arrêterait au 1er).
+local function joined(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+    return table.concat(parts, ", ")
+end
+
+-- Diagnostic (/datlas probe) : confirme en jeu les deux hypothèses de lecture, le prix
+-- unitaire des annonces et l'ordre des retours d'une facture (le 10e = quantité).
+function Trade.Probe()
+    local n = C_AuctionHouse.GetNumOwnedAuctions()
+    local a = n > 0 and C_AuctionHouse.GetOwnedAuctionInfo(1)
+    local inv = GetInboxNumItems() > 0 and joined(GetInboxInvoiceInfo(1)) or "-"
+    return n, a and a.quantity or "-", a and a.buyoutAmount or "-", inv
+end
+
+-- 5. Lecture pour l'interface -----------------------------------------------------------------
+-- Clés stables (la sélection survit au rafraîchissement) : « o:<auctionID> » pour une
+-- annonce, « b:<itemID> » pour un objet du sac, « s:<n° de vente> » pour une vente.
+
+local lastBag = {} -- dernier sac lu par Search : Entry s'en sert sans relire 100 emplacements
+
+local function ownedEntry(c, auctionID, now)
+    local a = c.owned[auctionID]
+    if not a or a.exp <= now then return nil end
+    local status, diff = ns.Market.Compare(a.p, ns.Prices.Entry(a.id), now)
+    return { kind = "owned", key = "o:" .. auctionID, itemID = a.id, name = a.n, qty = a.q, unit = a.p,
+        exp = a.exp, status = status, diff = diff }
+end
+
+local function bagEntry(itemID, it, now)
+    local advice = ns.Market.Advice(itemID, it.vendor, it.bound, now)
+    return { kind = "bag", key = "b:" .. itemID, itemID = itemID, name = it.name, qty = it.count,
+        quality = it.quality, icon = it.icon, advice = advice, total = advice.net * it.count,
+        trend = not it.bound and ns.Market.Trend(ns.Prices.Entry(itemID)) or nil }
+end
+
+local function soldEntry(e)
+    return { kind = "sold", key = "s:" .. e.k, itemID = e.id, name = e.n, qty = e.q, total = e.p, t = e.t }
+end
+
+function Trade.Entry(key)
+    local c = Trade.Char()
+    local kind, id = key:match("^(%a):(%d+)$")
+    id = tonumber(id)
+    if not c or not id then return nil end
+    local now = time()
+    if kind == "o" then return ownedEntry(c, id, now) end
+    if kind == "b" then return lastBag[id] and bagEntry(id, lastBag[id], now) end
+    for _, e in ipairs(c.sold) do
+        if e.k == id then return soldEntry(e) end
+    end
+end
+
+-- Ordre de lecture utile : les annonces sur-cotées d'abord (elles ne se vendront pas), puis
+-- les sous-cotées (de l'or laissé sur la table), le sac par ce qu'il rapporte (le plus gros
+-- en haut), les ventes de la plus récente à la plus ancienne.
+local STATUS_ORDER = { over = 1, under = 2, stale = 3, unknown = 4, bid = 5, lowest = 6 }
+local SORTS = {
+    owned = function(a, b)
+        if a.status ~= b.status then return STATUS_ORDER[a.status] < STATUS_ORDER[b.status] end
+        return (a.name or "") < (b.name or "")
+    end,
+    bag = function(a, b) return a.total > b.total end,
+    sold = function(a, b) return a.t > b.t end,
+}
+
+-- Toutes les entrées d'une section (owned, bag, sold), triées.
+function Trade.List(section)
+    local c, now, list = Trade.Char(), time(), {}
+    if not c then return list end
+    if section == "bag" then
+        lastBag = Trade.Bag()
+        for itemID, it in pairs(lastBag) do list[#list + 1] = bagEntry(itemID, it, now) end
+    elseif section == "sold" then
+        for _, e in ipairs(c.sold) do list[#list + 1] = soldEntry(e) end
+    else
+        for _, auctionID in ipairs(Sales.Active(c, now)) do list[#list + 1] = ownedEntry(c, auctionID, now) end
+    end
+    table.sort(list, SORTS[section] or SORTS.owned)
+    return list
+end
+
+-- Clés de la section choisie, filtrées par la recherche (nom replié : « etoffe » trouve
+-- « Étoffe », comme dans les autres onglets).
+function Trade.Search(filters)
+    local text = filters.text and filters.text ~= "" and U.Fold(filters.text) or nil
+    local keys = {}
+    for _, e in ipairs(Trade.List(filters.section)) do
+        if not text or U.Fold(e.name or ""):find(text, 1, true) then keys[#keys + 1] = e.key end
+    end
+    return keys
+end
+
+-- Synthèse : bandeau de la fiche HV et onglet Statistiques.
+function Trade.Summary()
+    local sum = { owned = 0, ownedValue = 0, sold = 0, soldValue = 0, bagValue = 0 }
+    local c = Trade.Char()
+    if not c then return sum end
+    for _, e in ipairs(Trade.List("owned")) do
+        sum.owned, sum.ownedValue = sum.owned + 1, sum.ownedValue + (e.unit or 0) * e.qty
+    end
+    for _, e in ipairs(c.sold) do
+        sum.sold, sum.soldValue = sum.sold + 1, sum.soldValue + (e.p or 0)
+    end
+    for _, e in ipairs(Trade.List("bag")) do sum.bagValue = sum.bagValue + e.total end
+    sum.ownedAt = c.ownedAt
+    return sum
+end

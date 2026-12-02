@@ -1,0 +1,129 @@
+local _, addon = ...
+local call, readable = addon.safeCall, addon.readable
+local skillModes = { [182] = "herb", [186] = "mine" }
+local spellNames, lastCast, lastSource = {}, {}, {}
+local poolNames = {
+    ["School of Deviate Fish"] = true,
+    ["Oily Blackmouth School"] = true,
+    ["Abundant Oily Blackmouth School"] = true,
+    ["Firefin Snapper School"] = true,
+    ["Sagefish School"] = true,
+    ["Greater Sagefish School"] = true,
+    ["School of Whimsyfin"] = true,
+    ["Whimsyfin School"] = true,
+    ["Whimsyfin Pool"] = true,
+    ["Stonescale Eel Swarm"] = true,
+    ["Floating Debris"] = true,
+    ["Floating Wreckage"] = true,
+}
+-- Known pool entries and the observed Forever bobber entry. Verify with live loot.
+local poolObjects = {
+    [180658] = "School of Deviate Fish",
+    [180663] = "Sagefish School",
+    [180684] = "Greater Sagefish School",
+    [180682] = "Oily Blackmouth School",
+    [180683] = "Firefin Snapper School",
+    [180712] = "Stonescale Eel Swarm",
+    [180685] = "Floating Wreckage",
+    [180751] = "Floating Wreckage",
+}
+local bobber = 35591
+
+function addon.prepareGathering()
+    spellNames = { Herbalism = "herb", ["Herb Gathering"] = "herb", Mining = "mine" }
+    local first, second = call(GetProfessions)
+    for _, index in pairs({ first, second }) do
+        if readable(index, "number") then
+            local name, _, _, _, _, _, skillLine = call(GetProfessionInfo, index)
+            if readable(skillLine, "number") and skillModes[skillLine] and readable(name, "string") then
+                spellNames[name] = skillModes[skillLine]
+            end
+        end
+    end
+end
+
+function addon.getGatheringSpellMode(spellID)
+    local name = call(C_Spell and C_Spell.GetSpellName, spellID)
+    if readable(name, "string") then return spellNames[name], name end
+end
+
+local function poolName(data)
+    if not readable(data, "table") then return end
+    local types = Enum and Enum.TooltipDataType
+    if not types or not readable(types.Object, "number") or not readable(data.type, "number")
+        or data.type ~= types.Object or not readable(data.lines, "table") then return end
+    local line = data.lines[1]
+    local name = readable(line, "table") and line.leftText
+    if readable(name, "string") and poolNames[name] then return name end
+    local id = data.id
+    if readable(id, "number") and poolObjects[id] then
+        return readable(name, "string") and name or poolObjects[id]
+    end
+end
+
+function addon.fishingPoolUnderCursor()
+    return poolName(call(C_TooltipInfo and C_TooltipInfo.GetWorldCursor))
+end
+
+function addon.registerPoolTooltip()
+    local types = Enum and Enum.TooltipDataType
+    if not types or not readable(types.Object, "number") then return end
+    call(TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall, types.Object, function(tooltip, data)
+        if (readable(tooltip, "table") or readable(tooltip, "userdata")) and tooltip == GameTooltip then
+            local name = poolName(data)
+            if name then addon.noteFishingPool(name) end
+        end
+    end)
+end
+
+function addon.getFishingPool(sourceID, hoveredName)
+    if sourceID and poolObjects[sourceID] then return poolObjects[sourceID] end
+    if sourceID == bobber then return hoveredName end
+end
+
+function addon.getObjectID(guid)
+    if readable(guid, "string") then
+        return tonumber(guid:match("^GameObject%-[^%-]+%-[^%-]+%-[^%-]+%-[^%-]+%-(%d+)%-"))
+    end
+end
+
+function addon.noteGatheringCast(mode, event, spellID, name, detectedMode)
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" then return end
+    lastCast[mode] = ("%s | %s | %s"):format(
+        readable(spellID, "number") and tostring(spellID) or "unreadable ID",
+        name or "name unavailable", detectedMode or "unmatched")
+end
+
+function addon.noteGatheringSource(mode, sourceID, pool)
+    lastSource[mode] = (sourceID and tostring(sourceID) or "entry ID unavailable")
+        .. (mode == "fish" and (pool and (" | pool " .. pool) or " | pool unconfirmed") or "")
+end
+
+function addon.getGatheringDiagnostics(mode)
+    return lastCast[mode] or "none this login", lastSource[mode] or "none this login"
+end
+
+function addon.hasMiningPick()
+    local api = C_Container
+    if not api or type(api.GetContainerNumSlots) ~= "function" or type(api.GetContainerItemID) ~= "function" then return end
+    local unknown = false
+    -- The backpack and four regular carried bags. Standard Mining Pick ID, verify on Forever.
+    for bag = 0, 4 do
+        local slots = call(api.GetContainerNumSlots, bag)
+        if not readable(slots, "number") then
+            unknown = true
+        else
+            for slot = 1, slots do
+                local ok, id = pcall(api.GetContainerItemID, bag, slot)
+                if not ok or (issecretvalue and issecretvalue(id)) then
+                    unknown = true
+                elseif id == 2901 then
+                    return true
+                elseif id ~= nil and not readable(id, "number") then
+                    unknown = true
+                end
+            end
+        end
+    end
+    if not unknown then return false end
+end

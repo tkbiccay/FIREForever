@@ -1,0 +1,49 @@
+local _, ns = ...
+local U = ns.Utils
+local L = ns.L
+
+-- Point de passage vers un marchand (fiche d'un objet) ou vers l'étape d'une quête (fiche
+-- d'une quête) : uniquement celui du JEU (épingle de la carte, flèche et distance). Pas de
+-- marqueur à nous sur la carte, ni de saisie de coordonnées : un seul geste, et l'épingle se
+-- retire comme elle s'est posée (même clic), ou par les moyens du jeu. Un seul point à la
+-- fois, c'est la règle du jeu.
+local Waypoint = {}
+ns.Waypoint = Waypoint
+
+-- Le point posé par nous, pour savoir si un clic doit poser ou retirer.
+local point -- { mapID, x, y }
+
+local function available()
+    return C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates
+end
+
+-- Vrai si ce point est celui en place. HasUserWaypoint : le joueur a pu le
+-- retirer depuis la carte du jeu, notre mémoire ne doit pas dire le contraire.
+function Waypoint.IsSet(mapID, x, y)
+    if not point or (C_Map.HasUserWaypoint and not C_Map.HasUserWaypoint()) then return false end
+    return point[1] == mapID and point[2] == x and point[3] == y
+end
+
+function Waypoint.Clear()
+    point = nil
+    if C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
+end
+
+-- Pose le point (carte ouverte sur la zone, pour le voir), ou le retire s'il y est déjà.
+-- pcall : le client refuse une carte sans coordonnées (instance) en levant une erreur.
+function Waypoint.Toggle(mapID, x, y)
+    if not (mapID and x and y) then return end
+    if Waypoint.IsSet(mapID, x, y) then
+        Waypoint.Clear()
+        return ns.Print(L.WAY_CLEARED)
+    end
+    if not available() then return ns.Print(L.WAY_UNAVAILABLE) end
+    local ok = pcall(function()
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, x, y))
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
+    end)
+    if not ok then return ns.Print(L.WAY_UNAVAILABLE) end
+    point = { mapID, x, y }
+    OpenWorldMap(mapID)
+    ns.Print(L.WAY_SET:format(U.MapName(mapID) or ("#" .. mapID), x * 100, y * 100))
+end

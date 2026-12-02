@@ -1,0 +1,103 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Marchands vus par le joueur : qui vend quoi, et où. Une table à part des sources de loot
+-- (db.merchants) : un achat n'est pas un tirage, il fausserait taux et or/heure, comme les
+-- quêtes (Data/Quests.lua). Écrivain : Tracker/Merchant.lua ; lecteurs : fiche objet,
+-- infobulle, recherche, via ns.Index.merchants (ta base + les contributions importées).
+-- Module pur sauf Record (qui lit la base) : fusion et validation sont testables seules.
+local Merchants = {}
+ns.Merchants = Merchants
+
+Merchants.MAX = 5000 -- marchands par contribution importée
+Merchants.MAX_ITEMS = 300 -- objets d'un marchand (les plus gros en vendent une centaine)
+
+local function db() return ns.Store.db end
+
+-- npcID, nom, position { mapID, x?, y? } (U.PlayerPos), objets { [itemID] = { p, s, lim, meta } }.
+-- La visite REMPLACE la liste : un marchand qui ne vend plus un objet ne doit plus le
+-- proposer, et un stock limité vu à 0 reste un objet vendu (il reviendra).
+function Merchants.Record(npcID, name, pos, items, now)
+    local rec = { n = name, t = now, items = {} }
+    if pos then rec.map, rec.x, rec.y = pos.mapID, pos.x, pos.y end
+    for itemID, it in pairs(items) do
+        rec.items[itemID] = { p = it.p, s = it.s, lim = it.lim or nil }
+        -- Objet inconnu de la base : sa méta, pour qu'il apparaisse dans la recherche (même
+        -- règle que les récompenses de quête). Un objet connu garde la sienne.
+        if it.meta and not db().items[itemID] then
+            local c, sc = U.ItemClass(itemID)
+            db().items[itemID] = { n = it.meta.name, q = it.meta.quality, i = it.meta.icon, c = c, sc = sc, u = now }
+        end
+    end
+    db().merchants[npcID] = rec
+end
+
+-- Vue fusionnée : par marchand, la visite la plus récente gagne (ta part d'abord, pour
+-- qu'à date égale ce soit la tienne). Copie superficielle : on ne modifie jamais les parts.
+function Merchants.Merge(own, others)
+    local out = {}
+    for id, m in pairs(own or {}) do out[id] = m end
+    for _, part in ipairs(others or {}) do
+        for id, m in pairs(part) do
+            if not out[id] or (m.t or 0) > (out[id].t or 0) then out[id] = m end
+        end
+    end
+    return out
+end
+
+-- Marchands qui vendent cet objet, dans la vue : { { npcID, m, item }, … }, triés par nom.
+function Merchants.ForItem(itemID, view)
+    local list = {}
+    for npcID, m in pairs(view or ns.Index.merchants or {}) do
+        local it = m.items[itemID]
+        if it then list[#list + 1] = { npcID = npcID, m = m, item = it } end
+    end
+    table.sort(list, function(a, b) return (a.m.n or "") < (b.m.n or "") end)
+    return list
+end
+
+-- « Zone 64.5, 71.7 » (ou la zone seule, en instance) ; nil sans position connue.
+function Merchants.Where(m)
+    local zone = m.map and (U.MapName(m.map) or ("#" .. m.map))
+    if not zone then return nil end
+    if not (m.x and m.y) then return zone end
+    return ns.L.SOLD_WHERE:format(zone, m.x * 100, m.y * 100)
+end
+
+-- Export : la base perso telle quelle (rien de personnel dedans : un PNJ, sa place, ses prix).
+function Merchants.Export(own)
+    local out = {}
+    for id, m in pairs(own or {}) do
+        local items = {}
+        for itemID, it in pairs(m.items) do items[itemID] = { p = it.p, s = it.s, lim = it.lim } end
+        out[id] = { n = m.n, t = m.t, map = m.map, x = m.x, y = m.y, items = items }
+    end
+    return out
+end
+
+-- Validation d'un import, champ par champ (même principe que Data/Share.lua : on ne garde
+-- jamais l'objet reçu). nil = invalide, et tout l'import est alors refusé.
+local function count(n) return type(n) == "number" and n >= 0 and n < 2 ^ 31 end
+local function coord(v) return v == nil or (type(v) == "number" and v >= 0 and v <= 1) end
+
+function Merchants.Clean(t, now)
+    if type(t) ~= "table" then return nil end
+    local out, n = {}, 0
+    for id, m in pairs(t) do
+        n = n + 1
+        if n > Merchants.MAX or not count(id) or type(m) ~= "table" or type(m.items) ~= "table"
+            or (m.n ~= nil and (type(m.n) ~= "string" or #m.n > 100)) or not (m.t == nil or count(m.t))
+            or not (m.map == nil or count(m.map)) or not coord(m.x) or not coord(m.y) then return nil end
+        local items, k = {}, 0
+        for itemID, it in pairs(m.items) do
+            k = k + 1
+            if k > Merchants.MAX_ITEMS or not count(itemID) or type(it) ~= "table"
+                or not (it.p == nil or count(it.p)) or not (it.s == nil or count(it.s)) then return nil end
+            items[itemID] = { p = it.p, s = it.s, lim = it.lim == true or nil }
+        end
+        -- Date plafonnée à maintenant : une date future gagnerait sinon toute fusion.
+        local tm = m.t and now and math.min(m.t, now) or m.t
+        out[id] = { n = m.n, t = tm, map = m.map, x = m.x, y = m.y, items = items }
+    end
+    return out
+end

@@ -1,0 +1,108 @@
+local ADDON, addon = ...
+local call, readable = addon.safeCall, addon.readable
+
+-- Loot value per kill on the tooltip of a mob a kill farm is built on: the guide's own
+-- estimate at your prices, divided by the kills per hour it assumes, so the tooltip and the
+-- guide page always agree. Kill farms only: a skinning pace is a range per skin, and a
+-- dungeon splits loot five ways, so neither has one figure per kill.
+--
+-- pace is the guide's low/typical/high kills per hour (its yieldBasis says the same), npcs
+-- the creatures it farms (Wowhead WoW Forever ids). Coin and greys are not in the estimates.
+local farms = {
+    arathisilk = { pace = { 90, 120, 150 }, npcs = { 2586, 2587, 2588, 2589 } },
+    tanarismageweave = { pace = { 80, 110, 140 }, npcs = { 5474 } },
+    wplrunecloth = { pace = { 90, 120, 150 }, npcs = { 1783 } },
+    jadefire = { pace = { 80, 120, 160 }, npcs = { 7106, 7107, 7108, 7109, 7110, 7111 } },
+    felwoodwater = { pace = { 60, 100, 140 }, npcs = { 7132 } },
+    ungorofire = { pace = { 60, 100, 140 }, npcs = { 6520, 6521 } },
+    arathielementals = { pace = { 70, 100, 130 }, npcs = { 2762 } },
+    arathiwater = { pace = { 60, 90, 120 }, npcs = { 2761 } },
+    arathifire = { pace = { 60, 90, 120 }, npcs = { 2760 } },
+    arathiearth = { pace = { 60, 90, 120 }, npcs = { 2592 } },
+    westfalllinen = { pace = { 60, 100, 140 }, npcs = { 589 } },
+    elwynnlinen = { pace = { 60, 100, 140 }, npcs = { 478 } },
+    badlandswhelps = { pace = { 60, 100, 140 }, npcs = { 2725 } },
+    silithusair = { pace = { 50, 80, 110 }, npcs = { 11744 } },
+    devilsaur = { pace = { 6, 10, 15 }, npcs = { 6498, 6499, 6500 } },
+    hyjaldemons = { pace = { 60, 80, 100 }, npcs = { 249229, 249230 } },
+    silithusskitterers = { pace = { 60, 80, 100 }, npcs = { 11738 } },
+    wpllurkers = { pace = { 50, 70, 90 }, npcs = { 1824 } },
+    searinglavaspiders = { pace = { 70, 90, 110 }, npcs = { 5858 } },
+    shenoutcasts = { pace = { 90, 120, 150 }, npcs = { 254284, 254283 } },
+}
+addon.mobValueFarms = farms
+
+local byNpc
+local function guideForNpc(npc)
+    if not byNpc then
+        byNpc = {}
+        local guides = {}
+        for _, guide in ipairs(addon.guides or {}) do guides[guide.id] = guide end
+        for id, farm in pairs(farms) do
+            local guide = guides[id]
+            if guide then
+                for _, n in ipairs(farm.npcs) do byNpc[n] = { guide = guide, farm = farm } end
+            end
+        end
+    end
+    return byNpc[npc]
+end
+
+local function npcFromGUID(guid)
+    if not readable(guid, "string") then return end
+    local kind, _, _, _, _, id = strsplit("-", guid)
+    if kind == "Creature" then return tonumber(id) end
+end
+
+-- Loot value per kill for a creature id, and the guide it comes from; nil when no kill farm
+-- uses it or the estimate has no figure. Cached for 30 seconds, like the item lines.
+local cache = {}
+function addon.mobKillValue(npc)
+    local entry = guideForNpc(npc)
+    if not entry then return end
+    local now = call(GetTime) or 0
+    local hit = cache[npc]
+    if hit and now - hit.at < 30 and hit.revision == addon.priceRevision then return hit.value, entry.guide, entry.farm end
+    local estimate = addon.getGuideEstimate(entry.guide, {})
+    local typical = estimate and estimate.typical
+    local value = readable(typical, "number") and typical > 0 and typical / entry.farm.pace[2] or nil
+    cache[npc] = { at = now, revision = addon.priceRevision, value = value }
+    return value, entry.guide, entry.farm
+end
+
+local function addLines(tooltip)
+    local settings = GoldTrailDB and GoldTrailDB.settings
+    if not settings or settings.itemTooltips == false then return end
+    -- A creature's GUID is hidden in combat on this client; the line is for planning anyway.
+    if call(InCombatLockdown) then return end
+    local unit = type(tooltip.GetUnit) == "function" and select(2, call(tooltip.GetUnit, tooltip))
+    if not readable(unit, "string") then unit = "mouseover" end
+    if call(UnitIsPlayer, unit) then return end
+    local npc = npcFromGUID(call(UnitGUID, unit))
+    if not npc then return end
+    local value, guide, farm = addon.mobKillValue(npc)
+    if not value then return end
+    tooltip:AddDoubleLine(addon.brand.chat .. "GoldTrail|r",
+        ("about %s of loot per kill"):format(addon.coins(value)), 1, 1, 1, 1, 1, 1)
+    tooltip:AddLine(("%s, at %d an hour. Coin and greys not counted."):format(guide.title, farm.pace[2]),
+        0.62, 0.86, 0.66, true)
+end
+
+local hooked
+local function hook()
+    if hooked then return end
+    local handler = function(tooltip)
+        if tooltip ~= GameTooltip then return end
+        local ok, err = pcall(addLines, tooltip)
+        if not ok and addon.recordError then addon.recordError("Mob tooltip", err) end
+    end
+    if TooltipDataProcessor and type(TooltipDataProcessor.AddTooltipPostCall) == "function"
+        and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
+        hooked = pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Unit, handler)
+    elseif GameTooltip and type(GameTooltip.HookScript) == "function" then
+        hooked = pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetUnit", handler)
+    end
+end
+local events = CreateFrame("Frame")
+pcall(events.RegisterEvent, events, "PLAYER_LOGIN")
+events:SetScript("OnEvent", hook)

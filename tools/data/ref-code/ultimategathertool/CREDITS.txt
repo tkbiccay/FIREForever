@@ -1,0 +1,191 @@
+UltimateGatherTool — crédits et licences
+========================================
+
+UltimateGatherTool, par Mando. Distribué sous GPL-3.0 ou ultérieure (voir LICENSE.txt).
+
+UltimateGatherTool réunit deux add-ons du même auteur, tous deux sous GPL-3.0 ou
+ultérieure, dont le code est copié puis adapté :
+
+* Filon (révision 62f0236, version 0.5.2) — noyau (lecture sûre des valeurs
+  du jeu, bus d'événements, montants en pièces, position du joueur, registre
+  de commandes : Core/Core.lua), base de données (Core/DB.lua), éléments
+  d'interface plats (Core/Widgets.lua), objets et prix (Core/Items.lua),
+  couleur de difficulté (Core/Skill.lua), outils de tests hors jeu
+  (tests/run_tests.py, tests/wowmock.lua). Filon reprenait lui-même une
+  partie de ce code de Dépeceur.
+* Filon (révision 5cc81e7, version 0.5.2) — moteur de détection des récoltes
+  (Core/Loot.lua, d'après Recorder.lua), session de farm et son encadré
+  (Core/Session.lua, Core/Hud.lua), tests de la session.
+* Filon (révision 5cc81e7, version 0.5.2) — module Minage et famille « nœuds de
+  récolte » : lecture des données (Noeuds/NodeData.lua), relevé des filons
+  (Noeuds/Records.lua), choix des filons (Noeuds/Filter.lua), repères,
+  infobulles et données de la minicarte (Noeuds/Display.lua, d'après
+  MapPins.lua et Minimap.lua), zones à miner (Noeuds/Zones.lua), « même
+  filon » et diagnostic de la détection (Minage/Minage.lua, d'après
+  Recorder.lua), données de départ (Minage/Data/Nodes.lua, copié tel quel
+  sauf sa ligne d'affectation), carte du monde (Core/MapLayer.lua,
+  Core/Pins.xml), minicarte (Core/MinimapLayer.lua), circuits (Core/Circuit.lua,
+  d'après Route.lua), tests (tests/test_noeuds.lua, test_releve.lua,
+  test_carte.lua, test_circuits.lua, test_zones.lua).
+* Filon (révision 5cc81e7, version 0.5.2) — fenêtre, onglets, page d'options,
+  bouton de la minicarte et raccourci clavier (Core/UI.lua, Core/UISessions.lua,
+  Noeuds/FilterUI.lua, Noeuds/Tabs.lua, Core/Options.lua,
+  Core/MinimapButton.lua, Bindings.xml, d'après UI.lua, FilterUI.lua,
+  Options.lua, MinimapButton.lua, Bindings.xml), tests de la fenêtre
+  (tests/test_ui.lua). Cette fenêtre reprenait elle-même le dessin de
+  Dépeceur (UI.lua, section Affichage).
+* Dépeceur (révision e3e05f7, version 0.12.6) — intégration à EllesmereUI par ses
+  API publiques (Core/Ellesmere.lua, d'après Ellesmere.lua), identifiant d'une créature
+  (ns.NpcID), clé de personnage (ns.CharKey), lecture de la compétence de
+  métier (Core/Skill.lua), crochet des données de départ des objets
+  (Core/Items.lua), modules du mock de tests (métiers, C_AddOns,
+  hooksecurefunc).
+* Dépeceur (révision e3e05f7, version 0.12.6) — module Dépeçage : règles de
+  comptage du butin et du dépeçage (Depecage/Recorder.lua, d'après
+  Recorder.lua), valeur par mob, compétence requise, vie et temps de kill
+  (Depecage/Model.lua, d'après Model.lua), source de session « mob » : par
+  mob, dernier tué (Depecage/Session.lua, d'après Session.lua et Hud.lua),
+  faisceaux sur les cadavres (Depecage/Corpses.lua), infobulle de mob
+  (Depecage/Tooltip.lua), données de départ (Depecage/Data/Seed.lua, copié tel
+  quel sauf sa ligne d'affectation), tests (tests/test_comptage.lua,
+  test_valeur.lua, test_cadavres.lua, test_seed.lua, test_depecage.lua,
+  test_session_mob.lua). Lot 3b : endroits, classement, recherche, suggestions,
+  trajet (Depecage/Places.lua, d'après Places.lua), plan de montée du dépeçage
+  (Depecage/Plan.lua), textes du temps de kill (Depecage/Kill.lua, d'après
+  Model.lua et Tooltip.lua), onglets (Depecage/Tabs.lua, d'après UI.lua),
+  repères (Depecage/Pins.lua, d'après MapPins.lua), tests (test_reco.lua,
+  test_ttk.lua, test_dep_fenetre.lua, d'après test_reco, test_ttk,
+  test_depeceur et test_interface).
+* Details! (lu seulement, aucun code copié) — la façon d'appeler l'API
+  officielle C_DamageMeter (GetCombatSessionFromType, durationSeconds,
+  combatSources) pour le DPS tiré des combats (Depecage/Kill.lua).
+
+* Dépeceur (révision e3e05f7, version 0.12.6) — module Artisanat, ouvert à tous
+  les métiers d'artisanat (Artisanat/Craft.lua, Artisanat/ProfessionUI.lua,
+  Artisanat/Artisanat.lua, d'après Craft.lua, ProfessionUI.lua, Plan.lua pour la
+  couleur de difficulté, Tooltip.lua pour l'infobulle, UI.lua pour l'onglet),
+  tests (tests/test_artisanat.lua, tests/craftmock.lua, d'après test_depeceur.lua
+  sections 17 et 18 et wowmock.lua).
+* CraftProfit, de Vystery (licence MIT, compatible) — dont Dépeceur avait déjà
+  repris, et qu'UltimateGatherTool reprend avec lui : lecture et mémorisation des
+  schémas de recette, calcul du coût, de la vente HV, du net HV et du net marchand,
+  réactifs intermédiaires fabriqués, prix marchands appris chez le marchand,
+  accroches de la fenêtre de métier (ScrollBox OnInitializedFrame, SchematicForm
+  Init, emplacements de réactifs), mise en page du panneau sous les réactifs et
+  bénéfice chez le maître de métier (Artisanat/Craft.lua et
+  Artisanat/ProfessionUI.lua). Son avis de copyright et de licence MIT est joint
+  tel quel : licenses/craftprofit-LICENSE.txt.
+* Herbier (révision 5add738) — module Herbes : données de départ
+  (Herbes/Data/Herbes.lua, copié tel quel sauf sa ligne d'affectation), détection
+  des herbes et diagnostic (Herbes/Herbes.lua, d'après Recorder.lua, Hud.lua,
+  FilterUI.lua, UI.lua, MapPins.lua, Route.lua, Zones.lua), tests
+  (tests/test_herbes.lua, tests/test_herbes_donnees.lua).
+
+Import des anciennes données (Core/Import.lua) : à la connexion, UltimateGatherTool copie
+dans sa base (UltimateGatherToolDB) les bases de Dépeceur, Filon et Herbier du joueur
+(DepeceurDB, FilonDB, HerbierDB), sans jamais les modifier. Ces données
+restent dans les fichiers du joueur : rien n'en est publié.
+
+Données des filons (Minage/Data/Nodes.lua, générées dans Filon par tools/build_nodes.py) :
+
+* CMaNGOS classic-db (https://github.com/cmangos/classic-db, révision c33f90b8,
+  GPL-3.0) — filons de minage, apparitions et pools.
+* pfQuest de Shagu (https://github.com/shagu/pfQuest, révision 104f3567,
+  licence MIT, données issues de VMaNGOS) — points en plus et noms français
+  des filons, et numéros des objets minerai dont l'icône sert aux repères
+  (Minage/Minage.lua). Avis de copyright et de licence MIT joint tel quel :
+  licenses/pfQuest-LICENSE.txt.
+* GatherSkillTooltip de Joipov (https://github.com/joipov/GatherSkillTooltip,
+  version 2.2.1, GPL-3.0 ou ultérieure) — seuils de couleur orange, jaune,
+  vert et gris des filons.
+* Tables du client WoW Forever 1.60.1.70938 (Lock, UiMap, UiMapAssignment),
+  lues sur wago.tools — compétence requise et bornes des cartes.
+
+Données des créatures (Depecage/Data/Seed.lua, générées dans Dépeceur par
+tools/build_seed.py), estimations Classic 1.12 :
+
+* CMaNGOS classic-db (https://github.com/cmangos/classic-db, révision c33f90b8,
+  GPL-3.0) — niveaux, types, pièces, tables de butin et de dépeçage, prix
+  marchand et qualité des objets, prix d'achat chez les marchands.
+* pfQuest de Shagu (https://github.com/shagu/pfQuest, révision 104f3567,
+  licence MIT) — positions des créatures par zone, noms français des
+  créatures et des objets (avis joint : licenses/pfQuest-LICENSE.txt).
+
+Recettes de tous les métiers d'artisanat (Artisanat/Data/Recettes.lua, générées par
+tools/build_recettes.py) : tables du client WoW Forever 1.60.1.70938, lues sur
+wago.tools (SkillLineAbility, SpellEffect, SpellReagents, ItemSparse, Item,
+ItemEffect, ItemXItemEffect ; données du client du jeu, Blizzard) — liste des
+recettes, métier, seuils jaune et gris, réactifs et quantités, objet produit et
+quantité, recettes apprises avec le métier, patrons et leur rang, noms et qualité
+des objets, prix des patrons ; estimations Classic 1.12 là où le client n'a rien :
+CMaNGOS classic-db (révision c33f90b8, GPL-3.0) — maîtres et leurs prix, marchands
+des patrons, butins, quêtes, et les quelques recettes absentes du client ; table
+SkillLineAbility du client Classic (wago.tools, build 1.15.9.70576) — recettes
+Classic de référence ; pfQuest (révision 104f3567, licence MIT) — noms français
+des objets absents du client.
+
+Désenchantement (Artisanat/Data/Desenchantement.lua, généré par
+tools/build_desenchant.py), estimations Classic 1.12 : CMaNGOS classic-db (révision
+c33f90b8, GPL-3.0) — objets désenchantables (item_template.DisenchantID) et ce que
+donne chaque table (disenchant_loot_template).
+
+Maîtres des rangs (Artisanat/Data/Maitres.lua, générés par tools/build_maitres.py),
+estimations Classic 1.12 : CMaNGOS classic-db (révision c33f90b8, GPL-3.0) — sorts de
+rang, maîtres qui les enseignent (npc_trainer), coût, compétence et niveau demandés,
+livres et quêtes (item_template, npc_vendor, quest_template), entrées de donjon
+(areatrigger_teleport) ; pfQuest (révision 104f3567, licence MIT, avis joint :
+licenses/pfQuest-LICENSE.txt) — noms français, faction et positions des maîtres.
+
+Pêche (Peche/Data/Peche.lua, générée par tools/build_peche.py), estimations
+Classic 1.12 : CMaNGOS classic-db (révision c33f90b8, GPL-3.0) — niveau de base de
+pêche des zones (skill_fishing_base_level), butin d'une prise (fishing_loot_template),
+bancs de poissons et leur butin (gameobject_template, gameobject_loot_template) ;
+pfQuest (révision 104f3567, licence MIT, avis joint : licenses/pfQuest-LICENSE.txt) —
+places des bancs, zone parente des sous-zones, noms français. Règles de prise et de
+montée de la pêche réécrites d'après CMaNGOS mangos-classic (GameObject.cpp,
+Player.cpp, SpellEffects.cpp ; GPL-2.0), aucune ligne de code copiée.
+
+Données des herbes (Herbes/Data/Herbes.lua, générées dans Herbier) : CMaNGOS
+classic-db (révision c33f90b8, GPL-3.0), pfQuest (révision 104f3567, licence MIT,
+avis joint : licenses/pfQuest-LICENSE.txt), GatherSkillTooltip (version 2.2.3,
+GPL-3.0 ou ultérieure), tables du client 1.60.1.70938 (verrous, bornes de carte,
+objets). La base TrinityCore de Forever (GPL-2.0 seule) n'est jamais embarquée.
+
+Carte, minicarte et navigation :
+
+* Shortest Path Forever de cjber (https://github.com/cjber/shortest-path-forever,
+  version v1.31.0, GPL-3.0 ou ultérieure) — projection d'un point du monde
+  sur la minicarte (UI\Strokes.lua, Strokes.Project), vue de la minicarte
+  (UI\Route.lua, MinimapView) et dessin des repères (UI\MinimapPins.lua, Draw),
+  repris et adaptés dans Core/MinimapLayer.lua. Pour les circuits et les
+  trajets (Core/Navigation.lua) il n'est appelé que par son API publique
+  (ShortestPathForever.API, version 1 minor 3) : rien n'en est copié.
+* Dépeceur (même auteur, GPL-3.0 ou ultérieure), lui-même tiré de The
+  Skinning Log (Serron et contributeurs, version 0.4.3, licence MIT) —
+  fournisseur de repères de la carte du monde (MapPins.lua, Pins.xml),
+  adapté dans Core/MapLayer.lua et Core/Pins.xml. Avis de copyright et de
+  licence MIT joint tel quel : licenses/the-skinning-log-LICENSE.txt.
+* Dépeceur (même auteur, GPL-3.0 ou ultérieure) — modèle d'appel de Shortest
+  Path Forever (pcall, add-on lu au moment de l'appel) et repli sur l'épingle
+  du jeu (C_Map.SetUserWaypoint, C_SuperTrack), Places.lua, adaptés dans
+  Core/Navigation.lua.
+
+Idées seulement (aucun code repris) : Blackthornes Farmer (tous droits
+réservés) — une fenêtre de butin qui suit de moins de 10 s un sort de
+récolte est celle de ce qu'on a récolté.
+
+Dépendances facultatives (appelées par leur API publique, rien n'en est
+copié, non incluses dans le paquet) : Auctionator (prix), Shortest Path
+Forever (circuits et trajets), Polestar (https://github.com/fitzforge/polestar,
+GPL-3.0 : guidage au choix, par son API publique Polestar.Nav.API version 1,
+appelée seulement par Core/Navigation.lua ; ses données ne sont ni lues ni
+écrites). EllesmereUI est déclaré pour l'ordre de
+chargement et servira dans les versions suivantes.
+
+Licences jointes (dossier licenses/) : les sources sous licence MIT
+(pfQuest, The Skinning Log, CraftProfit) demandent de joindre leur avis ; les sources sous
+GPL-3.0 (classic-db, Shortest Path Forever, GatherSkillTooltip, Dépeceur,
+Filon) sont couvertes par le texte de la GPL-3.0 (LICENSE.txt).
+
+World of Warcraft content and materials are trademarks and copyrights of
+Blizzard or its licensors. All rights reserved.

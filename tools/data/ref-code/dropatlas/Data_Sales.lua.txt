@@ -1,0 +1,167 @@
+local _, ns = ...
+
+-- Suivi de tes ventes à l'hôtel des ventes, par personnage : annonces en cours, ventes pas
+-- encore encaissées au courrier, registre des gains. Module PUR (aucun appel au jeu, sauf
+-- date() pour le jour local) : Tracker/Trade.lua lui passe ce qu'il lit dans le client.
+--
+-- Cycle d'une vente :
+--   annonce (relevé de l'HV) → vendue (relevé, message du chat ou facture au courrier)
+--   → encaissée (or retiré du courrier) : l'entrée est PURGÉE et le gain passe au registre.
+-- Plusieurs témoins peuvent annoncer la même vente : chacun complète l'entrée existante
+-- plutôt que d'en créer une seconde (même auctionID, ou même nom pour le courrier).
+local Sales = {}
+ns.Sales = Sales
+
+-- Un courrier de l'HV expire au bout de 30 jours : une vente plus vieille ne peut plus
+-- être encaissée, on la retire (garde-fou contre une entrée orpheline).
+Sales.SOLD_TTL = 31 * 86400
+-- Registre détaillé par jour sur 30 jours (aujourd'hui, 7 j, 30 j). Au-delà, seul le
+-- total cumulé reste : la sauvegarde ne grossit pas avec les mois.
+Sales.KEEP_DAYS = 30
+
+local function dayKey(t) return tonumber(date("%Y%m%d", t)) end
+
+-- État du personnage, créé au premier usage. since = début du registre.
+function Sales.Char(root, key, now)
+    local c = root[key]
+    if not c then
+        c = { owned = {}, sold = {}, days = {}, total = { s = 0, f = 0, b = 0, n = 0, since = now }, seq = 0 }
+        root[key] = c
+    end
+    return c
+end
+
+local function addSold(c, entry)
+    c.seq = c.seq + 1
+    entry.k = c.seq
+    c.sold[#c.sold + 1] = entry
+    return entry
+end
+
+local function soldByAuction(c, auctionID)
+    for i, e in ipairs(c.sold) do
+        if e.a == auctionID then return i, e end
+    end
+end
+
+-- Retire les ventes trop vieilles pour être encore au courrier, et le détail du registre
+-- au-delà de KEEP_DAYS (le total, lui, est conservé).
+function Sales.Prune(c, now)
+    for i = #c.sold, 1, -1 do
+        if now - c.sold[i].t > Sales.SOLD_TTL then table.remove(c.sold, i) end
+    end
+    local oldest = dayKey(now - (Sales.KEEP_DAYS - 1) * 86400)
+    for day in pairs(c.days) do
+        if day < oldest then c.days[day] = nil end
+    end
+end
+
+-- Relevé de tes annonces, lu à l'HV ouvert : list = { { auctionID, itemID, name, qty, unit,
+-- sold, timeLeft } }. Le relevé REMPLACE les annonces en cours : c'est l'état du serveur.
+-- Une annonce marquée vendue par le chat, mais encore active ici, n'était vendue qu'en
+-- partie (marchandise) : on annule cette vente, le courrier l'ajoutera avec ses vrais chiffres.
+function Sales.SetOwned(c, list, now)
+    c.owned, c.ownedAt = {}, now
+    for _, a in ipairs(list) do
+        if a.sold then
+            if not soldByAuction(c, a.auctionID) then
+                addSold(c, { id = a.itemID, n = a.name, q = a.qty, p = a.unit and a.unit * a.qty, t = now, a = a.auctionID })
+            end
+        else
+            local i = soldByAuction(c, a.auctionID)
+            if i then table.remove(c.sold, i) end
+            c.owned[a.auctionID] = { id = a.itemID, n = a.name, q = a.qty, p = a.unit, exp = now + (a.timeLeft or 0) }
+        end
+    end
+    Sales.Prune(c, now)
+end
+
+-- Annonces encore en cours : celles dont la durée n'est pas écoulée (hors HV, le relevé
+-- vieillit ; une annonce expirée est repartie au courrier, invendue).
+function Sales.Active(c, now)
+    local list = {}
+    for auctionID, a in pairs(c.owned) do
+        if a.exp > now then list[#list + 1] = auctionID end
+    end
+    return list
+end
+
+-- « Un acheteur a été trouvé pour X » (chat, même HV fermée). On relie la vente à ton
+-- annonce de ce nom la MOINS chère : c'est celle que l'acheteur prend en premier.
+-- Sans annonce connue, l'entrée n'a que le nom ; le courrier la complétera.
+function Sales.MarkSold(c, name, now)
+    local bestID, best
+    for auctionID, a in pairs(c.owned) do
+        if a.n == name and (not best or (a.p or math.huge) < (best.p or math.huge)) then bestID, best = auctionID, a end
+    end
+    if not best then return addSold(c, { n = name, t = now }) end
+    c.owned[bestID] = nil
+    return addSold(c, { id = best.id, n = name, q = best.q, p = best.p and best.p * best.q, t = now, a = bestID })
+end
+
+-- Factures de vente présentes au courrier : invoices = { { name, bid, count } }. On ne fait
+-- qu'AJOUTER : chaque facture est appariée à une vente du même nom (la plus ancienne
+-- d'abord), qu'elle complète si son montant manquait ; une facture sans vente connue (vendue
+-- hors ligne, ou avant l'installation) crée la sienne. Retirer se fait à l'encaissement.
+function Sales.Reconcile(c, invoices, now)
+    local used = {}
+    for _, inv in ipairs(invoices) do
+        local match
+        for _, e in ipairs(c.sold) do
+            if not used[e] and e.n == inv.name then
+                match = e
+                break
+            end
+        end
+        if match then
+            match.p, match.q = match.p or inv.bid, match.q or inv.count
+        else
+            match = addSold(c, { n = inv.name, q = inv.count, p = inv.bid, t = now })
+        end
+        used[match] = true
+    end
+    Sales.Prune(c, now)
+end
+
+local function ledger(c, now, field, amount)
+    local day = dayKey(now)
+    local d = c.days[day] or { s = 0, f = 0, b = 0, n = 0 }
+    c.days[day] = d
+    d[field] = d[field] + amount
+    c.total[field] = c.total[field] + amount
+end
+
+-- Or retiré du courrier : inv = { kind = "seller" | "buyer", name, bid, consignment }.
+-- Vente : la plus ancienne entrée de ce nom est PURGÉE, et le registre reçoit le gain net
+-- (prix moins commission ; la caution déposée n'est qu'un remboursement, pas un gain).
+-- Achat : le registre reçoit le prix payé.
+function Sales.Collect(c, inv, now)
+    if inv.kind == "seller" then
+        for i, e in ipairs(c.sold) do
+            if e.n == inv.name then
+                table.remove(c.sold, i)
+                break
+            end
+        end
+        local fee = inv.consignment or 0
+        ledger(c, now, "s", (inv.bid or 0) - fee)
+        ledger(c, now, "f", fee)
+        ledger(c, now, "n", 1)
+    elseif inv.kind == "buyer" then
+        ledger(c, now, "b", inv.bid or 0)
+    end
+    Sales.Prune(c, now)
+end
+
+-- Cumul des ndays derniers jours (1 = aujourd'hui) ; nil = depuis le début du registre.
+function Sales.Period(c, ndays, now)
+    if not ndays then return c.total end
+    local from = dayKey(now - (ndays - 1) * 86400)
+    local sum = { s = 0, f = 0, b = 0, n = 0 }
+    for day, d in pairs(c.days) do
+        if day >= from then
+            for k in pairs(sum) do sum[k] = sum[k] + d[k] end
+        end
+    end
+    return sum
+end

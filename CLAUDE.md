@@ -83,10 +83,14 @@ Maximum gold, minimum intervention, measurable performance. The player's whole j
 ## Licence and public-repo hygiene
 
 - The repo is public and GPL-3. Keep `LICENSE` as is. New source files get a short GPL-3 header.
-- Never copy code from addons that are All Rights Reserved (Auctionator, Blackthornes, TSM). Call Auctionator's
+- Never copy code from addons that are All Rights Reserved (Auctionator, Blackthornes, TSM, Coinpurse, GatherMate2). Call Auctionator's
   public API, plus (owner decision 2026-12-01) read-only access to `AUCTIONATOR_PRICE_DATABASE[realm]` (AtrDB.lua):
   type-checked, never written, feature off with a clear message if the format changes.
   MIT code (for example KorwinEconomy) may be reused: keep its copyright notice and credit it in README.
+- GPL-3 data may be used offline with credit: ForeverDB.net's addon data (keep its "-- Data: ForeverDB.net" line,
+  credit "Data from ForeverDB.net (https://foreverdb.net)") and the forever-db GitHub release; snapshot in
+  tools/data. Only Auctionator is used in game; other addons are references, not dependencies. Also ARR, never
+  copied: Blackthornes, Coinpurse, GatherMate2, ItemTree, Scrap, Syndicator. Review: docs/ADDONS.md.
 - `.gitignore` must cover `WTF/`, any SavedVariables exports, `*.zip`, `.env`. Saved files hold character names and prices.
 - Never commit tokens, API keys or account names. Review `git diff --staged` before every push.
 - Only the addon files are deployed to the game folder: not `tests/`, `docs/`, `tools/` or `.github/`.

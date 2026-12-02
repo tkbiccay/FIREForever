@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Docs: roadmap and design expanded to every income source in one opportunity model (stage 2, after P0);
+  docs/ADDONS.md reviews the owner's installed addons and saved data: only Auctionator is used in game, the others
+  were references; their useful data is kept in tools/data (with credits); deposit formula lead for check 22.
+
 ## 0.22.0 - 2026-12-02
 
 - Professions tab: every remembered recipe with a profitable outcome, reagents at the cheaper of AH and

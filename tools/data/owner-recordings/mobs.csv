@@ -1,0 +1,112 @@
+mob,zone,corpses,loot (itemID:count:corpsesWithIt),bestWorthCopper,bestN
+Antlered Courser,Stonetalon Mountains,12,5471:4:4;5566:4:4;248704:1:1;5585:24:12,900,7
+Bael'dun Excavator,The Barrens,3,2592:2:2,166,3
+Bael'dun Foreman,The Barrens,1,,71,1
+Bael'dun Officer,The Barrens,7,5017:3:3;5018:2:2;4306:1:1;8183:1:1;4542:1:1;2592:1:1,2928,7
+Bael'dun Rifleman,The Barrens,7,5019:4:4;5018:2:2;4306:1:1;5017:1:1;2592:6:4,441,7
+Bael'dun Soldier,The Barrens,5,1772:1:1;5019:2:2;5018:2:2;5017:2:2,282,5
+Bloodfury Ambusher,Stonetalon Mountains,6,1205:1:1;4306:1:1;1753:1:1;2589:3:1,498,6
+Bloodfury Harpy,Stonetalon Mountains,8,5635:1:1;17056:3:3;1205:2:2;1772:1:1;2782:1:1;277936:3:2;2592:5:3,969,8
+Bloodfury Roguefeather,Stonetalon Mountains,5,1756:1:1;17056:2:2;4306:1:1;277936:4:2;2592:3:2,685,5
+Bloodfury Slayer,Stonetalon Mountains,7,2220:1:1;17056:2:2;929:1:1;5115:1:1;3857:1:1;2592:1:1,614,7
+Bloodfury Storm Witch,Stonetalon Mountains,6,2766:1:1;17056:2:2;277936:5:3;5116:2:2;2592:1:1,1965,6
+Bloodfury Windcaller,Stonetalon Mountains,3,2220:1:1;4306:1:1;277936:4:2;3385:1:1,728,3
+Bloodsnout Worg,Silverpine Forest,1,2318:1:1;2672:1:1,106,1
+Bristleback Interloper,Mulgore,2,1416:1:1,80,2
+Burning Destroyer,Stonetalon Mountains,5,14186:1:1;3857:1:1;16312:5:5,1504,2
+Burning Ravager,Stonetalon Mountains,4,3857:1:1;16312:4:4,475,1
+Cenarion Botanist,Stonetalon Mountains,4,2219:1:1;248687:1:1,497,4
+Chimaera Matriarch,Stonetalon Mountains,2,,,
+Clerk Horrace Whitesteed,Hillsbrad,1,4306:2:1,394,1
+Corrosive Sap Beast,Stonetalon Mountains,2,3676:1:1;3674:1:1;3671:1:1,233,2
+Dalaran Watcher,Silverpine Forest,9,3040:1:1;14166:1:1;2592:4:2,962,9
+Dalaran Wizard,Silverpine Forest,8,2589:2:1,71,8
+Daughter of Cenarius,Stonetalon Mountains,4,1205:1:1;211855:1:1;2592:3:2,1020,4
+Elder Gray Bear,Hillsbrad Foothills,1,,,
+Encroaching Soldier,The Barrens,1,,47,1
+Farmer Getz,Hillsbrad Foothills,1,1205:1:1,176,1
+Farmer Ray,Hillsbrad Foothills,1,1485:1:1,1425,1
+Fey Dragon,Stonetalon Mountains,1,5583:1:1,178,2
+Fey Dragon,Stonetalon Mountains,1,3176:1:1,178,2
+Flatland Cougar,Mulgore,4,4814:1:1;4813:1:1,33,2
+Flatland Prowler,Mulgore,1,4814:1:1,6,1
+Fledgling Chimaera,Stonetalon Mountains,2,6826:1:1,548,1
+Forest Moss Creeper,Hillsbrad Foothills,1,2251:1:1;1081:1:1,468,6
+Forest Moss Creeper,Hillsbrad Foothills,4,2251:1:1;1081:2:2;4428:2:2;878:1:1,468,6
+Forest Moss Creeper,Hillsbrad Foothills,2,2251:1:1;3477:1:1,468,6
+Forest Moss Creeper,Hillsbrad Foothills,4,248685:1:1,468,6
+General Twinbraid,The Barrens,1,,161,1
+Gerenzo Wrenchwhistle,Stonetalon Mountains,1,5736:1:1,77,1
+Giant Grizzled Bear,Silverpine Forest,1,2318:1:1;5071:1:1;3169:1:1,461,1
+Giant Moss Creeper,Hillsbrad Foothills,1,2251:1:1,31,1
+Gray Bear,Hillsbrad Foothills,3,11407:1:1;3476:2:2;2318:1:1;3730:1:1;2940:2:2,498,9
+Gray Bear,Hillsbrad Foothills,5,11407:1:1;3730:2:2;2940:3:3;3476:2:2,498,9
+Gray Bear,Hillsbrad Foothills,3,11406:1:1;3702:1:1;3476:1:1,498,9
+Gray Bear,Hillsbrad Foothills,3,5635:1:1;2940:2:2;3476:3:3,498,9
+Great Courser,Stonetalon Mountains,3,5585:6:3,,
+Hecklefang Stalker,The Barrens,8,3301:2:2;3402:2:2,602,4
+Hillsbrad Councilman,Hillsbrad Foothills,2,6605:1:1,1985,3
+Hillsbrad Councilman,Hillsbrad,1,,1985,3
+Hillsbrad Farmer,Hillsbrad Foothills,1,,1522,10
+Hillsbrad Farmer,Hillsbrad Foothills,9,4538:2:2;2589:1:1;1485:1:1;4306:1:1;2592:1:1,1522,10
+Hillsbrad Farmhand,Hillsbrad Foothills,6,1775:1:1;2592:6:4,405,6
+Hillsbrad Footman,Hillsbrad Foothills,3,1775:1:1;6604:1:1,1321,5
+Hillsbrad Footman,Hillsbrad,2,2592:1:1,1321,5
+Hillsbrad Peasant,Hillsbrad Foothills,1,2592:2:1,2089,11
+Hillsbrad Peasant,Hillsbrad Foothills,9,3048:1:1;2592:1:1,2089,11
+Hillsbrad Peasant,Hillsbrad,1,422:1:1,2089,11
+Isha Awak,The Barrens,1,5516:1:1;5524:1:1;5104:1:1,338,1
+Jailor Eston,Hillsbrad Foothills,3,3467:1:1;2592:2:1,436,3
+Jailor Marlgen,Hillsbrad Foothills,2,3499:1:1,95,2
+Juvenile Vuldren,Zephras Isle,8,2672:1:1;1377:1:1;3365:1:1;1374:1:1;7074:6:6;2650:1:1;7073:3:3,111,8
+Kuz,The Barrens,1,5074:1:1;4538:1:1,87,1
+Lok Orcbane,The Barrens,1,5072:1:1;4306:1:1,265,1
+Magistrate Burnside,Hillsbrad,1,4306:2:1,443,1
+Nak,The Barrens,1,5073:1:1,48,1
+Pesky Cirrusfly,Zephras Isle,3,251928:1:1;251927:2:2,6,3
+Prairie Stalker,Mulgore,2,2672:2:2,110,2
+Prairie Stalker,Mulgore,1,,110,2
+Prairie Wolf Alpha,Mulgore,1,3300:1:1;2672:1:1,119,4
+Prairie Wolf Alpha,Mulgore,2,2672:2:2,119,4
+Prairie Wolf Alpha,Mulgore,1,3300:1:1;2672:1:1,119,4
+Prospector Khazgorm,The Barrens,1,5006:1:1,91,1
+Ravenclaw Drudger,Silverpine Forest,7,2589:2:1;6530:1:1;271343:1:1,104,7
+Ravenclaw Guardian,Silverpine Forest,5,271350:1:1;2592:1:1;2589:3:1,187,5
+Razormane Pathfinder,The Barrens,19,1179:1:1;5093:1:1;2592:6:5;1745:1:1;4537:2:2;14564:1:1;1210:1:1;2589:4:2,706,19
+Razormane Seer,The Barrens,5,5092:1:1,333,5
+Razormane Stalker,The Barrens,4,2589:2:1;929:1:1;3199:1:1;1800:1:1;2592:4:2,2299,4
+Razormane Warfrenzy,The Barrens,3,2592:2:1;4538:1:1;5094:1:1,416,3
+Rogue Flame Spirit,Stonetalon Mountains,1,16312:1:1,,
+Sap Beast,Stonetalon Mountains,1,5582:1:1,1714,10
+Sap Beast,Stonetalon Mountains,9,2450:1:1;1748:1:1;1824:1:1;765:1:1;3385:2:1;3379:1:1;2220:1:1;3674:1:1;5582:4:4,1714,10
+Silithid Creeper,The Barrens,7,5269:3:3;5268:1:1,313,3
+Silithid Grub,The Barrens,4,248685:1:1;5269:2:2;5268:2:2,313,4
+Silithid Protector,The Barrens,1,5269:1:1,95,1
+Silithid Swarmer,The Barrens,5,5268:2:2;5269:4:4,313,5
+Singed Basilisk,Stonetalon Mountains,1,,,
+Son of Cenarius,Stonetalon Mountains,3,2592:2:2,246,3
+Starving Mountain Lion,Hillsbrad Foothills,20,5136:7:7;6584:1:1;3731:9:9;5635:1:1;5135:3:3;3496:10:10,2309,20
+Starving Mountain Lion,Hillsbrad Foothills,5,5136:2:2;5135:1:1;3731:2:2,2309,20
+Stormhide,The Barrens,7,5470:3:3;5128:2:2;5133:2:2,416,6
+Swoop,Mulgore,1,6889:1:1,236,1
+Syndicate Rogue,Hillsbrad Foothills,2,422:1:1;211855:1:1;2592:2:1,865,9
+Syndicate Rogue,Hillsbrad Foothills,7,1205:1:1;4306:1:1;2589:3:1,865,9
+Syndicate Shadow Mage,Hillsbrad Foothills,7,5620:5:5;2592:4:3;1205:1:1,429,7
+Syndicate Watchman,Hillsbrad Foothills,11,211854:1:1;248687:1:1;954:1:1;1776:1:1;2592:7:4,912,11
+Taloned Swoop,Mulgore,1,4757:1:1;4775:1:1,32,1
+Thornstarter Igleg,Mulgore,1,828:1:1;2589:1:1,289,1
+Twilight Runner,Stonetalon Mountains,10,5136:5:5;5584:3:3;5135:1:1,177,7
+Twilight Runner,Stonetalon Mountains,3,5635:1:1;5584:2:2,177,7
+Venture Co. Builder,Stonetalon Mountains,1,1811:1:1,503,1
+Venture Co. Machine Smith,Stonetalon Mountains,1,,66,1
+Vicious Gray Bear,Hillsbrad Foothills,8,3730:2:2;11406:2:2;2940:1:1;3476:2:2,411,5
+Vicious Gray Bear,Hillsbrad Foothills,1,2940:1:1,411,5
+Washte Pawne,The Barrens,1,17056:1:1;5103:1:1,24,1
+Wily Fey Dragon,Stonetalon Mountains,1,4402:1:1,1848,1
+Windfury Matriarch,Mulgore,1,17056:1:1,40,1
+Windfury Sorceress,Mulgore,2,4775:1:1;2589:2:1,80,4
+Windfury Sorceress,Mulgore,2,4775:1:1;2589:2:1;118:1:1,80,4
+Worg,Silverpine Forest,1,2934:1:1;2672:1:1,106,1
+XT:4,Stonetalon Mountains,1,,65,1
+XT:9,Stonetalon Mountains,1,1800:1:1;4382:1:1;2592:2:1,2137,1
+Young Chimaera,Stonetalon Mountains,2,6444:1:1,228,1

@@ -1,0 +1,91 @@
+local _, ns = ...
+local U = ns.Utils
+
+-- Session de farm et rythme de kill. Une session est une suite d'essais (kill, récolte,
+-- pêche) espacés de moins de TIMEOUT. Son temps actif est la somme des écarts, plafonnés
+-- à GAP_CAP : une pause (AFK, discussion) ne fait donc pas chuter l'or/heure.
+local Session = {}
+ns.Session = Session
+
+Session.GAP_CAP = 180
+Session.TIMEOUT = 300
+
+-- Pur : fait avancer la session à l'instant now. Renvoie la session (nouvelle si la
+-- précédente a expiré) et un booléen « nouvelle session ».
+function Session.Advance(s, now)
+    if not s or now - s.last > Session.TIMEOUT then
+        return { start = now, last = now, active = 0, kills = 0, coins = 0, value = 0,
+            rateGold = 0, rateTime = 0 }, true
+    end
+    s.active = s.active + math.min(now - s.last, Session.GAP_CAP)
+    s.last = now
+    -- Base de l'or/heure, figée à chaque essai et AVANT le butin de cet essai (qui arrive
+    -- au loot, après). Elle contient alors le butin des essais 1..N-1 et le temps de leurs
+    -- N-1 cycles complets (kill, loot, marche) : le gain et le temps couvrent les mêmes
+    -- essais. Diviser le butin courant par le temps actif courant, comme avant, comptait
+    -- le butin du dernier kill sans le temps de son cycle : le chiffre bondissait à chaque
+    -- loot (×3 pour 3 cadavres lootés d'un coup) puis retombait au kill suivant.
+    s.rateGold, s.rateTime = s.coins + s.value, s.active
+    return s, false
+end
+
+-- Or/heure de la session, sur les cycles complets (voir Advance) : il ne bouge qu'aux
+-- essais, plus au loot. Sous une minute de temps actif, le chiffre n'aurait pas de sens
+-- (un seul gros drop donnerait des milliers d'or/h) : on ne l'affiche pas. rateTime est
+-- nil pour une session sauvegardée avant ce calcul : elle attend simplement l'essai suivant.
+function Session.GoldPerHour(s)
+    if not s or not s.rateTime or s.rateTime < 60 then return nil end
+    return s.rateGold / s.rateTime * 3600
+end
+
+function Session.IsActive(s, now)
+    return s ~= nil and now - s.last <= Session.TIMEOUT
+end
+
+ns.On("ID_ATTEMPT", function(key)
+    local now = time()
+    local old = ns.db.session
+    local s, isNew = Session.Advance(old, now)
+    -- La session précédente vient d'expirer : on la clôt (bilan) avant de la remplacer.
+    if isNew and old then ns.Fire("ID_SESSION_END", old) end
+    ns.db.session = s
+    -- Essais par source : le bilan en déduit les drops attendus de chaque item.
+    s.killsBy = s.killsBy or {}
+    s.killsBy[key] = (s.killsBy[key] or 0) + 1
+    local kind = U.SplitKey(key)
+    if kind == "c" then
+        s.kills = s.kills + 1
+        -- Rythme mesuré de kill à kill (et non d'essai à essai) : un dépeçage entre deux
+        -- kills fait partie du cycle, mais ne doit pas être compté comme un kill.
+        if s.lastKill then
+            local src = ns.db.sources[key]
+            -- Poids du nouvel écart : 1 / kills du monstre, donc une vraie moyenne tant
+            -- qu'ils sont peu nombreux, puis 1 / PACE_MEMORY : le rythme suit encore la
+            -- progression du joueur, mais un seul écart ne le déplace plus que d'un
+            -- douzième. (Avant : 15 % dès le premier écart ; vu en jeu, UNE pause de
+            -- 1 min 50 entre deux kills retirait 19 % à l'or par heure.)
+            local weight = 1 / math.min(src.tries, ns.Estimate.PACE_MEMORY)
+            src.ttk = U.Ema(src.ttk, math.min(now - s.lastKill, Session.GAP_CAP), weight)
+        end
+        s.lastKill = now
+    end
+    ns.Fire("ID_SESSION", isNew)
+end)
+
+-- Drops de la session, par item : n = nombre de drops, q = quantité totale.
+ns.On("ID_DROP", function(_, itemID, qty)
+    local s = ns.db.session
+    if not Session.IsActive(s, time()) then return end
+    s.drops = s.drops or {}
+    local d = s.drops[itemID] or { n = 0, q = 0 }
+    s.drops[itemID] = d
+    d.n, d.q = d.n + 1, d.q + (qty or 1)
+end)
+
+-- Butin d'une fenêtre (pièces + valeur des items au prix actuel), envoyé par Loot.
+ns.On("ID_LOOTED", function(coins, value)
+    local s = ns.db.session
+    if not Session.IsActive(s, time()) then return end
+    s.coins, s.value = s.coins + coins, s.value + value
+    ns.Fire("ID_SESSION", false)
+end)

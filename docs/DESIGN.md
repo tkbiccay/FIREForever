@@ -11,6 +11,34 @@ Read this before adding any file. The aim is the smallest addon that finds gold.
 - **Rule:** engine files never call the WoW API, and adapters never hold business rules.
   If a rule needs a frame, the design is wrong.
 
+## One opportunity model (stage 2, docs/ROADMAP.md)
+
+Every income source becomes the same record, so one ranking, one plan and one UI serve them all:
+
+```
+{ kind, action, where, needs = { profession, skill, level, class },
+  capital,            -- copper tied up before the first return
+  net,                -- expected net copper per unit of action (after cut, deposit, vendor price)
+  minutes,            -- expected active minutes per unit (travel + doing), measured once we have our own data
+  certainty,          -- "sure" (vendor exit) | "market" (AH resale) | "random" (drop or yield)
+  evidence = { n, source },  -- sample size and where the numbers came from
+  depth }             -- how many units before the margin is gone (listings, merchant stock, spawns)
+```
+
+- Rank: certainty first (sure before market before random), then expected gold per active minute. Market and
+  random rows show a range or hit rate from their evidence, never one confident number.
+- Capital: Deals.Allocate is the one allocator for everything that costs gold; farming costs time, not gold, and is
+  compared on gold per minute.
+- Each source is an adapter that fills records from its data; maths stays in the pure engine. A new source adds
+  an adapter, not a tab. The Overview's "Next action" is the top record; existing tabs are where you act.
+- Character fit: a record whose needs the current character lacks is shown for another character or hidden.
+
+## Third-party data (docs/ADDONS.md)
+
+- Auctionator is the only addon FIREForever uses in game. Other addons were references; their data lives in
+  tools/data and reaches the game only as small derived tables built offline, with credits.
+- Expensive modelling (replays, fits, per-zone values) runs offline in tools/ and ships as a small data file.
+
 ## Data stays small
 
 - Record only watched items. Never mirror Auctionator's database.
