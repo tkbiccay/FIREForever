@@ -3273,6 +3273,47 @@ def test_post_advice_needs_the_item_still_selected():
     assert "POST at" in posted(lua, ns, g, ah)                     # sell tab confirmed: advice given
 
 
+def test_vendor_buyback_only_undoes_the_matching_sale():
+    lua, ns, g = vendor_client()                                   # 6 Thing bought, vendor 2s 50c each
+    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY + 1000")         # sold 4
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert [e.qty for e in sells(ns)] == [4]
+    lua.execute("BAG[1] = { 100, 3 } MONEY = MONEY - 250")          # bought 1 back: no 1-unit sale exists
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert [e.qty for e in sells(ns)] == [4] and any("matches no sale this visit" in l for l in log_lines(ns))
+    lua.execute("BAG[1] = { 100, 2 } MONEY = MONEY + 250")          # sold 1
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("BAG[1] = { 100, 3 } MONEY = MONEY - 250")          # bought that 1 back
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert [e.qty for e in sells(ns)] == [4]                       # the 4-unit sale is untouched
+
+
+def test_vendor_buyback_of_an_unrecorded_sale_leaves_the_ledger_alone():
+    lua, ns, g = vendor_client()
+    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 500")          # sold 2 (recorded)
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("BAG[3] = { 101, 2 } C_Container.GetContainerNumSlots = function(b) if b == 0 then return 3 end return 0 end")
+    g.STUB.FireEvent("MERCHANT_CLOSED")
+    g.STUB.FireEvent("MERCHANT_SHOW")                              # new visit, item 101 never bought
+    lua.execute("BAG[3] = { 101, 1 } MONEY = MONEY + 250")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("BAG[3] = { 101, 2 } MONEY = MONEY - 250")          # buy it back
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert [e.qty for e in sells(ns)] == [2]                       # the recorded sale of 100 is untouched
+
+
+def test_vendor_sale_ids_never_repeat_across_visits():
+    lua, ns, g = vendor_client()
+    lua.execute("time = function() return 1000000 end")
+    for _ in range(2):
+        lua.execute("BAG[1][2] = BAG[1][2] - 1 MONEY = MONEY + 250")
+        g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+        g.STUB.FireEvent("MERCHANT_CLOSED")
+        g.STUB.FireEvent("MERCHANT_SHOW")
+    ids = [e.id for e in sells(ns)]
+    assert len(ids) == 2 and len(set(ids)) == 2, ids               # same item, qty and second: both kept
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

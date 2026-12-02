@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.20.2 - 2026-12-02
+
+- Fix (ledger): a merchant buyback undid the newest recorded vendor sale of that item whatever its size, so
+  buying back 1 could delete a 4-unit sale. It now undoes only a sale from the same visit with the same
+  item, quantity and amount; a buyback of a sale that was never recorded leaves the ledger alone; anything
+  else is logged and changes nothing. Vendor-sale ids use a saved sequence, so they never repeat across
+  visits (from the #38 review).
+
 ## 0.20.1 - 2026-12-02
 
 - Repository cleanup: removed docs/ai-engineering-market-lab.md and docs/product-requirements.md (speculative,
