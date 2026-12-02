@@ -88,9 +88,9 @@ Maximum gold, minimum intervention, measurable performance. The player's whole j
   type-checked, never written, feature off with a clear message if the format changes.
   MIT code (for example KorwinEconomy) may be reused: keep its copyright notice and credit it in README.
 - GPL-3 data may be used offline with credit: ForeverDB.net's addon data (keep its "-- Data: ForeverDB.net" line,
-  credit "Data from ForeverDB.net (https://foreverdb.net)") and the forever-db GitHub release. Gathercraft: delegate
-  routes and maps to it. Syndicator: public API only. Also ARR, never copied: Blackthornes, Coinpurse, GatherMate2,
-  ItemTree, Scrap. Review and install advice: docs/ADDONS.md.
+  credit "Data from ForeverDB.net (https://foreverdb.net)") and the forever-db GitHub release; snapshot in
+  tools/data. Only Auctionator is used in game; other addons are references, not dependencies. Also ARR, never
+  copied: Blackthornes, Coinpurse, GatherMate2, ItemTree, Scrap, Syndicator. Review: docs/ADDONS.md.
 - `.gitignore` must cover `WTF/`, any SavedVariables exports, `*.zip`, `.env`. Saved files hold character names and prices.
 - Never commit tokens, API keys or account names. Review `git diff --staged` before every push.
 - Only the addon files are deployed to the game folder: not `tests/`, `docs/`, `tools/` or `.github/`.

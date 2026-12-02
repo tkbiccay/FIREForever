@@ -35,10 +35,8 @@ Every income source becomes the same record, so one ranking, one plan and one UI
 
 ## Third-party data (docs/ADDONS.md)
 
-- Auctionator is the only required addon. ForeverDB (world data) and Gathercraft (routes) are optional: probe,
-  pcall, type-check, never write, and turn the feature off with a clear reason if absent or changed.
-- ForeverDB is LoadOnDemand and large: load it only when a farming view needs it, read what is needed once, keep
-  a small derived table, never copy it into saved data.
+- Auctionator is the only addon FIREForever uses in game. Other addons were references; their data lives in
+  tools/data and reaches the game only as small derived tables built offline, with credits.
 - Expensive modelling (replays, fits, per-zone values) runs offline in tools/ and ships as a small data file.
 
 ## Data stays small

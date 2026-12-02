@@ -7,16 +7,12 @@ never committed (it holds character names).
 
 ## Live integration (in game)
 
-| Addon | Status | How | Licence |
-|---|---|---|---|
-| Auctionator | **required** | Public API (prices, age, shopping search) and `AUCTIONATOR_PRICE_DATABASE` read-only | ARR: API and data only |
-| Syndicator | **candidate, optional** | Public API for bags, bank, mail and auctions of every character (20 characters recorded on the owner's account): alt stock as capital, "what to liquidate", no double buying | ARR: API only, never code |
-| Gathercraft | **delegate** | FIREForever says what to farm and why; Gathercraft routes, maps and fishes. No data read | GPL-3 (name and logo excluded) |
+Only **Auctionator** (required): public API (prices, age, shopping search) and `AUCTIONATOR_PRICE_DATABASE`
+read-only. The other addons were installed for reference only and are not kept: FIREForever never depends on them.
+Navigation to a farm spot uses the client's own waypoint (`C_Map.SetUserWaypoint`, unverified on Forever), not
+another addon.
 
-Not live-readable: the installed **ForeverDB (foreverdb.net)** keeps its data in its private addon table; the only
-global, `ForeverDB_Companion`, offers gear scores, quest turn-ins and window pages, no economy data.
-
-## Offline data (tools/, shipped as a small derived file with credits)
+## Reference data (tools/data/, snapshot 2026-12-02; derived files keep the credits)
 
 | Source | What it gives FIREForever | Licence and duty |
 |---|---|---|
@@ -38,6 +34,4 @@ global, `ForeverDB_Companion`, offers gear scores, quest turn-ins and window pag
 
 ## Install advice
 
-Nothing more to install. Keep Auctionator. Keep the foreverdb.net ForeverDB (its data feeds tools/ offline).
-Do not install the forever-db package from CurseForge as well: same folder name. Gathercraft and Syndicator are
-useful for the owner; FIREForever never requires them.
+Only Auctionator. The reference addons can be removed: what FIREForever needs from them is in tools/data/.

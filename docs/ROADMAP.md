@@ -11,7 +11,7 @@ Owner direction (2026-12-02):
   opportunities always show their uncertainty and are never shown as guaranteed.
 - Finish P0 financial correctness and executable vendor-backed crafting before farming and speculation.
 - Capture every economically meaningful income source in one opportunity model (docs/DESIGN.md), not a tab or
-  engine per source. Delegate navigation to other addons (docs/ADDONS.md).
+  engine per source. Only Auctionator is required; other addons are references (docs/ADDONS.md).
 
 Key: `[x]` done and verified in game, `[v]` built, in-game check pending, `[ ]` todo, `[parked]` not now.
 Each item ships as one small PR with tests, a verify.md check and a CHANGELOG entry. History: CHANGELOG.md.
@@ -43,7 +43,7 @@ Open in stage 1:
 One list of opportunities, ranked by expected net gold per active minute with certainty first (DESIGN.md). The
 Overview's "Next action" becomes its top row; the existing tabs stay the place to act.
 
-Income sources, by certainty. Data: A = Auctionator, F = forever-db / ForeverDB.net data offline (docs/ADDONS.md),
+Income sources, by certainty. Data: A = Auctionator, F = reference data in tools/data (ForeverDB.net, forever-db; docs/ADDONS.md),
 C = client API, L = our ledger.
 
 | Source | Certainty | Data | Status |
@@ -59,14 +59,14 @@ C = client API, L = our ledger.
 | Craft -> AH | market | A | [v] estimate |
 | Disenchanting and material conversions (DE, smelting, cloth to bolts) | random yield / market | A, KorwinEconomy table (MIT), in-game check | [ ] |
 | Profession cooldowns and services (transmutes, Mooncloth-type cooldowns) | market | A, C | [ ] |
-| Gathering: herb, ore, skinning, fishing | random yield + market | F (`odrop`, `skin`, spots), A, Gathercraft for routes | [ ] |
+| Gathering: herb, ore, skinning, fishing | random yield + market | F (`odrop`, `skin`, spots), A, client waypoint | [ ] |
 | Mob farming: gold per kill plus drops | random yield | F (`gold`, `drop`), A, L (own kill rate) | [ ] |
 | Rare mobs and chests | random | F (`rare`, `odrop`) | [ ] |
 | Lockboxes, clams, pickpocketing (Rogue) | random | F, C | [ ] |
 | Dungeon solo farms | random | F (`ind`, `dng`, `drop`) | [parked] until a character can solo |
 | Seasonal and holiday goods | market | F (`hol`), A history | [ ] |
 | Merchant's Favor and Waylaid Crates: fill crates at the cheapest material cost, buy what Favor vendors sell under its value | sure (vendor) or market | ForeverDB.net Favor data, A | [ ] |
-| Alt and bank stock as capital: what to sell, what not to buy again | sure / market | Syndicator API | [ ] |
+| Alt and bank stock as capital: what to sell, what not to buy again | sure / market | own per-character bag and bank snapshot | [ ] |
 
 More ideas, parked until their data is verified: reagent restock for other crafters (sell what crafters buy before
 raids), buying underpriced recipes to learn or resell, BoE world drops to DE or AH, cross-faction-free pricing
@@ -91,5 +91,5 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 ## Out of scope
 
 - Buying, posting, cancelling, crafting or moving for the player; unattended play; botting of any kind.
-- Our own node map, routing or arrow (Gathercraft does it); our own world database (ForeverDB does it).
+- Our own node map, routing or arrow (a client waypoint is enough); a full world database (only small derived tables).
 - External services required for normal use. Publishing the addon.
