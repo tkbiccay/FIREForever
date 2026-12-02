@@ -8,7 +8,11 @@
 -- lists the recipes of the open profession only (C_TradeSkillUI.GetAllRecipeIDs), so each profession is
 -- remembered per character when its window opens; GetRecipeSchematic(recipeID, false) gives reagents and
 -- output. A reagent costs the cheaper of Auctionator's fresh AH price and the merchant price Auctionator
--- recorded. Vendor-backed: the output's vendor price is fixed; only reagent prices can move. Lua 5.1, ASCII.
+-- recorded; once its live AH listings are read (a Professions click) they size the plan.
+-- Two outcomes per recipe, kept apart: sell to a vendor (P0, the price is fixed) and sell on the AH (P1, market
+-- risk: the relist target after the cut, deposit not included, behind the liquidity gate; shown, never funded).
+-- Unknown output quantity, reagent quantity, required special slots or prices: no profit is shown, with the
+-- reason. Crafting is not in the ledger yet (reagents stay as open lots). Lua 5.1, plain ASCII.
 
 local _, ns = ...
 ns = ns or {}
@@ -57,113 +61,241 @@ function Crafts.Remember()
     ns.Changed("buy")
 end
 
--- Cheapest way to get one unit of a reagent: fresh AH price or the merchant price Auctionator recorded.
--- Returns price, source ("AH" / "merchant") or nil.
-function Crafts.ReagentPrice(itemID)
-    local ah = ns.Prices.Auction(itemID)
-    local age = ah and ns.Prices.AuctionAge(itemID)
-    if ah and not (age and age <= ns.Setting("staleDays")) then ah = nil end
-    local merchant
+-- Prices for one unit of a reagent: fresh Auctionator AH price and the merchant price Auctionator recorded.
+local function merchantPrice(itemID)
     local a = rawget(_G, "Auctionator")
     local v1 = type(a) == "table" and type(a.API) == "table" and a.API.v1
     if type(v1) == "table" and type(v1.GetVendorPriceByItemID) == "function" then
         local ok, p = pcall(v1.GetVendorPriceByItemID, ns.Prices.CALLER_ID, itemID)
-        merchant = ok and type(p) == "number" and p > 0 and p or nil
+        return ok and type(p) == "number" and p > 0 and p == math.floor(p) and p or nil
     end
-    if ah and (not merchant or ah < merchant) then return ah, "AH" end
-    if merchant then return merchant, "merchant" end
+end
+
+function Crafts.ReagentPrice(itemID)
+    local ah = ns.Prices.Auction(itemID)
+    local age = ah and ns.Prices.AuctionAge(itemID)
+    if ah and not (age and age <= ns.Setting("staleDays")) then ah = nil end
+    local merchant = merchantPrice(itemID)
+    if ah and (not merchant or ah < merchant) then return ah, "AH", merchant end
+    if merchant then return merchant, "merchant", merchant end
     return nil
 end
 
 local schematics = {}
 local function schematic(id)
-    if schematics[id] ~= nil then return schematics[id] or nil end
+    if schematics[id] then return schematics[id] end
     local t = api()
     local ok, s = false, nil
     if type(t) == "table" and type(t.GetRecipeSchematic) == "function" then
         ok, s = pcall(t.GetRecipeSchematic, id, false)
     end
-    schematics[id] = ok and type(s) == "table" and s or false
-    return schematics[id] or nil
+    if ok and type(s) == "table" then schematics[id] = s end -- failures are retried next time
+    return schematics[id]
 end
 
--- One craft sold to a vendor: { recipeID, name, outputID, qty, revenue, cost, profit, reagents = { {itemID, qty,
--- price, source} } } or nil and a reason. Pure apart from the price lookups above.
-function Crafts.Analyze(id)
+local function whole(n) n = tonumber(n) return n and n >= 1 and n == math.floor(n) and n < 2 ^ 31 and n or nil end
+
+-- What one craft needs and makes: { name, outputID, qty, reagents = { { itemID, qty } } } (repeated reagents
+-- summed), or nil and a reason. Fails closed on anything unknown.
+function Crafts.Recipe(id)
     local s = schematic(id)
     if not s then return nil, "no schematic" end
-    local out = s.outputItemID
+    local out = whole(s.outputItemID)
     if not out then return nil, "no item output" end
-    local qty = tonumber(s.quantityMin) or 1
-    local sell = ns.Prices.Vendor(out)
-    if not sell then return nil, "output has no vendor price" end
-    local cost, reagents = 0, {}
+    local qty = whole(s.quantityMin)
+    if not qty then return nil, "output quantity unknown" end
     local E = rawget(_G, "Enum")
     local basic = type(E) == "table" and E.CraftingReagentType and E.CraftingReagentType.Basic or 0
+    local order = {}
     for _, slot in ipairs(type(s.reagentSlotSchematics) == "table" and s.reagentSlotSchematics or {}) do
-        local need = tonumber(slot.quantityRequired) or 0
-        if need > 0 and type(slot.reagents) == "table" and (slot.reagentType == nil or slot.reagentType == basic) then
-            local best, bestSrc, bestID
-            for _, r in ipairs(slot.reagents) do
-                local rid = r.itemID or (type(r.reagent) == "table" and r.reagent.itemID)
-                local p, src
-                if rid then p, src = Crafts.ReagentPrice(rid) end
-                if p and (not best or p < best) then best, bestSrc, bestID = p, src, rid end
+        local isBasic = slot.reagentType == nil or slot.reagentType == basic
+        if isBasic then
+            local n = whole(slot.quantityRequired)
+            if not n or type(slot.reagents) ~= "table" or not slot.reagents[1] then
+                return nil, "reagent quantity unknown"
             end
-            if not best then return nil, "a reagent has no price" end
-            cost = cost + best * need
-            reagents[#reagents + 1] = { itemID = bestID, qty = need, price = best, source = bestSrc }
-        end
+            -- A slot with several accepted items: the cheapest is chosen when priced (Analyze).
+            local ids = {}
+            for _, r in ipairs(slot.reagents) do
+                local rid = whole(r.itemID or (type(r.reagent) == "table" and r.reagent.itemID))
+                if not rid then return nil, "reagent unknown" end
+                ids[#ids + 1] = rid
+            end
+            order[#order + 1] = { ids = ids, qty = n }
+        elseif slot.required then
+            return nil, "needs a special reagent"
+        end -- optional slots are left empty
     end
-    if #reagents == 0 then return nil, "no reagents" end
-    local revenue = sell * qty
-    return { recipeID = id, name = s.name, outputID = out, qty = qty, revenue = revenue, cost = cost,
-        profit = revenue - cost, reagents = reagents }
+    if #order == 0 then return nil, "no reagents" end
+    return { name = s.name, outputID = out, qty = qty, slots = order }
 end
 
--- Profitable crafts for this character, best profit first; cached until recipes or prices change.
-local cache, cacheAt = nil, -1
-function Crafts.Rows()
-    local now = time and time() or 0
-    if cache and not Crafts.dirty and now - cacheAt < 60 then return cache end
-    local rows = {}
+-- One recipe priced: { recipeID, name, outputID, qty, reagents = { { itemID, qty, price, source, merchant } },
+-- cost, vendor = Deals.Craft result or nil, vendorWhy, ah = { unit, profit, liquid } or nil, ahWhy } or nil and
+-- a reason. today: for the AH target.
+function Crafts.Analyze(id, today)
+    local rec, why = Crafts.Recipe(id)
+    if not rec then return nil, why end
+    local byID, reagents = {}, {}
+    for _, slot in ipairs(rec.slots) do
+        local best, bestSrc, bestID, bestM
+        for _, rid in ipairs(slot.ids) do
+            local p, src, m = Crafts.ReagentPrice(rid)
+            if p and (not best or p < best) then best, bestSrc, bestID, bestM = p, src, rid, m end
+        end
+        if not best then return nil, "a reagent has no price" end
+        local r = byID[bestID]
+        if r then
+            r.qty = r.qty + slot.qty
+        else
+            r = { itemID = bestID, qty = slot.qty, price = best, source = bestSrc, merchant = bestM }
+            byID[bestID] = r
+            reagents[#reagents + 1] = r
+        end
+    end
+    local out = { recipeID = id, name = rec.name, outputID = rec.outputID, qty = rec.qty, reagents = reagents }
+    local sell = ns.Prices.Vendor(rec.outputID)
+    if sell then
+        out.vendor, out.vendorWhy = ns.Deals.Craft(reagents, sell * rec.qty, ns.Flips.MinFor("vendor"))
+    else
+        out.vendorWhy = "output has no vendor price"
+    end
+    local cost = 0
+    for _, r in ipairs(reagents) do cost = cost + r.price * r.qty end
+    out.cost = cost
+    -- AH outcome: the relist engine's target (25th percentile of daily lows), after the cut, liquid markets only.
+    local stats = ns.Flips.StatsFor(ns.db, rec.outputID, today, nil)
+    local liquid, lwhy = ns.Deals.Liquid(ns.AtrDB.Liquidity(rec.outputID, today - 1))
+    if not stats or (stats.days or 0) < ns.Flips.MIN_DAYS then
+        out.ahWhy = "not enough AH history"
+    elseif not liquid then
+        out.ahWhy = lwhy
+    else
+        local target = stats.p25 or stats.median
+        local unit = ns.Deals.Net(target)
+        out.ah = { unit = unit, target = target, profit = unit * rec.qty - cost }
+    end
+    return out
+end
+
+local function charRecipes()
     local key = charKey()
     local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
-    local minProfit = ns.Flips.MinFor("vendor")
-    for _, prof in pairs(type(mine) == "table" and mine or {}) do
+    return type(mine) == "table" and mine or {}
+end
+
+-- Remembered recipes of this character with a profitable outcome: vendor-backed first (P0), then AH-only (P1),
+-- each by profit per craft. Also { [reason] = n } for recipes left out. Cached for a minute or
+-- until recipes or reagent listings change.
+local cache, skippedCache, cacheAt = nil, nil, -1
+function Crafts.Rows()
+    local now = time and time() or 0
+    if cache and not Crafts.dirty and now - cacheAt < 60 then return cache, skippedCache end
+    local rows, skipped, today = {}, {}, ns.Flips.Today()
+    for _, prof in pairs(charRecipes()) do
         for _, id in ipairs(prof.ids or {}) do
-            local r = Crafts.Analyze(id)
-            if r and r.profit >= minProfit then
+            local r, why = Crafts.Analyze(id, today)
+            local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
+            local market = r and r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
+            if r and not sure and not market then
+                why = (r.vendor or r.ah) and "not profitable" or r.vendorWhy
+            end
+            if sure or market then
                 r.profession = prof.name
                 rows[#rows + 1] = r
+            else
+                skipped[why or "?"] = (skipped[why or "?"] or 0) + 1
             end
         end
     end
+    local function best(r)
+        if r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then return 1, r.vendor.profit end
+        return 0, r.ah.profit
+    end
     table.sort(rows, function(a, b)
-        if a.profit ~= b.profit then return a.profit > b.profit end
+        local ka, pa = best(a)
+        local kb, pb = best(b)
+        if ka ~= kb then return ka > kb end
+        if pa ~= pb then return pa > pb end
         return a.recipeID < b.recipeID
     end)
-    cache, cacheAt, Crafts.dirty = rows, now, false
-    return rows
+    cache, skippedCache, cacheAt, Crafts.dirty = rows, skipped, now, false
+    return rows, skipped
 end
 
--- Search every reagent of a craft in Auctionator (the AH must be open); you buy and craft.
+-- Live AH listings of reagents, read when the client loads them (a Professions click searches them).
+Crafts.books = {}
+function Crafts.IsReagent(itemID)
+    for _, r in ipairs(cache or {}) do
+        for _, g in ipairs(r.reagents) do if g.itemID == itemID then return true end end
+    end
+    return false
+end
+
+function Crafts.OnListings(itemID, listings, full, ownUnknown, bad)
+    Crafts.books[itemID] = { listings = listings, full = full and (bad or 0) == 0 and not ownUnknown,
+        at = time and time() or 0 }
+    local n = 0
+    for _, l in ipairs(listings) do n = n + l.quantity end
+    ns.Log("crafts: reagent %d listings read: %d units%s", itemID, n,
+        Crafts.books[itemID].full and "" or " (incomplete or own auctions unknown: not planned)")
+    ns.Changed("buy")
+end
+
+-- Plans for the shared allocation (Deals.Allocate): vendor-backed crafts whose AH reagents have fresh,
+-- complete listings (merchant-priced reagents use their fixed price as an unlimited listing). Recipes are
+-- planned best first on one copy of the listings, so shared reagents are never counted twice. Crafts per recipe
+-- are capped by what gold buys and by MAX_CRAFTS (bag space and crafting time).
+Crafts.MAX_CRAFTS = 200
+function Crafts.Plans(gold)
+    local plans, books = {}, {}
+    local minProfit = ns.Flips.MinFor("vendor")
+    for _, r in ipairs((Crafts.Rows())) do
+        if r.vendor and r.vendor.profit >= minProfit then
+            local ok = true
+            for _, g in ipairs(r.reagents) do
+                if not books[g.itemID] then
+                    local b, list = Crafts.books[g.itemID], {}
+                    local fresh = b and b.full and (time() - b.at) <= ns.Depth.FRESH_SECONDS
+                    for _, l in ipairs(fresh and b.listings or {}) do
+                        list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity }
+                    end
+                    if g.merchant then list[#list + 1] = { unitPrice = g.merchant, quantity = math.huge } end
+                    table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
+                    books[g.itemID] = (fresh or g.merchant) and list or false
+                end
+                if not books[g.itemID] then ok = false end
+            end
+            if ok then
+                local cap = math.min(Crafts.MAX_CRAFTS, math.floor((gold or 0) / math.max(r.cost, 1)))
+                local lots = ns.Deals.CraftDepth(r.reagents, books, r.vendor.revenue, minProfit, cap)
+                if lots[1] then
+                    plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = true, lots = lots,
+                        netSell = r.vendor.revenue }
+                end
+            end
+        end
+    end
+    return plans
+end
+
+-- Search every AH reagent of a craft in Auctionator (the AH must be open); you buy and craft.
 function Crafts.Search(r)
     local a = rawget(_G, "Auctionator")
     local v1 = type(a) == "table" and type(a.API) == "table" and a.API.v1
     local names = {}
     for _, g in ipairs(r.reagents) do
-        if g.source == "AH" then names[#names + 1] = ns.Prices.Item(g.itemID) end
+        if g.source == "AH" or not g.merchant then names[#names + 1] = ns.Prices.Item(g.itemID) end
     end
     if #names == 0 then
-        return ns.Print(string.format("%s: all reagents come from a merchant. Buy them there, craft, sell to a vendor.",
+        return ns.Print(string.format("%s: all reagents come from a merchant. Buy them there, craft, then sell.",
             tostring(r.name)))
     end
     if not (ns.Handoff and ns.Handoff.ahOpen) then return ns.Print("Open the auction house first.") end
     if type(v1) == "table" and type(v1.MultiSearchExact) == "function" then
         pcall(v1.MultiSearchExact, ns.Prices.CALLER_ID, names)
-        ns.Print(string.format("Searching the reagents for %s. Craft and sell to a vendor: +%s per craft.",
-            tostring(r.name), ns.Money.Format(r.profit)))
+        ns.Print(string.format("Searching the reagents for %s: FIREForever reads the listings and plans how many "
+            .. "to craft. You buy and craft.", tostring(r.name)))
     end
 end
 

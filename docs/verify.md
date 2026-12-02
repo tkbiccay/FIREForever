@@ -422,3 +422,14 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
    identical sale arrives later it is recorded (`mail: 1 new ledger entries`).
 3. Post two auctions more than 3 seconds apart: two `deposit: X paid` lines. Post two within one second: either
    two `deposit:` lines or one `deposit unknown: 2 auctions created, N money drops` (never a wrong amount).
+
+## 25. Professions tab (v0.22.0)
+
+1. Open each profession window once. Professions tab: recipes with a Vendor profit (green, guaranteed) and/or an
+   AH est. (amber, estimate). The footer lists recipes left out and why. Craft rows are gone from the Vendor tab.
+2. Hover a row: reagents with price, source and `buy below X (break-even Y)`. Check one against the AH by hand.
+3. With the AH open, click a vendor-profit row: Auctionator searches its AH reagents; the debug log shows
+   `crafts: reagent N listings read: U units`; the Plan column shows `N = +profit` and the plan line at the top
+   counts it as guaranteed. Buy one craft's reagents: the plan clears until the listings are read again.
+4. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
+   `needs a special reagent` or `output quantity unknown` for a recipe that has neither.

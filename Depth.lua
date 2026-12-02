@@ -117,11 +117,13 @@ function Depth.OnCommodityResults(_, itemID)
     if type(itemID) ~= "number" then return end
     local owned = ns.Owned and ns.Owned.Has(itemID)
     local posting = ns.Handoff.Posting(itemID)
-    if not owned and not posting and not hasDeal(itemID) then return end
+    local reagent = ns.Crafts and ns.Crafts.IsReagent(itemID)
+    if not owned and not posting and not reagent and not hasDeal(itemID) then return end
     local listings, own, ownUnknown, full, bad = Depth.ReadCommodity(itemID)
     if not listings then return end
     if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full, bad) end
     if posting then ns.Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad) end
+    if reagent then ns.Crafts.OnListings(itemID, listings, full, ownUnknown, bad) end
     if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then
         apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
     end
@@ -179,6 +181,7 @@ end
 function Depth.OnPurchase()
     lastApply = {} -- the listings changed: the next read is processed even if it looks the same
     if ns.Owned then ns.Owned.ClearMarket("purchase made") end
+    if ns.Crafts then ns.Crafts.books = {} end
     local n = 0
     for _, d in pairs(ns.Flips.found) do
         if d.depth then
@@ -196,7 +199,7 @@ function Depth.Fresh(d)
     return d.depth and time and (time() - d.depth.at) <= Depth.FRESH_SECONDS
 end
 
--- Allocation for the Buy view: only deals with fresh depth take part.
+-- One allocation for Buy, Vendor and Professions: deals with fresh depth and crafts with fresh reagent listings.
 function Depth.Plan(rows, gold)
     local plans = {}
     for _, r in ipairs(rows) do
@@ -225,6 +228,7 @@ function Depth.Plan(rows, gold)
             end
         end
     end
+    for _, p in ipairs(ns.Crafts and ns.Crafts.Plans(gold) or {}) do plans[#plans + 1] = p end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
     return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"))
 end

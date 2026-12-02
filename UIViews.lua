@@ -159,7 +159,21 @@ views.Overview = function(content)
     return v
 end
 
-local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant", craft = "Craft" }
+local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
+
+-- Plan summary shared by Buy, Vendor and Professions (one allocation, so gold is never counted twice).
+local function planText(alloc, tot)
+    local planned, sure, spec = 0, 0, 0
+    for key, a in pairs(alloc) do
+        if a.qty > 0 then planned = planned + 1 end
+        if key:match("^vendor:") or key:match("^craft:") then sure = sure + a.profit else spec = spec + a.profit end
+    end
+    if planned == 0 then return nil end
+    return string.format("Plan: spend %s on %d deals: +%s guaranteed (vendor), +%s if relists sell "
+        .. "(listings from the last %d min). %s left%s.", money(tot.cost), planned, money(sure), money(spec),
+        math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
+        ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold")) or "")
+end
 
 -- Buy and Vendor flips share one view; kind filters the rows. The plan is always allocated across every deal,
 -- so gold is never counted twice between the two tabs.
@@ -178,7 +192,7 @@ local function buyView(content, kind)
         { "Sell at", 62, "RIGHT" }, { "Each", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 56, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
-    tbl.onClick = function(d) if d.kind == "craft" then ns.Crafts.Search(d.craft) else ns.Handoff.Buy(d) end end
+    tbl.onClick = function(d) ns.Handoff.Buy(d) end
     local cover = UI.Text(v, "GameFontDisableSmall", C.dim)
     cover:SetPoint("BOTTOMLEFT")
     cover:SetPoint("RIGHT", v, "RIGHT")
@@ -195,13 +209,6 @@ local function buyView(content, kind)
         if kind then
             local only = {}
             for _, r in ipairs(rows) do if r.kind == kind then only[#only + 1] = r end end
-            if kind == "vendor" and ns.Crafts then
-                for _, c in ipairs(ns.Crafts.Rows()) do
-                    only[#only + 1] = { key = "craft:" .. c.recipeID, kind = "craft", itemID = c.outputID, buy = c.cost,
-                        sellAt = c.revenue, profit = c.profit, craft = c, affordable = (gold or 0) >= c.cost,
-                        where = c.profession }
-                end
-            end
             table.sort(only, function(a, b)
                 local pa, pb = alloc[a.key] and alloc[a.key].profit or 0, alloc[b.key] and alloc[b.key].profit or 0
                 if pa ~= pb then return pa > pb end
@@ -210,19 +217,9 @@ local function buyView(content, kind)
             end)
             rows = only
         end
-        local planned = 0
-        for _, a in pairs(alloc) do if a.qty > 0 then planned = planned + 1 end end
-        local sure, spec = 0, 0
-        for key, a in pairs(alloc) do
-            if key:match("^vendor:") then sure = sure + a.profit else spec = spec + a.profit end
-        end
-        plan:SetText(planned == 0 and "Plan: no live depth yet. Click a Vendor or Relist row with the AH open."
-            or string.format("Plan: spend %s on %d items: +%s guaranteed (vendor), +%s if relists sell (listings "
-                .. "from the last %d min). %s left%s.", money(tot.cost), planned, money(sure), money(spec),
-                math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
-                ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold"))
-                    or ""))
-        color(plan, planned > 0 and C.good or C.dim)
+        local text = planText(alloc, tot)
+        plan:SetText(text or "Plan: no live depth yet. Click a Vendor or Relist row with the AH open.")
+        color(plan, text and C.good or C.dim)
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
             local deal = ns.Flips.found[d.key]
@@ -258,15 +255,6 @@ local function buyView(content, kind)
                 r.tip = string.format("Median lowest ask over %d days: %s. About %s units listed on a typical day "
                     .. "(listings, not sales): it may take time to sell at that price.", d.days, money(d.sellAt),
                     tostring(d.perDay or "?")) .. depthTip
-            elseif d.kind == "craft" then
-                r.cells[7]:SetText(d.where or "")
-                local parts = {}
-                for _, g in ipairs(d.craft.reagents) do
-                    parts[#parts + 1] = string.format("%dx %s %s (%s)", g.qty, ns.Prices.Item(g.itemID) or ("item " ..
-                        g.itemID), money(g.price), g.source)
-                end
-                r.tip = string.format("Craft, then sell to a vendor (%d made for %s). Reagents: %s. Click (AH open) to "
-                    .. "search the AH reagents.", d.craft.qty, money(d.sellAt), table.concat(parts, ", "))
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",
@@ -284,6 +272,71 @@ end
 
 views.Buy = function(content) return buyView(content) end
 views.Vendor = function(content) return buyView(content, "vendor") end
+
+-- Professions: remembered recipes with the reagents bought at the cheaper of AH and merchant. Vendor column:
+-- guaranteed exit (P0). AH column: market risk (P1), shown, never funded. Plan: crafts funded by the shared
+-- allocation once the reagents' live listings are read (click a row with the AH open).
+views.Professions = function(content)
+    local v = CreateFrame("Frame", nil, content)
+    v:SetAllPoints(content)
+    note(v, "Recipes you know, reagents at the cheaper of AH and merchant. Vendor = sure exit; AH = estimate, may "
+        .. "not sell. Click (AH open): Auctionator searches the AH reagents and FIREForever plans how many to craft.")
+    local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
+    plan:SetPoint("TOPLEFT", 0, -26)
+    plan:SetPoint("RIGHT", v, "RIGHT")
+    local tbl = UI.Table(v, { { "Craft", 150 }, { "Cost", 62, "RIGHT" }, { "Vendor", 66, "RIGHT" },
+        { "AH est.", 66, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 76, "RIGHT" } })
+    tbl:SetPoint("TOPLEFT", 0, -46)
+    tbl:SetPoint("BOTTOMRIGHT", 0, 18)
+    tbl.onClick = function(r) ns.Crafts.Search(r) end
+    local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
+    foot:SetPoint("BOTTOMLEFT")
+    foot:SetPoint("RIGHT", v, "RIGHT")
+    local function signed(n) return (n >= 0 and "+" or "-") .. money(math.abs(n)) end
+    function v.Refresh()
+        local gold = GetMoney and GetMoney()
+        local alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(gold), gold)
+        local text = planText(alloc, tot)
+        plan:SetText(text or "Plan: click a craft with the AH open to read its reagent listings.")
+        color(plan, text and C.good or C.dim)
+        local rows, skipped = ns.Crafts.Rows()
+        local parts = {}
+        for why, n in pairs(skipped or {}) do parts[#parts + 1] = n .. " " .. why end
+        table.sort(parts)
+        foot:SetText((#parts > 0 and ("Left out: " .. table.concat(parts, ", ") .. ". ") or "")
+            .. "Open each profession once so its recipes are remembered. Crafting is not in Reports yet.")
+        tbl:SetData(rows, function(r, c)
+            itemCell(r, c.outputID)
+            r.cells[2]:SetText(money(c.cost))
+            if c.vendor then
+                r.cells[3]:SetText(signed(c.vendor.profit))
+                color(r.cells[3], c.vendor.profit > 0 and C.good or C.bad)
+            else
+                r.cells[3]:SetText("-")
+                color(r.cells[3], C.dim)
+            end
+            r.cells[4]:SetText(c.ah and signed(c.ah.profit) or "-")
+            color(r.cells[4], c.ah and (c.ah.profit > 0 and C.warn or C.bad) or C.dim)
+            local a = alloc["craft:" .. c.recipeID]
+            r.cells[5]:SetText(a and string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)) or "click")
+            color(r.cells[5], a and C.good or C.dim)
+            r.cells[6]:SetText(c.profession or "")
+            local lines = {}
+            for _, g in ipairs(c.reagents) do
+                local ce = c.vendor and c.vendor.ceilings[g.itemID]
+                lines[#lines + 1] = string.format("%dx %s at %s (%s)%s", g.qty, ns.Prices.Item(g.itemID) or
+                    ("item " .. g.itemID), money(g.price), g.source, ce and ce.buyBelow > 0 and string.format(
+                    ", buy below %s (break-even %s)", money(ce.buyBelow), money(ce.breakEven)) or "")
+            end
+            r.tip = string.format("Makes %d. Vendor: %s. AH: %s. Reagents: %s. Buy-below prices assume the other "
+                .. "reagents at the price shown.", c.qty,
+                c.vendor and (money(c.vendor.revenue) .. " guaranteed") or c.vendorWhy,
+                c.ah and string.format("about %s each after the cut, deposit not included (estimate)",
+                    money(c.ah.unit)) or (c.ahWhy or "no estimate"), table.concat(lines, "; "))
+        end, "No profitable crafts known yet. Open each profession window once; recipes are remembered.")
+    end
+    return v
+end
 
 views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)

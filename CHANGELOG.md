@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-02
+
+- Professions tab: every remembered recipe with a profitable outcome, reagents at the cheaper of AH and
+  merchant. Two outcomes kept apart: Vendor (guaranteed, P0, ranked first) and AH est. (relist target after the
+  cut, liquidity gate, deposit not included: an estimate, shown, never funded). Craft rows moved out of the
+  Vendor tab.
+- Per reagent: break-even and buy-below prices (each assumes the others at their price).
+- Click (AH open): Auctionator searches the AH reagents; their live listings size how many crafts pay, with the
+  merchant price as the fallback supply; recipes are planned best first on one copy of the listings, so shared
+  reagents are never counted twice. Crafts join the one gold plan with vendor flips (vendor-backed first).
+- Recipe data fails closed: unknown output or reagent quantity, required special reagents or prices leave the
+  recipe out with the reason (footer). Repeated reagents are summed; failed schematic reads are retried.
+- Crafting is not in Reports yet (stated in the tab). In-game check 25 added.
+
 ## 0.21.0 - 2026-12-02
 
 Financial correctness (P0, from the independent ledger review on #56). Saved data is migrated additively.
