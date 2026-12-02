@@ -43,21 +43,6 @@ function Deals.Relist(buyPrice, sellPrice, minProfit)
     return profit
 end
 
--- Lowest listing price that still clears minProfit after the cut.
--- Returns copper, or nil and a reason.
-function Deals.BreakEvenListing(buyPrice, minProfit)
-    if not positive(buyPrice) then return nil, "no buy price" end
-    local need = buyPrice + (minProfit or 0)
-    local price = math.floor(need * 100 / 95)
-    while Deals.Net(price) < need do
-        price = price + 1
-    end
-    while price > 1 and Deals.Net(price - 1) >= need do
-        price = price - 1
-    end
-    return price
-end
-
 -- Where to sell `count` of an item you hold, from the prices we have.
 -- ah: lowest auction price per item (or nil); ageDays: how old that price is (or nil);
 -- vendor: what a vendor pays per item (or nil); bound: true if it cannot go on the AH.

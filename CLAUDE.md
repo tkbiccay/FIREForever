@@ -47,6 +47,8 @@ Maximum gold, minimum intervention, measurable performance. The player's whole j
   Never scan while the Sell tab holds an item: all AH queries share one throttle.
   `SearchForItemKeys` can return empty on the first try: resend up to 3 times.
 - Read-only and alert-only. Do not automate buying or posting.
+- Strategy priority (owner, 2026-12-02): vendor-backed margins before speculative AH resale in discovery,
+  ranking and capital; speculative returns and random yields are never shown as guaranteed.
 
 ## Taint and secrets
 
