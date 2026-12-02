@@ -260,7 +260,11 @@ function Crafts.Plans(gold)
                     for _, l in ipairs(fresh and b.listings or {}) do
                         list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity }
                     end
-                    if g.merchant then list[#list + 1] = { unitPrice = g.merchant, quantity = math.huge } end
+                    -- merchant fallback: unlimited unless a limited stock was seen at the last visit
+                    local stock = g.merchant and ns.Merchant and ns.Merchant.Stock(g.itemID)
+                    if g.merchant and stock ~= 0 then
+                        list[#list + 1] = { unitPrice = g.merchant, quantity = stock or math.huge }
+                    end
                     table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
                     books[g.itemID] = (fresh or g.merchant) and list or false
                 end

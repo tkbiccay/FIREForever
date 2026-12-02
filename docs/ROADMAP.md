@@ -32,7 +32,7 @@ Each item ships as one small PR with tests, a verify.md check and a CHANGELOG en
 Open in stage 1:
 1. Independent review of #58 and #59; in-game checks 15-18, 20, 22-25 (16 first).
 2. Crafting in the ledger: reagents consumed and the output's cost basis, so craft profit is realised profit.
-3. Merchant stock limits and pack sizes in reagent sourcing.
+3. [v] Merchant stock limits in reagent sourcing (0.22.1: last count seen caps the craft plan; check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
 5. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per

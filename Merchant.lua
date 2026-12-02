@@ -43,6 +43,26 @@ local function slotInfo(i)
     return nil
 end
 
+-- Limited merchant stock seen at the last visit, in units: ns.db.merchantStock[itemID] = { units, at, packs }.
+-- An unlimited slot (available -1) clears it. Read by the craft plan so it never counts on more units than a
+-- merchant had (stock refills over time; the last count seen is the conservative figure).
+function Merchant.NoteStock(itemID, quantity, available, extended)
+    if not ns.db or extended then return end
+    ns.db.merchantStock = type(ns.db.merchantStock) == "table" and ns.db.merchantStock or {}
+    if type(available) == "number" and available >= 0 then
+        local pack = math.max(tonumber(quantity) or 1, 1)
+        ns.db.merchantStock[itemID] = { units = available * pack, packs = available, at = time and time() or 0 }
+    else
+        ns.db.merchantStock[itemID] = nil
+    end
+end
+
+-- Units a merchant can sell of an item: the limited stock last seen, or nil when unlimited or unknown.
+function Merchant.Stock(itemID)
+    local s = ns.db and type(ns.db.merchantStock) == "table" and ns.db.merchantStock[itemID]
+    return type(s) == "table" and tonumber(s.units) or nil
+end
+
 function Merchant.Scan()
     local cm = rawget(_G, "C_MerchantFrame")
     local hasInfo = fn("GetMerchantItemInfo") or (type(cm) == "table" and type(cm.GetItemInfo) == "function")
@@ -66,6 +86,7 @@ function Merchant.Scan()
     for i = 1, (okN and tonumber(n) or 0) do
         local price, quantity, available, purchasable, extended = slotInfo(i)
         local okID, itemID = pcall(GetMerchantItemID, i)
+        if okID and type(itemID) == "number" then Merchant.NoteStock(itemID, quantity, available, extended) end
         if okID and type(itemID) == "number" and type(price) == "number" and price > 0
             and not extended and purchasable ~= false and available ~= 0 then
             local unit = math.ceil(price / math.max(tonumber(quantity) or 1, 1))
