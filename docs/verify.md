@@ -403,3 +403,10 @@ Results 2026-12-01 (v0.18.0, owner session): check 11b PASS (`mail: 8 new ledger
 `bid=buyout=price r10=0 r11=0 subject=Auction won: <item>`; read before Blackthornes collected the mail);
 check 14 PASS (`depth: vendor 2866 (item): 117 units at or under 6s ...`); check 21 PASS (`vendor: sold 1 x
 Broad Claymore for 31s 25c: recorded` and 7 more; an item never bought on the AH: `no recorded purchase`).
+
+## 23. Craft to vendor (v0.20.0)
+
+`/reload`. Open each profession window once (FIREForever remembers its recipes). Vendor tab: Craft rows show
+profit per craft; hover lists reagents with price and source (AH or merchant). `/fireforever debug log`:
+`crafts: remembered N recipes of <profession>`. With the AH open, click a Craft row: Auctionator searches the AH
+reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's "Profit if sold to vendor").

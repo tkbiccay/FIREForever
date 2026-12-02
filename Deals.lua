@@ -279,9 +279,10 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct)
         end
     end
     table.sort(lots, function(a, b)
+        -- Vendor-backed margins (a certain exit) get gold before speculative AH resale, then best return first.
+        if (a.p.kind == "vendor") ~= (b.p.kind == "vendor") then return a.p.kind == "vendor" end
         local x, y = a.margin * b.unit, b.margin * a.unit -- a.margin/a.unit vs b.margin/b.unit, exact
         if x ~= y then return x > y end
-        if (a.p.kind == "vendor") ~= (b.p.kind == "vendor") then return a.p.kind == "vendor" end
         if a.p.key ~= b.p.key then return a.p.key < b.p.key end
         return a.unit < b.unit
     end)
