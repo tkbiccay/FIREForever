@@ -159,7 +159,7 @@ views.Overview = function(content)
     return v
 end
 
-local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
+local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant", craft = "Craft" }
 
 -- Buy and Vendor flips share one view; kind filters the rows. The plan is always allocated across every deal,
 -- so gold is never counted twice between the two tabs.
@@ -178,7 +178,7 @@ local function buyView(content, kind)
         { "Sell at", 62, "RIGHT" }, { "Each", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 56, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
-    tbl.onClick = function(d) ns.Handoff.Buy(d) end
+    tbl.onClick = function(d) if d.kind == "craft" then ns.Crafts.Search(d.craft) else ns.Handoff.Buy(d) end end
     local cover = UI.Text(v, "GameFontDisableSmall", C.dim)
     cover:SetPoint("BOTTOMLEFT")
     cover:SetPoint("RIGHT", v, "RIGHT")
@@ -195,6 +195,13 @@ local function buyView(content, kind)
         if kind then
             local only = {}
             for _, r in ipairs(rows) do if r.kind == kind then only[#only + 1] = r end end
+            if kind == "vendor" and ns.Crafts then
+                for _, c in ipairs(ns.Crafts.Rows()) do
+                    only[#only + 1] = { key = "craft:" .. c.recipeID, kind = "craft", itemID = c.outputID, buy = c.cost,
+                        sellAt = c.revenue, profit = c.profit, craft = c, affordable = (gold or 0) >= c.cost,
+                        where = c.profession }
+                end
+            end
             table.sort(only, function(a, b)
                 local pa, pb = alloc[a.key] and alloc[a.key].profit or 0, alloc[b.key] and alloc[b.key].profit or 0
                 if pa ~= pb then return pa > pb end
@@ -205,9 +212,13 @@ local function buyView(content, kind)
         end
         local planned = 0
         for _, a in pairs(alloc) do if a.qty > 0 then planned = planned + 1 end end
+        local sure, spec = 0, 0
+        for key, a in pairs(alloc) do
+            if key:match("^vendor:") then sure = sure + a.profit else spec = spec + a.profit end
+        end
         plan:SetText(planned == 0 and "Plan: no live depth yet. Click a Vendor or Relist row with the AH open."
-            or string.format("Plan: spend %s for +%s est. on %d items (listings from the last %d min; relist "
-                .. "if all resell at the median). %s left%s.", money(tot.cost), money(tot.profit), planned,
+            or string.format("Plan: spend %s on %d items: +%s guaranteed (vendor), +%s if relists sell (listings "
+                .. "from the last %d min). %s left%s.", money(tot.cost), planned, money(sure), money(spec),
                 math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
                 ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold"))
                     or ""))
@@ -247,6 +258,15 @@ local function buyView(content, kind)
                 r.tip = string.format("Median lowest ask over %d days: %s. About %s units listed on a typical day "
                     .. "(listings, not sales): it may take time to sell at that price.", d.days, money(d.sellAt),
                     tostring(d.perDay or "?")) .. depthTip
+            elseif d.kind == "craft" then
+                r.cells[7]:SetText(d.where or "")
+                local parts = {}
+                for _, g in ipairs(d.craft.reagents) do
+                    parts[#parts + 1] = string.format("%dx %s %s (%s)", g.qty, ns.Prices.Item(g.itemID) or ("item " ..
+                        g.itemID), money(g.price), g.source)
+                end
+                r.tip = string.format("Craft, then sell to a vendor (%d made for %s). Reagents: %s. Click (AH open) to "
+                    .. "search the AH reagents.", d.craft.qty, money(d.sellAt), table.concat(parts, ", "))
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",

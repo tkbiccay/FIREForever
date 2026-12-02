@@ -122,3 +122,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Selling to a merchant: one item leaves the bags and money rises by exactly its sell price (8 sales matched). | [in-game] | 2026-12-01 | 21 |
 | `ITEM_SEARCH_RESULTS_UPDATED` + `GetItemSearchResultInfo(itemKey, i)` give single-item gear listings with `buyoutAmount`, `quantity`, `containsOwnerItem` (depth lines read them). | [in-game] | 2026-12-01 | 14 |
 | Auctionator calls RegisterForDBUpdate callbacks after every search, not only after a full scan. | [in-game] | 2026-12-01 | - |
+| `C_TradeSkillUI.GetAllRecipeIDs` lists only the open profession's recipes; `GetRecipeInfo(id).learned`, `GetRecipeSchematic(id, false)` give reagents (`reagentSlotSchematics`) and `outputItemID`/`quantityMin`. Used by KorwinEconomy on 1.60.1. | [addon] | 2026-12-02 | 23 |
+| `Auctionator.API.v1.GetVendorPriceByItemID` returns what a merchant charges (Auctionator's merchant price cache), not what a vendor pays. | [addon] | 2026-12-02 | 23 |

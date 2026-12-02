@@ -1934,6 +1934,50 @@ def test_vendor_tab_lists_only_vendor_flips():
     assert g.FIREForeverFrame.heading._text == "Vendor"
 
 
+CRAFT = """
+UnitGUID = function() return "Player-1-ME" end
+C_TradeSkillUI = {
+  GetBaseProfessionInfo = function() return { professionID = 185, professionName = "Cooking" } end,
+  GetAllRecipeIDs = function() return { 1, 2, 3 } end,
+  GetRecipeInfo = function(id) return { learned = id ~= 3 } end,
+  GetRecipeSchematic = function(id)
+    if id == 1 then return { name = "Stew", outputItemID = 100, quantityMin = 2,
+      reagentSlotSchematics = { { quantityRequired = 3, reagents = { { itemID = 501 }, { itemID = 502 } } } } } end
+    return { name = "Loss", outputItemID = 100, quantityMin = 1,
+      reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 503 } } } } }
+  end,
+}
+Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) return ({ [501] = 60, [502] = 80, [503] = 900 })[id] end
+Auctionator.API.v1.GetAuctionAgeByItemID = function() return 0 end
+Auctionator.API.v1.GetVendorPriceByItemID = function(c, id) return id == 502 and 50 or nil end
+"""
+
+
+def test_crafts_find_vendor_backed_profit_from_remembered_recipes():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    assert list(ns.db.recipes["Player-1-ME"][185].ids.values()) == [1, 2]     # 3 is not learned
+    rows = list(ns.Crafts.Rows().values())
+    # Stew: 2 x vendor 250 = 500 revenue; reagent: 502 from a merchant at 50 beats AH 60 and 80 -> 3 x 50 = 150
+    assert [(r.recipeID, r.revenue, r.cost, r.profit) for r in rows] == [(1, 500, 150, 350)]
+    assert rows[0].reagents[1].source == "merchant"
+    ns.UI.Show("Vendor")
+    shown = [w.item for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w._shown is not False]
+    assert any(i.kind == "craft" for i in shown)
+
+
+def test_plan_funds_vendor_backed_deals_before_speculative_ones():
+    lua, D = deals_rt()
+    plans = lua.eval("""{
+      { key = "relist:1", kind = "relist", netSell = 3000, lots = { { unit = 1000, qty = 5 } } },  -- 200% return
+      { key = "vendor:2", kind = "vendor", netSell = 1100, lots = { { unit = 1000, qty = 5 } } },  -- 10% return
+    }""")
+    alloc, tot = D.Allocate(plans, 5000, 0, 100)
+    assert alloc["vendor:2"].qty == 5 and alloc["relist:1"] is None
+
+
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
     lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
@@ -1942,7 +1986,7 @@ def test_buy_view_shows_the_plan():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
     ns.UI.Show("Buy")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any(s.startswith("Plan: spend 12s 40c for +15s 10c est. on 1 items") for s in texts), \
+    assert any(s.startswith("Plan: spend 12s 40c on 1 items: +15s 10c guaranteed (vendor)") for s in texts), \
         [s for s in texts if s.startswith("Plan")]
     assert any(s == "11 = +15s" for s in texts)
 

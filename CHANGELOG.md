@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-02
+
+- Strategy priority (owner direction): vendor-backed deals get gold before speculative AH resale in the buy plan;
+  the plan line splits "+X guaranteed (vendor)" from "+Y if relists sell".
+- Craft to vendor (P0): opening a profession window remembers its recipes per character (this client lists only
+  the open profession); each craft is priced with the cheaper of Auctionator's fresh AH price and the merchant
+  price Auctionator recorded per reagent, against the output's vendor price. Profitable crafts appear as Craft
+  rows in the Vendor tab with the reagents in the tooltip; a click searches the AH reagents. Recipe reading follows
+  KorwinEconomy's Recipe.lua (MIT, notice kept in Crafts.lua).
+
 ## 0.19.1 - 2026-12-01
 
 - A relist minimum still at the old 1s default moves to the new 50s default once; a value you chose stays.
