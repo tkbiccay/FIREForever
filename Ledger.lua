@@ -35,7 +35,8 @@ local function ordered(events)
     for _, e in ipairs(events) do list[#list + 1] = e end
     table.sort(list, function(a, b)
         if a.t ~= b.t then return a.t < b.t end
-        if a.kind ~= b.kind then return a.kind == "buy" end -- same second: buy before sell
+        -- same second: buys first; other kinds by insertion order (a consistent order for table.sort)
+        if (a.kind == "buy") ~= (b.kind == "buy") then return a.kind == "buy" end
         if a.n and b.n and a.n ~= b.n then return a.n < b.n end
         return a.id < b.id
     end)

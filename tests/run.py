@@ -999,6 +999,18 @@ def ledger_lua():
     return lua, ns.Ledger, db, add
 
 
+def test_ledger_same_second_mixed_kinds_sort_consistently():
+    # sell, deposit, sell... in one second: the order must be total (Lua's sort may fail on an inconsistent one)
+    lua, L, db, add = ledger_lua()
+    assert add(id="b", t=100, kind="buy", item="Ore", itemID=8, qty=9, gross=90)
+    for i, kind in enumerate(["sell", "deposit", "sell", "deposit", "sell", "deposit", "sell"]):
+        ev = dict(id="e%d" % i, t=200, kind=kind, item="Ore", itemID=8, qty=1, gross=20)
+        if kind == "sell":
+            ev["fee"] = 1
+        assert add(**ev)
+    r = L.Report(db)
+    assert r.units == 4 and r.depositsPaid == 60 and r.proceeds == 76 and r.cogs == 40
+
 def test_ledger_add_is_idempotent_and_validates():
     lua, L, db, add = ledger_lua()
     assert add(id="a", t=10, kind="buy", item="Ore", qty=5, gross=500) is True
