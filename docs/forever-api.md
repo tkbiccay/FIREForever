@@ -130,3 +130,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `MAIL_SHOW` / `MAIL_CLOSED` fire on opening and closing the mailbox. | Unverified | 2026-12-02 | 24 |
 | `C_TradeSkillUI.GetRecipeSchematic(id, false)` gives `outputItemID`, `quantityMin`, and `reagentSlotSchematics` with `quantityRequired`, `reagentType` (Basic for normal reagents), `required` and `reagents[].itemID`. Missing values make a recipe unpriced. | Unverified | 2026-12-02 | 25 |
 | AH deposit for 2 hours = 20% of the vendor sell price per unit (36 of 41 items in the owner's Blackthornes Tradeskills recordings; 5 differ, cause unknown). 8 and 24 hour factors unknown. | Unverified | 2026-12-02 | 22 |
+| `GetProfessions()` returns the character's profession indices; `GetProfessionInfo(i)` 7th value is the skill line (the profession id `C_TradeSkillUI.GetBaseProfessionInfo` reports). Used to forget unlearned professions; nothing is forgotten if unreadable. | Unverified | 2026-12-03 | 25 |
+| `C_MerchantFrame.GetItemInfo(i)` `price` is for `stackCount` items and `numAvailable` is -1 when unlimited; recorded as a merchant quote on each visit. | Unverified | 2026-12-03 | 25 |

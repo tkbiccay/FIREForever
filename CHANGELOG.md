@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-03
+
+Professions fixes from the independent review of #59 (merged with changes required). Executable vendor-backed
+crafting first.
+- One allocator, one supply: direct flips (vendor and relist) and crafts draw on the same per-item listings, so
+  no unit is counted twice. Deterministic greedy: each step is one listing or one whole craft, vendor-backed
+  first, then return per copper; a step is taken only if gold and supply cover all of it (never a partial craft).
+- A craft is funded only with executable supply for every reagent: fresh complete AH listings, or a merchant quote
+  from your own visit (price per pack spread over its units, rounded up; limited stock as seen). Auctionator's
+  cached merchant price stays an estimate ("merchant price est., visit to confirm") and is never funded.
+  Replaces 0.22.1's stock-only record.
+- Professions tooltip shows the plan's purchases (units and cost per reagent); the Plan column counts crafts;
+  Overview's next step for a craft-only plan opens Professions ("Buy reagents for N crafts").
+- Reagent search uses the Buy click's guarded search (AH open, not in combat, scan superseded) and reports
+  failure; every reagent without a verified quote is searched.
+- Recipes: an unknown reagent slot (neither basic nor marked optional) fails closed; an empty learned list is
+  remembered; professions the character no longer knows are forgotten (GetProfessions, unverified: check 25).
+- AH estimate: the 5% cut on the whole sale of the craft's output; none for gear (priced per variant), bind on
+  pickup or uncached output. Still an estimate, deposit excluded, never funded.
+
 ## 0.23.0 - 2026-12-02
 
 Ledger fixes from the independent review of #58 (it was merged with changes required). Saved data migrates

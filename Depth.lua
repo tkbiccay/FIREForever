@@ -199,9 +199,12 @@ function Depth.Fresh(d)
     return d.depth and time and (time() - d.depth.at) <= Depth.FRESH_SECONDS
 end
 
--- One allocation for Buy, Vendor and Professions: deals with fresh depth and crafts with fresh reagent listings.
+-- One allocation for Buy, Vendor and Professions over one shared supply: each item's fresh listings form one
+-- book that its direct deals (vendor and relist alike) and every craft using it as a reagent draw from, plus
+-- verified merchant quotes for reagents. Units are never counted twice. Deals with fresh depth take part;
+-- crafts when every reagent has executable supply (Crafts.Plans).
 function Depth.Plan(rows, gold)
-    local plans = {}
+    local plans, books = {}, {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
         -- Unknown own auctions: the count may include your own listings, so it is shown, not planned.
@@ -209,7 +212,8 @@ function Depth.Plan(rows, gold)
         if d and Depth.Fresh(d) and not d.depth.ownUnknown and readable then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
-            local depth = ns.Deals.Depth(d.depth.listings, net, ns.Flips.MinFor(d.kind), Depth.MaxCap(d))
+            local minProfit = ns.Flips.MinFor(d.kind)
+            local depth = ns.Deals.Depth(d.depth.listings, net, minProfit, Depth.MaxCap(d))
             -- Worth a click: tiny margins (1c vendor flips) enter the plan only if the whole deal reaches the
             -- silver minimum, so the plan never fills with thousands of units for a few silver.
             if depth.qty > 0 and depth.profit >= ns.Flips.MinProfit() then
@@ -222,15 +226,39 @@ function Depth.Plan(rows, gold)
                     end
                     held = units * math.max(d.buy, net)
                 end
+                if not books[d.itemID] then
+                    local list = {}
+                    for _, l in ipairs(d.depth.listings) do
+                        list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity }
+                    end
+                    table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
+                    books[d.itemID] = list
+                end
+                local maxUnit = ns.Deals.MaxBuy(net, minProfit)
+                if Depth.MaxCap(d) then maxUnit = math.min(maxUnit, Depth.MaxCap(d)) end
                 local maxQty = r.kind == "relist" and d.perDayLow or nil -- about one day of listed supply
-                plans[#plans + 1] = { key = r.key, kind = r.kind, lots = depth.lots, netSell = net, held = held,
-                    maxQty = maxQty, heldUnits = units }
+                plans[#plans + 1] = { key = r.key, kind = r.kind, itemID = d.itemID, maxUnit = maxUnit,
+                    netSell = net, held = held, maxQty = maxQty, heldUnits = units }
             end
         end
     end
-    for _, p in ipairs(ns.Crafts and ns.Crafts.Plans(gold) or {}) do plans[#plans + 1] = p end
+    if ns.Crafts then
+        local crafts, craftBooks = ns.Crafts.Plans()
+        for id, list in pairs(craftBooks) do
+            if books[id] then -- the deal's listings are the AH supply; add a verified merchant quote
+                local unit, units = ns.Merchant.Quote(id)
+                if unit and units ~= 0 then
+                    books[id][#books[id] + 1] = { unitPrice = unit, quantity = units or math.huge }
+                    table.sort(books[id], function(x, y) return x.unitPrice < y.unitPrice end)
+                end
+            else
+                books[id] = list
+            end
+        end
+        for _, p in ipairs(crafts) do plans[#plans + 1] = p end
+    end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
-    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"))
+    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)

@@ -43,24 +43,31 @@ local function slotInfo(i)
     return nil
 end
 
--- Limited merchant stock seen at the last visit, in units: ns.db.merchantStock[itemID] = { units, at, packs }.
--- An unlimited slot (available -1) clears it. Read by the craft plan so it never counts on more units than a
--- merchant had (stock refills over time; the last count seen is the conservative figure).
-function Merchant.NoteStock(itemID, quantity, available, extended)
-    if not ns.db or extended then return end
-    ns.db.merchantStock = type(ns.db.merchantStock) == "table" and ns.db.merchantStock or {}
-    if type(available) == "number" and available >= 0 then
-        local pack = math.max(tonumber(quantity) or 1, 1)
-        ns.db.merchantStock[itemID] = { units = available * pack, packs = available, at = time and time() or 0 }
-    else
-        ns.db.merchantStock[itemID] = nil
+-- Merchant quotes seen on the player's own visits: ns.db.merchantQuotes[itemID] = { price, pack, units, at }.
+-- price is what one purchase costs (gold only; extended costs are not quotes), pack how many it gives, units the
+-- limited stock seen (nil: unlimited). Only these verified quotes can fund a craft; Auctionator's cached
+-- merchant price stays an estimate. Stock refills over time: the last count seen is the conservative figure.
+Merchant.QUOTE_DAYS = 14
+function Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended)
+    if not ns.db then return end
+    ns.db.merchantQuotes = type(ns.db.merchantQuotes) == "table" and ns.db.merchantQuotes or {}
+    local pack = tonumber(quantity) or 1
+    if extended or purchasable == false or type(price) ~= "number" or price <= 0 or price ~= math.floor(price)
+        or pack < 1 or pack ~= math.floor(pack) or available == 0 then
+        ns.db.merchantQuotes[itemID] = nil
+        return
     end
+    local units = type(available) == "number" and available > 0 and available * pack or nil
+    ns.db.merchantQuotes[itemID] = { price = price, pack = pack, units = units, at = time and time() or 0 }
 end
 
--- Units a merchant can sell of an item: the limited stock last seen, or nil when unlimited or unknown.
-function Merchant.Stock(itemID)
-    local s = ns.db and type(ns.db.merchantStock) == "table" and ns.db.merchantStock[itemID]
-    return type(s) == "table" and tonumber(s.units) or nil
+-- A verified quote: unit price (a whole pack's price spread over its units, rounded up: never cheaper than
+-- real), units available (nil: unlimited) and the pack size; nil when not seen within QUOTE_DAYS.
+function Merchant.Quote(itemID)
+    local q = ns.db and type(ns.db.merchantQuotes) == "table" and ns.db.merchantQuotes[itemID]
+    if type(q) ~= "table" or type(q.price) ~= "number" or type(q.pack) ~= "number" or q.pack < 1 then return nil end
+    if (time and time() or 0) - (tonumber(q.at) or 0) > Merchant.QUOTE_DAYS * 86400 then return nil end
+    return math.ceil(q.price / q.pack), q.units, q.pack
 end
 
 function Merchant.Scan()
@@ -86,7 +93,9 @@ function Merchant.Scan()
     for i = 1, (okN and tonumber(n) or 0) do
         local price, quantity, available, purchasable, extended = slotInfo(i)
         local okID, itemID = pcall(GetMerchantItemID, i)
-        if okID and type(itemID) == "number" then Merchant.NoteStock(itemID, quantity, available, extended) end
+        if okID and type(itemID) == "number" then
+            Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended)
+        end
         if okID and type(itemID) == "number" and type(price) == "number" and price > 0
             and not extended and purchasable ~= false and available ~= 0 then
             local unit = math.ceil(price / math.max(tonumber(quantity) or 1, 1))

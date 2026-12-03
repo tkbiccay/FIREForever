@@ -434,7 +434,12 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 3. With the AH open, click a vendor-profit row: Auctionator searches its AH reagents; the debug log shows
    `crafts: reagent N listings read: U units`; the Plan column shows `N = +profit` and the plan line at the top
    counts it as guaranteed. Buy one craft's reagents: the plan clears until the listings are read again.
-4. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
+4. (0.24.0) Open a merchant that sells a reagent, then the Professions tab: its source reads `merchant` (a quote
+   from this visit), not `merchant price est.`. Only recipes whose every reagent has AH listings read in the last
+   5 minutes or such a quote show a Plan. `/dump GetProfessions()` and `/dump GetProfessionInfo(<first number>)`:
+   expected the profession indices, then name ... skillLine (7th value); unlearning a profession drops its recipes
+   (`crafts: ... no longer known` in the debug log).
+5. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
    `needs a special reagent` or `output quantity unknown` for a recipe that has neither.
 
 Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then

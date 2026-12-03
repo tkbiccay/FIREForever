@@ -52,10 +52,10 @@ end
 function Crafts.Remember()
     local key = charKey()
     local skill, name, ids = Crafts.ReadOpenProfession()
-    if not (key and skill and ids and #ids > 0 and ns.db) then return end
+    if not (key and skill and ids and ns.db) then return end -- an empty list is valid: nothing learned (any more)
     ns.db.recipes = type(ns.db.recipes) == "table" and ns.db.recipes or {}
     ns.db.recipes[key] = type(ns.db.recipes[key]) == "table" and ns.db.recipes[key] or {}
-    ns.db.recipes[key][skill] = { name = name, ids = ids }
+    ns.db.recipes[key][skill] = { name = name, ids = ids, at = time and time() or 0 }
     Crafts.dirty = true
     ns.Log("crafts: remembered %d recipes of %s", #ids, tostring(name))
     ns.Changed("buy")
@@ -71,13 +71,20 @@ local function merchantPrice(itemID)
     end
 end
 
+-- Cheapest price for one unit and where: "AH" (fresh Auctionator), "merchant" (a quote from your own visit,
+-- verified) or "merchant?" (Auctionator's cached merchant price: an estimate, never funded).
+-- Returns price, source, merchant unit price, verified quote { units, pack } or nil.
 function Crafts.ReagentPrice(itemID)
     local ah = ns.Prices.Auction(itemID)
     local age = ah and ns.Prices.AuctionAge(itemID)
     if ah and not (age and age <= ns.Setting("staleDays")) then ah = nil end
-    local merchant = merchantPrice(itemID)
-    if ah and (not merchant or ah < merchant) then return ah, "AH", merchant end
-    if merchant then return merchant, "merchant", merchant end
+    local unit, units, pack
+    if ns.Merchant then unit, units, pack = ns.Merchant.Quote(itemID) end
+    local quote = unit and { units = units, pack = pack } or nil
+    local merchant = unit or merchantPrice(itemID)
+    local src = unit and "merchant" or "merchant?"
+    if ah and (not merchant or ah < merchant) then return ah, "AH", merchant, quote end
+    if merchant then return merchant, src, merchant, quote end
     return nil
 end
 
@@ -122,9 +129,9 @@ function Crafts.Recipe(id)
                 ids[#ids + 1] = rid
             end
             order[#order + 1] = { ids = ids, qty = n }
-        elseif slot.required then
-            return nil, "needs a special reagent"
-        end -- optional slots are left empty
+        elseif slot.required ~= false then -- optional slots (required = false) are left empty
+            return nil, slot.required and "needs a special reagent" or "unknown reagent slot" -- fail closed
+        end
     end
     if #order == 0 then return nil, "no reagents" end
     return { name = s.name, outputID = out, qty = qty, slots = order }
@@ -138,17 +145,17 @@ function Crafts.Analyze(id, today)
     if not rec then return nil, why end
     local byID, reagents = {}, {}
     for _, slot in ipairs(rec.slots) do
-        local best, bestSrc, bestID, bestM
+        local best, bestSrc, bestID, bestM, bestQ
         for _, rid in ipairs(slot.ids) do
-            local p, src, m = Crafts.ReagentPrice(rid)
-            if p and (not best or p < best) then best, bestSrc, bestID, bestM = p, src, rid, m end
+            local p, src, m, q = Crafts.ReagentPrice(rid)
+            if p and (not best or p < best) then best, bestSrc, bestID, bestM, bestQ = p, src, rid, m, q end
         end
         if not best then return nil, "a reagent has no price" end
         local r = byID[bestID]
         if r then
             r.qty = r.qty + slot.qty
         else
-            r = { itemID = bestID, qty = slot.qty, price = best, source = bestSrc, merchant = bestM }
+            r = { itemID = bestID, qty = slot.qty, price = best, source = bestSrc, merchant = bestM, quote = bestQ }
             byID[bestID] = r
             reagents[#reagents + 1] = r
         end
@@ -166,14 +173,23 @@ function Crafts.Analyze(id, today)
     -- AH outcome: the relist engine's target (25th percentile of daily lows), after the cut, liquid markets only.
     local stats = ns.Flips.StatsFor(ns.db, rec.outputID, today, nil)
     local liquid, lwhy = ns.Deals.Liquid(ns.AtrDB.Liquidity(rec.outputID, today - 1))
-    if not stats or (stats.days or 0) < ns.Flips.MIN_DAYS then
+    local class = ns.Prices.Class(rec.outputID)
+    local variants = ns.Prices.HasVariants(rec.outputID)
+    if not class.cached or variants == nil then
+        out.ahWhy = "output not cached"
+    elseif variants then
+        out.ahWhy = "priced per variant (gear)"
+    elseif class.bindType == 1 then
+        out.ahWhy = "binds on pickup"
+    elseif not stats or (stats.days or 0) < ns.Flips.MIN_DAYS then
         out.ahWhy = "not enough AH history"
     elseif not liquid then
         out.ahWhy = lwhy
     else
+        -- The cut is taken on the whole sale of the craft's output (Deals.Net on the total, as on the invoices).
         local target = stats.p25 or stats.median
-        local unit = ns.Deals.Net(target)
-        out.ah = { unit = unit, target = target, profit = unit * rec.qty - cost }
+        local net = ns.Deals.Net(target * rec.qty)
+        out.ah = { unit = math.floor(net / rec.qty), target = target, net = net, profit = net - cost }
     end
     return out
 end
@@ -242,67 +258,102 @@ function Crafts.OnListings(itemID, listings, full, ownUnknown, bad)
     ns.Changed("buy")
 end
 
--- Plans for the shared allocation (Deals.Allocate): vendor-backed crafts whose AH reagents have fresh,
--- complete listings (merchant-priced reagents use their fixed price as an unlimited listing). Recipes are
--- planned best first on one copy of the listings, so shared reagents are never counted twice. Crafts per recipe
--- are capped by what gold buys and by MAX_CRAFTS (bag space and crafting time).
+-- Plans for the shared allocation (Deals.Allocate) and the supply they draw on. A vendor-backed craft is planned
+-- only when every reagent has executable supply: fresh, complete AH listings, a verified merchant quote from your
+-- own visit (its unit price rounded up per pack, limited to the stock seen), or both. Auctionator's cached
+-- merchant price alone is an estimate: such recipes are shown, never funded. Crafts per recipe are capped at
+-- MAX_CRAFTS (bag space and crafting time).
+-- Returns plans { { key, kind = "craft", sure, reagents, revenue, minProfit, maxCrafts } }, books { [itemID] =
+-- listings } (AH and merchant supply, cheapest first) and books' AH freshness { [itemID] = at }.
 Crafts.MAX_CRAFTS = 200
-function Crafts.Plans(gold)
-    local plans, books = {}, {}
+function Crafts.Plans()
+    local plans, books, seen = {}, {}, {}
     local minProfit = ns.Flips.MinFor("vendor")
+    local now = time and time() or 0
     for _, r in ipairs((Crafts.Rows())) do
         if r.vendor and r.vendor.profit >= minProfit then
             local ok = true
             for _, g in ipairs(r.reagents) do
-                if not books[g.itemID] then
+                if seen[g.itemID] == nil then
                     local b, list = Crafts.books[g.itemID], {}
-                    local fresh = b and b.full and (time() - b.at) <= ns.Depth.FRESH_SECONDS
+                    local fresh = b and b.full and now - b.at <= ns.Depth.FRESH_SECONDS
                     for _, l in ipairs(fresh and b.listings or {}) do
                         list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity }
                     end
-                    -- merchant fallback: unlimited unless a limited stock was seen at the last visit
-                    local stock = g.merchant and ns.Merchant and ns.Merchant.Stock(g.itemID)
-                    if g.merchant and stock ~= 0 then
-                        list[#list + 1] = { unitPrice = g.merchant, quantity = stock or math.huge }
+                    local unit, units = ns.Merchant.Quote(g.itemID)
+                    if unit and units ~= 0 then
+                        list[#list + 1] = { unitPrice = unit, quantity = units or math.huge }
                     end
                     table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
-                    books[g.itemID] = (fresh or g.merchant) and list or false
+                    seen[g.itemID] = (fresh or unit) and true or false
+                    if seen[g.itemID] then books[g.itemID] = list end
                 end
-                if not books[g.itemID] then ok = false end
+                if not seen[g.itemID] then ok = false end
             end
             if ok then
-                local cap = math.min(Crafts.MAX_CRAFTS, math.floor((gold or 0) / math.max(r.cost, 1)))
-                local lots = ns.Deals.CraftDepth(r.reagents, books, r.vendor.revenue, minProfit, cap)
-                if lots[1] then
-                    plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = true, lots = lots,
-                        netSell = r.vendor.revenue }
-                end
+                local need = {}
+                for _, g in ipairs(r.reagents) do need[#need + 1] = { itemID = g.itemID, qty = g.qty } end
+                plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = true, reagents = need,
+                    revenue = r.vendor.revenue, minProfit = minProfit, maxCrafts = Crafts.MAX_CRAFTS }
             end
         end
     end
-    return plans
+    return plans, books
 end
 
--- Search every AH reagent of a craft in Auctionator (the AH must be open); you buy and craft.
+-- Search the reagents of a craft that may come from the AH (all but those with a verified merchant quote) through
+-- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
-    local a = rawget(_G, "Auctionator")
-    local v1 = type(a) == "table" and type(a.API) == "table" and a.API.v1
     local names = {}
     for _, g in ipairs(r.reagents) do
-        if g.source == "AH" or not g.merchant then names[#names + 1] = ns.Prices.Item(g.itemID) end
+        if not g.quote or g.source == "AH" then
+            local name = ns.Prices.Item(g.itemID)
+            if not name then return ns.Print("Item data still loading: try again in a moment.") end
+            names[#names + 1] = name
+        end
     end
     if #names == 0 then
-        return ns.Print(string.format("%s: all reagents come from a merchant. Buy them there, craft, then sell.",
-            tostring(r.name)))
+        return ns.Print(string.format("%s: every reagent comes from a merchant you visited. Buy there, craft, "
+            .. "then sell.", tostring(r.name)))
     end
-    if not (ns.Handoff and ns.Handoff.ahOpen) then return ns.Print("Open the auction house first.") end
-    if type(v1) == "table" and type(v1.MultiSearchExact) == "function" then
-        pcall(v1.MultiSearchExact, ns.Prices.CALLER_ID, names)
+    local status = ns.Handoff.SearchNames(names)
+    if status == "ok" then
         ns.Print(string.format("Searching the reagents for %s: FIREForever reads the listings and plans how many "
             .. "to craft. You buy and craft.", tostring(r.name)))
+    elseif status == "closed" then
+        ns.Print("Open the auction house first.")
+    elseif status == "combat" then
+        ns.Print("Not in combat.")
+    else
+        ns.Print("Search the reagents in the AH yourself: Auctionator's search is not available.")
+    end
+end
+
+-- Professions no longer known (unlearned) are forgotten, when the client lists the character's professions.
+function Crafts.Prune()
+    local key = charKey()
+    local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
+    local list, info = rawget(_G, "GetProfessions"), rawget(_G, "GetProfessionInfo")
+    if type(mine) ~= "table" or type(list) ~= "function" or type(info) ~= "function" then return end
+    local ok, a, b, c, d, e = pcall(list)
+    if not ok then return end
+    local known = {}
+    for _, idx in pairs({ a, b, c, d, e }) do
+        local okI, _, _, _, _, _, _, line = pcall(info, idx)
+        if okI and type(line) == "number" then known[line] = true end
+    end
+    if not next(known) then return end -- nothing readable: keep what is remembered
+    for skill, prof in pairs(mine) do
+        if not known[skill] then
+            mine[skill] = nil
+            Crafts.dirty = true
+            ns.Log("crafts: %s no longer known: its recipes are forgotten", tostring(prof.name))
+        end
     end
 end
 
 ns.RegisterEvent("TRADE_SKILL_SHOW", function() Crafts.Remember() end)
 ns.RegisterEvent("TRADE_SKILL_LIST_UPDATE", function() Crafts.Remember() end)
 ns.RegisterEvent("NEW_RECIPE_LEARNED", function() Crafts.Remember() end)
+ns.RegisterEvent("PLAYER_LOGIN", function() Crafts.Prune() end)
+ns.RegisterEvent("SKILL_LINES_CHANGED", function() Crafts.Prune() end)

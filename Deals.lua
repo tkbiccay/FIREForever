@@ -247,46 +247,116 @@ function Deals.Depth(listings, netSell, minProfit, maxCap)
     return r
 end
 
--- Spend gold once across competing deals. plans: { { key, kind, lots, netSell }, ... } with lots from
--- Deals.Depth. Units are bought in order of profit per copper spent (best return first) across all
--- deals; vendor-backed plans (kind "vendor" or sure = true, e.g. craft -> vendor) come first (fixed exit).
--- reserve: copper kept back; relistCapPct: most of
--- the spendable gold one relist item may take, counting stock already held (plan.held, copper).
--- Returns { [key] = { qty, cost, profit } } (only deals that got units), totals { qty, cost, profit, left }.
-function Deals.Allocate(plans, gold, reserve, relistCapPct)
-    local spendable = math.max(0, (gold or 0) - (reserve or 0))
-    local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
-    local lots = {}
-    for _, p in ipairs(plans) do
-        for _, l in ipairs(p.lots or {}) do
-            if l.unit < p.netSell then
-                lots[#lots + 1] = { p = p, unit = l.unit, qty = l.qty, margin = p.netSell - l.unit }
-            end
+-- Cost of n units from a book of listings, cheapest first ({ { unitPrice, quantity } } sorted, a merchant entry
+-- has quantity math.huge). take = true removes them. Returns cost, or nil when the book runs out.
+local function fromBook(book, n, take)
+    local cost, i = 0, 1
+    while n > 0 do
+        local l = book[i]
+        if not l then return nil end
+        local q = math.min(n, l.quantity)
+        cost, n = cost + q * l.unitPrice, n - q
+        if take then
+            l.quantity = l.quantity - q
+            if l.quantity == 0 then table.remove(book, i) else i = i + 1 end
+        else
+            i = i + 1
         end
     end
-    table.sort(lots, function(a, b)
-        -- Vendor-backed margins (a certain exit) get gold before speculative AH resale, then best return first.
-        local sa, sb = a.p.sure or a.p.kind == "vendor", b.p.sure or b.p.kind == "vendor"
-        if sa ~= sb then return sa end
-        local x, y = a.margin * b.unit, b.margin * a.unit -- a.margin/a.unit vs b.margin/b.unit, exact
-        if x ~= y then return x > y end
-        if a.p.key ~= b.p.key then return a.p.key < b.p.key end
-        return a.unit < b.unit
-    end)
+    return cost
+end
+
+-- Spend gold once across competing deals and crafts, drawing on one shared supply of listings.
+-- plans: direct { key, kind, netSell, lots | itemID + maxUnit, held?, maxQty?, heldUnits? }: buy units, resell
+--          at netSell each. With itemID, units come from books[itemID] up to maxUnit; otherwise from its own lots.
+--        craft { key, kind = "craft", sure = true, reagents = { { itemID, qty } }, revenue, minProfit, maxCrafts }:
+--          one craft takes qty units of every reagent from books, cheapest first; all of them or nothing.
+-- books: { [itemID] = { { unitPrice, quantity }, ... } } cheapest first (copied, never changed).
+-- Deterministic greedy: each step takes the best next action (one listing of a direct plan, or one craft), at
+-- its current marginal cost: vendor-backed (kind "vendor" or sure) before market risk, then return per copper.
+-- A step is taken only if gold and supply cover all of it; supply and gold drop only when it is taken.
+-- reserve: copper kept back; relistCapPct: most of the spendable gold one relist item may take, counting stock
+-- already held (plan.held, copper); maxQty: at most that many units (about one day of supply), minus heldUnits.
+-- Returns { [key] = { qty, cost, profit, buys = { [itemID] = { units, cost } } } } (only plans that got any),
+-- totals { qty, cost, profit, left }. qty counts units for direct plans and crafts for craft plans.
+function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
+    local spendable = math.max(0, (gold or 0) - (reserve or 0))
+    local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
     local cap = math.floor(spendable * (relistCapPct or 25) / 100)
-    for _, l in ipairs(lots) do
-        local a = out[l.p.key] or { qty = 0, cost = 0, profit = 0 }
-        local budget = left
-        if l.p.kind == "relist" then budget = math.min(budget, cap - a.cost - (l.p.held or 0)) end
-        local q = math.min(l.qty, math.floor(budget / l.unit))
-        -- No more than about one day of listed supply, counting what you already hold (heuristic).
-        if l.p.maxQty then q = math.min(q, l.p.maxQty - (l.p.heldUnits or 0) - a.qty) end
-        if q > 0 then
-            a.qty, a.cost, a.profit = a.qty + q, a.cost + q * l.unit, a.profit + q * l.margin
-            out[l.p.key] = a
-            left = left - q * l.unit
-            tot.qty, tot.cost, tot.profit = tot.qty + q, tot.cost + q * l.unit, tot.profit + q * l.margin
+    local supply = {}
+    local function book(id)
+        if supply[id] == nil then
+            local list = {}
+            for _, l in ipairs((books or {})[id] or {}) do
+                list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity }
+            end
+            supply[id] = list
         end
+        return supply[id]
+    end
+    for i, p in ipairs(plans) do
+        if p.kind ~= "craft" and not p.itemID then -- own lots: a private book
+            local own = {}
+            for _, l in ipairs(p.lots or {}) do own[#own + 1] = { unitPrice = l.unit, quantity = l.qty } end
+            table.sort(own, function(x, y) return x.unitPrice < y.unitPrice end)
+            supply["plan" .. i] = own
+            p.bookKey = "plan" .. i
+        end
+    end
+    local function sure(p) return p.sure or p.kind == "vendor" end
+    -- The next step a plan can take now: { units, cost, gain } or nil.
+    local function nextStep(p)
+        local a = out[p.key] or { qty = 0, cost = 0, profit = 0 }
+        if p.kind == "craft" then
+            if p.maxCrafts and a.qty >= p.maxCrafts then return nil end
+            local cost = 0
+            for _, r in ipairs(p.reagents) do
+                local c = fromBook(book(r.itemID), r.qty, false)
+                if not c then return nil end
+                cost = cost + c
+            end
+            if cost > left or p.revenue - cost < (p.minProfit or 1) then return nil end
+            return { units = 1, cost = cost, gain = p.revenue - cost }
+        end
+        local list = book(p.bookKey or p.itemID)
+        local l = list[1]
+        if not l or l.unitPrice >= p.netSell or (p.maxUnit and l.unitPrice > p.maxUnit) then return nil end
+        local budget = left
+        if p.kind == "relist" then budget = math.min(budget, cap - a.cost - (p.held or 0)) end
+        local q = math.min(l.quantity, math.floor(budget / l.unitPrice))
+        if p.maxQty then q = math.min(q, p.maxQty - (p.heldUnits or 0) - a.qty) end
+        if q <= 0 then return nil end
+        return { units = q, cost = q * l.unitPrice, gain = q * (p.netSell - l.unitPrice) }
+    end
+    local function better(p, x, q, y)
+        if sure(p) ~= sure(q) then return sure(p) end
+        local m, n = x.gain * y.cost, y.gain * x.cost -- x.gain/x.cost vs y.gain/y.cost, exact
+        if m ~= n then return m > n end
+        return p.key < q.key
+    end
+    for _ = 1, 100000 do
+        local bestP, bestS
+        for _, p in ipairs(plans) do
+            local st = nextStep(p)
+            if st and (not bestP or better(p, st, bestP, bestS)) then bestP, bestS = p, st end
+        end
+        if not bestP then break end
+        local a = out[bestP.key] or { qty = 0, cost = 0, profit = 0, buys = {} }
+        out[bestP.key] = a
+        local function took(id, units, cost)
+            local b = a.buys[id] or { units = 0, cost = 0 }
+            b.units, b.cost = b.units + units, b.cost + cost
+            a.buys[id] = b
+        end
+        if bestP.kind == "craft" then
+            for _, r in ipairs(bestP.reagents) do took(r.itemID, r.qty, fromBook(book(r.itemID), r.qty, true)) end
+        else
+            fromBook(book(bestP.bookKey or bestP.itemID), bestS.units, true)
+            took(bestP.itemID or bestP.key, bestS.units, bestS.cost)
+        end
+        a.qty, a.cost, a.profit = a.qty + bestS.units, a.cost + bestS.cost, a.profit + bestS.gain
+        left = left - bestS.cost
+        tot.qty, tot.cost, tot.profit = tot.qty + bestS.units, tot.cost + bestS.cost, tot.profit + bestS.gain
     end
     tot.left = left
     return out, tot
@@ -310,47 +380,4 @@ function Deals.Craft(reagents, revenue, minProfit)
             buyBelow = math.floor((room - (minProfit or 1)) / r.qty) }
     end
     return out
-end
-
--- Cost of n units from a book of listings, cheapest first ({ { unitPrice, quantity } } sorted, a merchant entry
--- has quantity math.huge). take = true removes them. Returns cost, or nil when the book runs out.
-local function fromBook(book, n, take)
-    local cost, i = 0, 1
-    while n > 0 do
-        local l = book[i]
-        if not l then return nil end
-        local q = math.min(n, l.quantity)
-        cost, n = cost + q * l.unitPrice, n - q
-        if take then
-            l.quantity = l.quantity - q
-            if l.quantity == 0 then table.remove(book, i) else i = i + 1 end
-        else
-            i = i + 1
-        end
-    end
-    return cost
-end
-
--- How many crafts the listings support, each still making minProfit. reagents: { { itemID, qty } } per craft;
--- books[itemID]: listings sorted cheapest first, shared between recipes and consumed (so two recipes never
--- count the same units); revenue: net per craft; maxCrafts: cap (default 1000; a merchant entry is unlimited).
--- Returns lots { { unit, qty } } with
--- unit = the cost of one craft at that point (rising), ready for Deals.Allocate.
-function Deals.CraftDepth(reagents, books, revenue, minProfit, maxCrafts)
-    local lots, n = {}, 0
-    maxCrafts = maxCrafts or 1000
-    while n < maxCrafts do
-        local cost = 0
-        for _, r in ipairs(reagents) do
-            local c = books[r.itemID] and fromBook(books[r.itemID], r.qty, false)
-            if not c then return lots end
-            cost = cost + c
-        end
-        if revenue - cost < (minProfit or 1) then return lots end
-        for _, r in ipairs(reagents) do fromBook(books[r.itemID], r.qty, true) end
-        n = n + 1
-        local last = lots[#lots]
-        if last and last.unit == cost then last.qty = last.qty + 1 else lots[#lots + 1] = { unit = cost, qty = 1 } end
-    end
-    return lots
 end
