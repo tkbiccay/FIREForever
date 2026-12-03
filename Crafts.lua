@@ -256,6 +256,10 @@ function Crafts.Rows()
         if pa ~= pb then return pa > pb end
         return a.recipeID < b.recipeID
     end)
+    local parts = {}
+    for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
+    table.sort(parts)
+    ns.Log("crafts: %d profitable; left out %s", #rows, #parts > 0 and table.concat(parts, ", ") or "none")
     cache, skippedCache, cacheAt, Crafts.dirty = rows, skipped, now, false
     return rows, skipped
 end

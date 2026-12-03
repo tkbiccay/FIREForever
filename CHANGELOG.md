@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
+  reasons for left-out recipes (thin market, not enough scans...) are gone from the window; the reasons stay in
+  `/fireforever debug log`. The last-search line is one short sentence.
+
 - Quest rewards: when a quest offers a choice, chat names the reward a vendor pays most for (sure) and, only when
   better, a tradable reward worth more on the AH after the cut (estimate: fresh price, liquid market). Never picks
   for you (check 27).

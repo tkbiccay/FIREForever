@@ -210,12 +210,20 @@ local function buyView(content, kind)
         ns.Flips.SweepPending()
         local s = ns.Flips.scan
         cover:SetText(s.results == 0 and "No AH search this session yet." or string.format(
-            "Last search: %d rows, %d items, %d evaluated, %d waiting for item data, %d unresolved%s.",
-            s.results, s.items, s.evaluated, ns.Flips.pendingCount, s.unresolved,
-            s.historyFull > 0 and string.format(", %d not added to full history", s.historyFull) or ""))
+            "Last search: %d items checked%s. Profitable deals only.", s.evaluated,
+            ns.Flips.pendingCount > 0 and string.format(", %d still loading", ns.Flips.pendingCount) or ""))
         local gold = GetMoney and GetMoney()
         local rows = ns.Flips.BuyRows(gold)
         local alloc, tot = ns.Depth.Plan(rows, gold)
+        -- Profitable now only: a deal whose fresh live listings hold nothing at a profitable price is hidden
+        -- (it returns when the listings change).
+        local live = {}
+        for _, r in ipairs(rows) do
+            local deal = ns.Flips.found[r.key]
+            local dp = deal and deal.depth
+            if not (dp and dp.qty == 0 and ns.Depth.Fresh(deal)) then live[#live + 1] = r end
+        end
+        rows = live
         if kind then
             local only = {}
             for _, r in ipairs(rows) do if r.kind == kind then only[#only + 1] = r end end
@@ -240,9 +248,6 @@ local function buyView(content, kind)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
                 r.cells[6]:SetText("no gold")
                 color(r.cells[6], C.bad)
-            elseif deal and deal.depth and ns.Depth.Fresh(deal) then
-                r.cells[6]:SetText("none at price")
-                color(r.cells[6], C.dim)
             elseif d.kind ~= "merchant" then
                 r.cells[6]:SetText(deal and deal.depth and "stale: click" or "click")
                 color(r.cells[6], C.dim)
@@ -321,28 +326,27 @@ views.Professions = function(content)
         local text = planText(alloc, tot)
         plan:SetText(text or "Plan: click a craft with the AH open to read its reagent listings.")
         color(plan, text and C.good or C.dim)
-        local rows, skipped = ns.Crafts.Rows()
-        local parts = {}
-        for why, n in pairs(skipped or {}) do parts[#parts + 1] = n .. " " .. why end
-        table.sort(parts)
-        foot:SetText((#parts > 0 and ("Left out: " .. table.concat(parts, ", ") .. ". ") or "")
-            .. "Open each profession once so its recipes are remembered. Crafting is not in Reports yet.")
+        local rows = ns.Crafts.Rows()
+        foot:SetText("Profitable crafts only (the rest: /fireforever debug log). Open each profession once so its "
+            .. "recipes are remembered. Crafting is not in Reports yet.")
         tbl:SetData(rows, function(r, c)
             itemCell(r, c.outputID)
             r.cells[2]:SetText(money(c.cost))
             local a = alloc["craft:" .. c.recipeID]
+            -- Only an outcome that clears the minimum is shown: no losses, no reasons, no dashes.
+            local sure = c.vendor and c.vendor.profit >= ns.Flips.MinFor("vendor")
+            local est = c.ah and c.ah.profit >= ns.Flips.MinFor("relist")
             if a then -- executable: the plan's own margin per craft at live listings
                 r.cells[3]:SetText(signed(math.floor(a.profit / a.qty)))
                 color(r.cells[3], C.good)
-            elseif c.vendor then -- indicative: at cached prices, until the reagents' listings are read
+            elseif sure then -- indicative: at cached prices, until the reagents' listings are read
                 r.cells[3]:SetText(signed(c.vendor.profit) .. " est.")
-                color(r.cells[3], c.vendor.profit > 0 and C.warn or C.bad)
+                color(r.cells[3], C.warn)
             else
-                r.cells[3]:SetText("-")
-                color(r.cells[3], C.dim)
+                r.cells[3]:SetText("")
             end
-            r.cells[4]:SetText(c.ah and signed(c.ah.profit) or "-")
-            color(r.cells[4], c.ah and (c.ah.profit > 0 and C.warn or C.bad) or C.dim)
+            r.cells[4]:SetText(est and signed(c.ah.profit) or "")
+            color(r.cells[4], C.warn)
             r.cells[5]:SetText(a and string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)) or "click")
             color(r.cells[5], a and C.good or C.dim)
             r.cells[6]:SetText(c.profession or "")
@@ -361,12 +365,12 @@ views.Professions = function(content)
             end
             table.sort(buys)
             local recent = c.rememberedAt and (time() - c.rememberedAt) <= ns.Crafts.RECIPE_DAYS * 86400
-            r.tip = string.format("%sMakes %d. Vendor: %s. AH: %s. Reagents: %s. Buy-below prices assume the other "
+            r.tip = string.format("%sMakes %d.%s%s Reagents: %s. Buy-below prices assume the other "
                 .. "reagents at the price shown.%s", a and string.format("Plan: %d crafts, spend %s for +%s. Buy on "
                 .. "the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
-                or "", c.qty, c.vendor and (money(c.vendor.revenue) .. " for the output, guaranteed") or c.vendorWhy,
-                c.ah and string.format("about %s each after the cut, deposit not included (estimate)",
-                    money(c.ah.unit)) or (c.ahWhy or "no estimate"), table.concat(lines, "; "),
+                or "", c.qty, sure and (" Vendor: " .. money(c.vendor.revenue) .. " for the output, guaranteed.") or "",
+                est and string.format(" AH: about %s each after the cut, deposit not included (estimate).",
+                    money(c.ah.unit)) or "", table.concat(lines, "; "),
                 recent and "" or " Recipe list not read this week: open the profession window to plan it.")
         end, "No profitable crafts known yet. Open each profession window once; recipes are remembered.")
     end
