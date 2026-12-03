@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
+  reasons for left-out recipes (thin market, not enough scans...) are gone from the window; the reasons stay in
+  `/fireforever debug log`. The last-search line is one short sentence.
 ## 0.24.0 - 2026-12-03
 
 Professions fixes from the independent reviews of #59 and #63. Executable vendor-backed crafting from AH supply.

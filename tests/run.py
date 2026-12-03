@@ -4133,6 +4133,28 @@ def test_vendor_sale_ids_never_repeat_across_visits():
     assert len(ids) == 2 and len(set(ids)) == 2, ids               # same item, qty and second: both kept
 
 
+def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.UI.Show("Professions")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert not any("Left out" in s or "not profitable" in s for s in texts)          # no reasons on screen
+    assert any("left out not profitable=1" in l for l in log_lines(ns))               # but in the debug log
+    assert not any(s.startswith("-") for s in texts)                                  # no losses or dashes
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    ns.UI.Show("Vendor")
+    keys = [i.key for i in shown_items(g) if i.key]
+    assert keys, "a vendor deal is listed"
+    ns.Flips.found[keys[0]].depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    ns.Changed("buy")
+    ns.UI.Show("Vendor")
+    assert keys[0] not in [i.key for i in shown_items(g) if i.key]                     # nothing at a profit now
+    assert not any(w._text == "none at price" for w in g.STUB.frames.values())
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
