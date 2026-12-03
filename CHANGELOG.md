@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Disenchant seed model: fresh scoped material prices, known live gear variant and skill. Advisory only; no purchase, no destructive Sell advice. Equipment remains protected.
+
 - Trading-window time: count overlapping windows once, split at UTC midnight, cap each window at 30 minutes. Rate is an estimated profit per window-hour for identical fully tracked completed days, not active gameplay.
 
 - Plain-English labels across tabs, reports and chat. Preserve market-estimate-only safeguards and distinguish the AH-invoice subtotal from confirmed net profit.

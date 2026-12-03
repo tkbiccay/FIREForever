@@ -185,7 +185,7 @@ views.Overview = function(content)
     return v
 end
 
-local KIND = { vendor = "To vendor", relist = "Resell", merchant = "Merchant" }
+local KIND = { vendor = "To vendor", relist = "Resell", merchant = "Merchant", disenchant = "Disenchant" }
 
 -- Plan summary shared by Buy, Vendor and Professions (one allocation, so gold is never counted twice).
 local function planText(alloc, tot)
@@ -262,7 +262,7 @@ local function buyView(content, kind)
                 local approx = a.target and "~" or ""
                 r.cells[6]:SetText(string.format("%d for %s+%s", a.qty, approx, ns.Money.Short(a.profit)))
                 color(r.cells[6], C.good)
-            elseif d.kind == "relist" or d.kind == "merchant" then
+            elseif d.kind ~= "vendor" then
                 r.cells[6]:SetText("Estimate only")
                 color(r.cells[6], C.warn)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
@@ -273,12 +273,12 @@ local function buyView(content, kind)
                 color(r.cells[6], C.dim)
             end
             r.cells[2]:SetText(KIND[d.kind] or d.kind)
-            color(r.cells[2], d.kind == "relist" and C.warn or C.dim)
+            color(r.cells[2], d.kind ~= "vendor" and C.warn or C.dim)
             r.cells[3]:SetText(money(d.buy))
             if not d.affordable then color(r.cells[3], C.bad) end
             r.cells[4]:SetText(money(d.sellAt))
-            local market = d.kind == "relist" or d.kind == "merchant"
-            local scenario = market and ns.Deals.ScenarioProfit(d.profit)
+            local market = d.kind ~= "vendor"
+            local scenario = d.kind == "disenchant" and d.profit or market and ns.Deals.ScenarioProfit(d.profit)
             r.cells[5]:SetText(market and ("~+" .. money(scenario or 0)) or ("+" .. money(d.profit)))
             color(r.cells[5], market and C.warn or C.good)
             local dp = deal and deal.depth
@@ -294,6 +294,9 @@ local function buyView(content, kind)
                     .. "included. Illustrative 34%% target-profit scenario before deposits; not a purchase plan.",
                     money(d.sellAt), tostring(d.sold or "?"),
                     ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?") .. depthTip
+            elseif d.kind == "disenchant" then
+                r.cells[7]:SetText("estimate")
+                r.tip = "Unverified disenchant yield model, after AH cut before deposits. Random yield; no buy plan."
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("A merchant (%s) sells it for %s each. AH price from %s.", d.where or "?",
@@ -431,6 +434,10 @@ views.Sell = function(content)
                 color(r.cells[5], C.dim)
                 r.tip = "Not suggested for sale: " .. d.why .. ". Sell it yourself if you are sure, or type "
                     .. "/fireforever keep to hide it."
+                if d.deEstimate then
+                    r.tip = r.tip .. " Unverified material-value model: about " .. money(d.deEstimate)
+                        .. " each; not a recommendation to disenchant."
+                end
             end
             if d.where == "hold" then
                 color(r.cells[5], C.dim)

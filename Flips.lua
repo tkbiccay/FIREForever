@@ -143,6 +143,17 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     elseif venWhy ~= "item not cached" then
         Flips.Remove("vendor:" .. itemID) -- evaluated and no longer a vendor flip
     end
+    local de = not noVendor and ns.Disenchant and ns.Disenchant.Offer(itemID, itemKey, minPrice,
+        ns.Disenchant.skill, source)
+    if de then
+        if Flips.Add({ kind = "disenchant", itemID = itemID, buy = minPrice, sellAt = de, profit = de - minPrice,
+            listed = listed, itemKey = itemKey, source = source }, seenAt) then
+            deals[#deals + 1] = Flips.found["disenchant:" .. itemID]
+        end
+        profit = profit or (de - minPrice)
+    else
+        Flips.Remove("disenchant:" .. itemID)
+    end
     -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
     -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
     local variants = ns.Prices.HasVariants(itemID)
@@ -300,7 +311,7 @@ end
 
 Flips.alerted = {} -- key -> price alerted this session: the same deal is not alerted again
 function Flips.Alert(deal)
-    if deal.kind == "relist" or deal.kind == "merchant" then
+    if deal.kind ~= "vendor" then
         ns.Log("market lead: %d; not funded (deposit and resale costs unverified)", deal.itemID)
         return
     end
@@ -465,7 +476,11 @@ function Flips.BuyRows(gold)
         local d = Flips.found[key]
         local market = d.kind == "relist" or d.kind == "merchant"
         local sold = market and ns.Prices.SoldPerDay(d.itemID)
-        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD)) then
+        local de = d.kind == "disenchant"
+        local value = de and ns.Disenchant.Offer(d.itemID, d.itemKey, d.buy, ns.Disenchant.skill, d.source)
+        if value then d.sellAt, d.profit = value, value - d.buy end
+        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD))
+            and (not de or value) then
             if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
@@ -492,9 +507,9 @@ ns.AddCommand("flips", "- list buy opportunities found this session", function()
     end
     ns.Print(string.format("%d deals this session:", #rows))
     for _, d in ipairs(rows) do
-        local market = d.kind == "relist" or d.kind == "merchant"
+        local market = d.kind ~= "vendor"
         print(string.format("  %s: %s, price %s, target %s, %s%s each", itemText(d.itemID), d.kind,
             money(d.buy), money(d.sellAt), market and "estimate only ~+" or "+",
-            money(market and ns.Deals.ScenarioProfit(d.profit) or d.profit)))
+            money(market and d.kind ~= "disenchant" and ns.Deals.ScenarioProfit(d.profit) or d.profit)))
     end
 end)

@@ -4408,6 +4408,78 @@ def test_profit_tab_shows_window_time_not_active_time():
     assert g.FIREForeverFrame.heading._text == "Profit"
 
 
+DE_CLIENT = """
+GetProfessions = function() return 1, nil end
+GetProfessionInfo = function(i) return "Enchanting", nil, 60, 300, 0, 0, 333 end
+C_Item = { GetItemInfo = function(id)
+  -- name, link, quality, level, minLevel, type, subType, stack, equipLoc, icon, sell, classID, subclass, bind
+  if id == 500 then return "Green Boots", nil, 2, 22, 17, nil, nil, 1, "INVTYPE_FEET", nil, 300, 4, 1, 2 end
+  if id == 501 then return "Green Axe", nil, 2, 22, 17, nil, nil, 1, "INVTYPE_WEAPON", nil, 300, 2, 1, 2 end
+  if id == 502 then return "High Boots", nil, 2, 33, 28, nil, nil, 1, "INVTYPE_FEET", nil, 300, 4, 1, 2 end
+  return "Mat" .. id, nil, 1, 1, 1, nil, nil, 20, "", nil, 5, 7, 0, 0
+end }
+Auctionator = { API = { v1 = {
+  GetAuctionPriceByItemID = function(c, id) return ({ [10940] = 100, [10998] = 1000, [10978] = 2000, [10939] = 800 })[id] end,
+  GetAuctionAgeByItemID = function() return 0 end } } }
+"""
+
+
+def test_disenchant_tables_skill_and_likely_value():
+    lua, ns = new_client()
+    lua.execute(DE_CLIENT)
+    D = ns.Disenchant
+    r = D.Results(500, ns.Prices.Class(500))                       # armor, item level 22
+    got = [(x.itemID, x.chance, x.min, x.max) for x in r.values()]
+    assert got == [(10940, 75, 4, 6), (10998, 15, 1, 2), (10978, 10, 1, 1)], got
+    r = D.Results(501, ns.Prices.Class(501))                       # weapon 22: Forever's Greater Magic Essence
+    assert [(x.itemID, x.chance) for x in r.values()] == [(10940, 15), (10939, 75), (10978, 10)]
+    assert D.Results(11288, ns.Prices.Class(500)) == (None, "cannot be disenchanted")
+    assert D.Results(600, ns.Prices.Class(600)) == (None, "not gear")
+    assert (D.Required(22), D.Required(5), D.Required(66), D.Required(4)) == (25, 1, None, None)
+    # likely value: 75% x 5 x 95 + 15% x 1.5 x 950 + 10% x 1 x 1900 = 356.25 + 213.75 + 190 = 760
+    ns.AtrDB.Liquidity = lua.eval("function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
+    assert D.For(500, 60) == 760
+    lua.execute("Auctionator.API.v1.GetAuctionAgeByItemID = function() return 99 end")
+    assert D.For(500, 60) == (None, "a material has no price")
+    lua.execute("Auctionator.API.v1.GetAuctionAgeByItemID = function() return 0 end")
+    assert D.For(500, None) == (None, "not an enchanter")
+    assert D.For(502, 60) == (None, "needs Enchanting 75")
+    ns.AtrDB.Liquidity = lua.eval("function() return nil end")     # a material that does not sell: no value
+    assert D.For(500, 60) == (None, "a material has no price")
+
+
+def test_disenchant_deals_for_enchanters_only():
+    lua, ns = new_client()
+    lua.execute(DE_CLIENT)
+    g = lua.globals()
+    ns.AtrDB.Liquidity = lua.eval("function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
+    ns.DEFAULTS.minFlipProfit = 100
+    deals = lua.eval("{}")
+    ns.Flips.Evaluate(500, 400, 1, ns.Flips.Today(), deals)        # not an enchanter yet
+    assert ns.Flips.found["disenchant:500"] is None
+    g.STUB.FireEvent("PLAYER_LOGIN")
+    assert ns.Disenchant.skill == 60
+    key = lua.eval('{itemID=500,itemLevel=22}')
+    ns.Flips.Evaluate(500, 400, 1, ns.Flips.Today(), deals, None, key)
+    d = ns.Flips.found["disenchant:500"]
+    assert (d.buy, d.sellAt, d.profit) == (400, 760, 360)
+    assert "no purchase advised" in ns.Handoff.Buy(d)
+    assert ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)[1].qty == 0
+    lua.execute("Auctionator.API.v1.GetAuctionAgeByItemID = function() return 99 end")
+    assert not any(x.kind == "disenchant" for x in ns.Flips.BuyRows(100000).values())
+    lua.execute("Auctionator.API.v1.GetAuctionAgeByItemID = function() return 0 end")
+    ns.Flips.Evaluate(500, 400, 1, ns.Flips.Today(), deals, None, lua.eval('{itemID=500,itemLevel=23}'))
+    assert ns.Flips.found["disenchant:500"] is None
+    ns.Flips.Evaluate(500, 700, 1, ns.Flips.Today(), deals, None, key)
+    assert ns.Flips.found["disenchant:500"] is None
+    rows, unpriced = lua.eval("{}"), lua.eval("{ count = 0, reasons = {} }")
+    e = lua.eval("{ itemID = 500, count = 2, bound = true, boundKnown=true, slots = {} }")
+    ns.Bags.AddSellRow(rows, unpriced, e, "review", "equipment: check it is not an upgrade", 2, ns.Flips.Today())
+    assert rows[1].where == "review" and rows[1].total == 0 and rows[1].deEstimate == 760
+    ns.Bags.AddSellRow(rows, unpriced, e, "review", "binding unknown", 2, ns.Flips.Today())
+    assert rows[2].where == "review" and rows[2].deEstimate is None
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

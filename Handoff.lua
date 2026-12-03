@@ -148,7 +148,7 @@ end
 -- Buy row clicked. Returns the message shown (for tests).
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
-    if row.kind == "merchant" or row.kind == "relist" then
+    if row.kind ~= "vendor" then
         return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
     end
     local res = Handoff.Search(row.itemID, name)

@@ -38,6 +38,8 @@ what, how many and at what price, protects your stock and keeps the books. See [
 - **Data from ForeverDB.net (https://foreverdb.net)** (GPL-3.0 with an attribution term): `SalesData.lua`, units
   sold per day per item on your auction house, built by `tools/build_sales.py` from ForeverDB.net's Blizzard AH data.
 
+- Disenchantry (MIT, x_Raven_x and Rakuga): uncommon yield table and wand exclusions; full licence in Disenchant.lua.
+
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE).

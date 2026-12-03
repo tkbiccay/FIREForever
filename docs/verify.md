@@ -485,3 +485,7 @@ Open every tab; check wording, column clipping and overlaps. Vendor plans read `
 ## 31. Window time proxy
 
 Open and close AH/mail/vendor/crafting windows, including overlap. Profit must count overlapping seconds once and cap each window at 30 minutes. Check logout/reload. Rate appears only for fully tracked completed UTC-day periods, not all-time or incomplete data; this is window time, not active play.
+
+## 32. Disenchant seed model
+
+Check actual skill, item level, eligible variants, materials and yields on the Forever client before enabling funded or destructive advice. Confirm price age and scoped material demand. Equipment remains Check, never a destructive recommendation.
