@@ -54,7 +54,8 @@ function Crafts.Remember()
     if not (key and skill and ids and ns.db) then return end -- an empty list is valid: nothing learned (any more)
     ns.db.recipes = type(ns.db.recipes) == "table" and ns.db.recipes or {}
     ns.db.recipes[key] = type(ns.db.recipes[key]) == "table" and ns.db.recipes[key] or {}
-    ns.db.recipes[key][skill] = { name = name, ids = ids, at = time and time() or 0 }
+    local who = type(UnitName) == "function" and UnitName("player") or nil
+    ns.db.recipes[key][skill] = { name = name, ids = ids, at = time and time() or 0, who = who }
     Crafts.dirty = true
     ns.Log("crafts: remembered %d recipes of %s", #ids, tostring(name))
     ns.Changed("buy")
@@ -116,11 +117,34 @@ local function dense(t)
     return n == #t
 end
 
+-- A recipe read on any character is kept (db.recipeData), so every character of the account (an AH or bank alt
+-- too) can price and plan it without the profession. Stored as read; validated again when used.
+local function stored(id)
+    local d = ns.db and type(ns.db.recipeData) == "table" and ns.db.recipeData[id]
+    if type(d) ~= "table" or type(d.slots) ~= "table" or not dense(d.slots) or #d.slots == 0 then return nil end
+    if not whole(d.outputID) or not whole(d.qty) then return nil end
+    for _, slot in ipairs(d.slots) do
+        if type(slot) ~= "table" or not whole(slot.qty) or not dense(slot.ids) or not slot.ids[1] then return nil end
+        for _, rid in ipairs(slot.ids) do if not whole(rid) then return nil end end
+    end
+    return { name = type(d.name) == "string" and d.name or nil, outputID = d.outputID, qty = d.qty, slots = d.slots }
+end
+
+local function keep(id, rec)
+    if not ns.db then return end
+    ns.db.recipeData = type(ns.db.recipeData) == "table" and ns.db.recipeData or {}
+    ns.db.recipeData[id] = rec
+end
+
 -- What one craft needs and makes: { name, outputID, qty, reagents = { { itemID, qty } } } (repeated reagents
 -- summed), or nil and a reason. Fails closed on anything unknown.
 function Crafts.Recipe(id)
     local s = schematic(id)
-    if not s then return nil, "no schematic" end
+    if not s then
+        local d = stored(id)
+        if d then return d end
+        return nil, "no schematic"
+    end
     local out = whole(s.outputItemID)
     if not out then return nil, "no item output" end
     local qty = whole(s.quantityMin)
@@ -151,7 +175,9 @@ function Crafts.Recipe(id)
         end
     end
     if #order == 0 then return nil, "no reagents" end
-    return { name = s.name, outputID = out, qty = qty, slots = order }
+    local rec = { name = s.name, outputID = out, qty = qty, slots = order }
+    keep(id, rec)
+    return rec
 end
 
 -- One recipe priced: { recipeID, name, outputID, qty, reagents = { { itemID, qty, price, source, merchant } },
@@ -215,10 +241,23 @@ function Crafts.Analyze(id, today)
     return out
 end
 
-local function charRecipes()
-    local key = charKey()
-    local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
-    return type(mine) == "table" and mine or {}
+-- Every character's remembered recipes: recipeID -> { profession, at, who, mine } (the most recent read wins;
+-- `mine` when this character knows it). An AH or bank alt sees what its crafters can make.
+local function accountRecipes()
+    local key, out = charKey(), {}
+    for k, profs in pairs(ns.db and type(ns.db.recipes) == "table" and ns.db.recipes or {}) do
+        for _, prof in pairs(type(profs) == "table" and profs or {}) do
+            local at = type(prof) == "table" and tonumber(prof.at) or nil
+            for _, id in ipairs(type(prof) == "table" and type(prof.ids) == "table" and prof.ids or {}) do
+                local o, mine = out[id], k == key
+                local better = not o or (mine and not o.mine) or (not o.mine and not mine and (at or 0) > (o.at or 0))
+                if better then
+                    out[id] = { profession = prof.name, at = at, who = prof.who, mine = mine }
+                end
+            end
+        end
+    end
+    return out
 end
 
 -- Remembered recipes of this character with a profitable outcome: vendor-backed first (P0), then AH-only (P1),
@@ -229,8 +268,8 @@ function Crafts.Rows()
     local now = time and time() or 0
     if cache and not Crafts.dirty and now - cacheAt < 60 then return cache, skippedCache end
     local rows, skipped, today = {}, {}, ns.Flips.Today()
-    for _, prof in pairs(charRecipes()) do
-        for _, id in ipairs(prof.ids or {}) do
+    for id, src in pairs(accountRecipes()) do
+        do
             local r, why = Crafts.Analyze(id, today)
             local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
             local market = r and r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
@@ -238,7 +277,8 @@ function Crafts.Rows()
                 why = (r.vendor or r.ah) and "not profitable" or r.vendorWhy
             end
             if sure or market then
-                r.profession, r.rememberedAt = prof.name, tonumber(prof.at)
+                r.profession, r.rememberedAt = src.profession, src.at
+                r.crafter = not src.mine and (src.who or "another character") or nil
                 rows[#rows + 1] = r
             else
                 skipped[why or "?"] = (skipped[why or "?"] or 0) + 1

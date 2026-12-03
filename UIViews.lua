@@ -296,8 +296,8 @@ local function buyView(content, kind)
             elseif d.kind == "disenchant" then
                 r.cells[7]:SetText("likely")
                 r.tip = string.format("Disenchant it: the materials are likely worth about %s after the AH cut "
-                    .. "(average of the possible results; each one is random). Only materials that sell are counted.",
-                    money(d.sellAt))
+                    .. "(average of the possible results; each one is random). Only materials that sell are counted.%s",
+                    money(d.sellAt), ns.Disenchant.who and (" Enchanter: " .. ns.Disenchant.who .. ".") or "")
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("A merchant (%s) sells it for %s each. AH price from %s.", d.where or "?",
@@ -378,7 +378,7 @@ views.Professions = function(content)
             color(r.cells[4], C.warn)
             r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit)) or "click to check")
             color(r.cells[5], a and C.good or C.dim)
-            r.cells[6]:SetText(c.profession or "")
+            r.cells[6]:SetText((c.profession or "") .. (c.crafter and (" (" .. c.crafter .. ")") or ""))
             local lines = {}
             for _, g in ipairs(c.reagents) do
                 local ce = c.vendor and c.vendor.ceilings[g.itemID]
@@ -400,7 +400,8 @@ views.Professions = function(content)
                 or "", c.qty, sure and (" A vendor pays " .. money(c.vendor.revenue) .. " for it: sure.") or "",
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
                     .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
-                recent and "" or " Recipes not read this week: open the profession window to plan it.")
+                (recent and "" or " Recipes not read this week: open the profession window to plan it.")
+                .. (c.crafter and (" Crafted by " .. c.crafter .. ": buy here, mail the reagents to them.") or ""))
         end, "No profitable crafts yet. Open each profession window once so FIREForever learns your recipes.")
     end
     return v

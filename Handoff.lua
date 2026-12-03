@@ -240,8 +240,10 @@ function Handoff.Sell(row)
     end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "disenchant" then
-        return say("%s: disenchant it. The materials are likely worth about %s each after the AH cut.", name,
-            money(row.unit))
+        local who = ns.Disenchant.who
+        local me = type(UnitName) == "function" and UnitName("player")
+        return say("%s: disenchant it%s. The materials are likely worth about %s each after the AH cut.", name,
+            who and who ~= me and (" (mail it to " .. who .. ")") or "", money(row.unit))
     end
     if row.where == "hold" then
         return say("%s: wait. It is %s on the AH now, usually %s.", name, money(row.now), money(row.unit))

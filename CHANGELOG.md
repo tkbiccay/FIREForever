@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Account-wide: an AH or bank alt sees everything. Crafting lists every character's remembered recipes (saved
+  when first read, so no profession is needed to price them), marked with the crafter ("Tailoring (Name)"; buy
+  here, mail the reagents). Disenchanting uses the account's best Enchanting skill and names the enchanter.
 - Disenchanting (enchanters): uncommon weapons and armor listed at least 20% under the likely value of their
   materials show in Buy as "Disenchant" with "~+X" (likely, never funded by the plan); in Sell, gear you hold says
   "Disenchant" when its materials are likely worth 25% more than the best sure sale. Only materials that sell on

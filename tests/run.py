@@ -4284,8 +4284,15 @@ def test_disenchant_deals_for_enchanters_only():
     deals = lua.eval("{}")
     ns.Flips.Evaluate(500, 400, 1, ns.Flips.Today(), deals)        # not an enchanter yet
     assert ns.Flips.found["disenchant:500"] is None
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute('UnitGUID = function() return "Player-1-ENCH" end UnitName = function() return "Ench" end')
     g.STUB.FireEvent("PLAYER_LOGIN")
-    assert ns.Disenchant.skill == 60
+    assert (ns.Disenchant.skill, ns.Disenchant.who) == (60, "Ench")
+    # an AH alt with no professions still uses the account's enchanter
+    lua.execute('UnitGUID = function() return "Player-1-ALT" end UnitName = function() return "Alt" end '
+                'GetProfessions = function() return nil, nil end')
+    g.STUB.FireEvent("SKILL_LINES_CHANGED")
+    assert (ns.Disenchant.skill, ns.Disenchant.who) == (60, "Ench")
     ns.Flips.Evaluate(500, 400, 1, ns.Flips.Today(), deals)        # 400 <= 80% of 760, +360
     d = ns.Flips.found["disenchant:500"]
     assert (d.buy, d.sellAt, d.profit) == (400, 760, 360)
@@ -4295,6 +4302,27 @@ def test_disenchant_deals_for_enchanters_only():
     e = lua.eval("{ itemID = 500, count = 2, bound = true, slots = {} }")
     ns.Bags.AddSellRow(rows, unpriced, e, None, None, 2, ns.Flips.Today())
     assert (rows[1].where, rows[1].unit, rows[1].total) == ("disenchant", 760, 1520)   # beats vendor 300
+
+
+def test_an_alt_sees_and_plans_the_account_crafters_recipes():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    lua.execute('UnitName = function() return "Tailor" end')
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")                               # the crafter opens Cooking once
+    assert [r.recipeID for r in ns.Crafts.Rows()[0].values()] == [1]
+    # log in on an alt without the profession or the schematic API: the recipe is still priced from saved data
+    lua.execute('UnitGUID = function() return "Player-1-ALT" end UnitName = function() return "Alt" end '
+                'C_TradeSkillUI = nil')
+    ns.Crafts.Forget()
+    rows = list(ns.Crafts.Rows()[0].values())
+    assert [(r.recipeID, r.crafter, r.vendor.profit) for r in rows] == [(1, "Tailor", 350)]
+    ns.UI.Show("Professions")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "Cooking (Tailor)" in texts
+    lua.execute('UnitGUID = function() return "Player-1-ME" end')       # back on the crafter: its own
+    ns.Crafts.Forget()
+    assert list(ns.Crafts.Rows()[0].values())[0].crafter is None
 
 
 def main():

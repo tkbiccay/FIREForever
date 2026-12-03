@@ -479,3 +479,10 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
 2. `/dump C_Item.GetItemInfo(<a green item's ID>)`: the 4th value is its item level (e.g. 22).
 3. Disenchant 5 greens of one level and compare the materials with the tooltip of its Sell row; report the item
    level and what you got. A green above your skill (e.g. item level 33 with skill under 75) never says Disenchant.
+
+## 33. Account-wide (AH or bank alt)
+
+1. On the crafter, open each profession window once. On the enchanter, log in once.
+2. Log in on an alt with no professions. Crafting lists the crafter's profitable recipes as `Tailoring (Name)`;
+   a Disenchant row's tooltip says `Enchanter: Name`. Click a craft with the AH open: reagents are searched and
+   the plan counts them as on the crafter.
