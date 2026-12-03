@@ -4576,5 +4576,35 @@ def test_fire_goal_validates_inputs_and_labels_recorded_gold():
     texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
     assert "FIRE GOAL (RECORDED GOLD)" in texts
 
+
+def test_craft_disenchant_rare_is_estimate_never_funded():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + """
+Auctionator.API.v1.GetVendorPriceByItemID = function() return nil end
+local base = Auctionator.API.v1.GetAuctionPriceByItemID
+Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) if id == 11177 then return 5000 end return base(c,id) end
+local info = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id)
+    if id == 100 then return "Prowler Shoes", nil, 3, 42, 30, nil, nil, 1, "INVTYPE_FEET", nil, 1, 4, 2, 1 end
+    if id == 11177 then return "Small Radiant Shard", nil, 1, 1, 1, nil, nil, 20, "", nil, 1, 7, 0, 0 end
+    return info(id)
+end
+""")
+    g = lua.globals()
+    ns.AtrDB.Liquidity = lua.eval("function() return {scans=14,days=14,median=50,low=100,sold=40} end")
+    ns.Disenchant.skill = 1
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    assert ns.Disenchant.For(100, 1)[0] is None
+    ns.Disenchant.skill = 300
+    ns.Crafts.dirty = True
+    stew = [r for r in ns.Crafts.Rows()[0].values() if r.recipeID == 1][0]
+    assert stew.de.unit == 4750
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    assert not craft_keys(ns)
+    alloc, tot = ns.Depth.Plan(lua.table(), 1000000)
+    assert alloc["craft:1"] is None and tot.cost == 0
+    ns.Crafts.Search(stew)
+    assert "Disenchant estimate only" in printed(lua)[-1]
+
 if __name__ == "__main__":
     sys.exit(main())

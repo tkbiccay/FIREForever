@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Integrated profitable-only UI, scoped fresh sales estimates, current-sales sizing, window-time reporting,
+  character-scoped recipe discovery, transient spend-capped shopping lists, advisory recipe catalogue and
+  recorded-gold goal. Rare and craft-to-disenchant estimates retain a conservative skill gate and remain unfunded.
+  Merchant packs, AH resale and disenchant funding await client evidence. No automatic purchasing or posting.
+
 - Disenchant seed model: fresh scoped material prices, known live gear variant and skill. Advisory only; no purchase, no destructive Sell advice. Equipment remains protected.
 
 - Trading-window time: count overlapping windows once, split at UTC midnight, cap each window at 30 minutes. Rate is an estimated profit per window-hour for identical fully tracked completed days, not active gameplay.

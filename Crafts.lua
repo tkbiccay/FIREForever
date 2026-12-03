@@ -248,6 +248,14 @@ function Crafts.Analyze(id, today, owner, catalogRecipe)
         local net = ns.Deals.Net(target * rec.qty)
         out.ah = { unit = math.floor(net / rec.qty), target = target, net = net, profit = net - cost }
     end
+    -- Current-character craft-to-disenchant estimates only; no transfer or funded speculation.
+    local skill = ns.Disenchant and ns.Disenchant.skill
+    if skill and rec.live and (not owner or owner == charKey()) then
+        local de = ns.Disenchant.For(rec.outputID, skill)
+        if de then
+            out.de = { unit = de, total = de * rec.qty, profit = de * rec.qty - cost }
+        end
+    end
     return out
 end
 
@@ -289,9 +297,10 @@ function Crafts.Rows()
         do
             local r, why = Crafts.Analyze(id, today, src.owner)
             local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
-            local market = r and r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
+            local market = r and ((r.ah and r.ah.profit >= ns.Flips.MinFor("relist"))
+                or (r.de and r.de.profit >= ns.Flips.MinFor("relist")))
             if r and not sure and not market then
-                why = (r.vendor or r.ah) and "not profitable" or r.vendorWhy
+                why = (r.vendor or r.ah or r.de) and "not profitable" or r.vendorWhy
             end
             if sure or market then
                 r.profession, r.rememberedAt, r.owner = src.prof.name, src.at, src.owner
@@ -304,7 +313,7 @@ function Crafts.Rows()
     end
     local function best(r)
         if r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then return 1, r.vendor.profit end
-        return 0, r.ah.profit
+        return 0, math.max(r.ah and r.ah.profit or 0, r.de and r.de.profit or 0)
     end
     table.sort(rows, function(a, b)
         local ka, pa = best(a)
@@ -533,7 +542,7 @@ function Crafts.Plans()
     for _, r in ipairs((Crafts.Rows())) do
         local current = r.owner == charKey() and r.live and r.rememberedAt and now >= r.rememberedAt
             and now - r.rememberedAt <= Crafts.RECIPE_DAYS * 86400
-        if r.vendor and current then
+        if r.vendor and r.vendor.profit >= minProfit and current then
             local ok, need = true, {}
             for _, g in ipairs(r.reagents) do
                 if not ns.Depth.Book(g.itemID) then ok = false end
@@ -552,6 +561,9 @@ end
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
     Crafts.ClearShopping("new craft selected")
+    if r.de and not (r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")) then
+        return ns.Print("Disenchant estimate only: no purchase plan until yields and sale costs are verified.")
+    end
     if r.catalogOnly then
         return ns.Print("Catalogue estimate: check " .. tostring(r.learn) .. " on the crafter before buying.")
     end

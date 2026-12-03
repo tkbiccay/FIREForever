@@ -52,6 +52,9 @@ local UNCOMMON = {
     { 61, 65, 16204, 16203, 14344, 75, 20, 22, 75, 2, 5, 2, 3 },
 }
 -- Enchanter-made wands cannot be disenchanted (Disenchantry's exclusion list, classic and Forever).
+-- Rare seed results from Disenchantry (MIT); verify on Forever before any funded use.
+local RARE = { { 5, 25, 10978 }, { 26, 30, 11084 }, { 31, 35, 11138 }, { 36, 40, 11139 },
+    { 41, 45, 11177 }, { 46, 50, 11178 }, { 51, 55, 14343 }, { 56, 65, 14344, 20725 } }
 local EXCLUDED = { [11287] = true, [11288] = true, [11289] = true, [11290] = true, [247789] = true,
     [249144] = true, [249234] = true, [249232] = true, [249237] = true, [249385] = true }
 -- Enchanting skill needed for an uncommon item, by its item level ([web] warcraft.wiki.gg Disenchanting, a seed:
@@ -73,9 +76,21 @@ function Disenchant.Results(itemID, info)
     if type(info) ~= "table" or not info.cached then return nil, "item not cached" end
     if EXCLUDED[itemID] then return nil, "cannot be disenchanted" end
     if info.classID ~= 2 and info.classID ~= 4 then return nil, "not gear" end
-    if info.quality ~= 2 then return nil, "not uncommon" end
     local level = info.level
     if not whole(level) then return nil, "item level unknown" end
+    if info.quality == 3 then
+        for _, row in ipairs(RARE) do
+            if level >= row[1] and level <= row[2] then
+                if row[4] then
+                    return { { itemID = row[3], chance = 99.5, min = 1, max = 1 },
+                        { itemID = row[4], chance = 0.5, min = 1, max = 1 } }
+                end
+                return { { itemID = row[3], chance = 100, min = 1, max = 1 } }
+            end
+        end
+        return nil, "item level not in the table"
+    end
+    if info.quality ~= 2 then return nil, "not uncommon or rare" end
     for _, row in ipairs(UNCOMMON) do
         if type(level) == "number" and level >= row[1] and level <= row[2] then
             local weapon = info.classID == 2

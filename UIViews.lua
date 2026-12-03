@@ -395,10 +395,13 @@ views.Professions = function(content)
             else
                 r.cells[3]:SetText("")
             end
-            r.cells[4]:SetText(est and ("~" .. signed(c.ah.profit)) or "")
+            local deOK = c.de and c.de.profit >= ns.Flips.MinFor("relist")
+            local useDE = deOK and (not est or c.de.profit > c.ah.profit)
+            r.cells[4]:SetText(useDE and ("~" .. signed(c.de.profit) .. " DE")
+                or est and ("~" .. signed(c.ah.profit)) or "")
             color(r.cells[4], C.warn)
             r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit))
-                or (c.crafter or not c.live) and "Estimate only" or "click to check")
+                or (c.crafter or not c.live or not sure) and "Estimate only" or "click to check")
             color(r.cells[5], a and C.good or C.dim)
             r.cells[6]:SetText(c.catalogOnly and (tostring(c.crafter) .. " " .. c.rank .. "/" .. c.skill)
                 or ((c.profession or "") .. (c.crafter and " (" .. c.crafter .. ")" or "")))
@@ -422,7 +425,8 @@ views.Professions = function(content)
                 .. "on the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
                 or "", c.qty, sure and (" A vendor pays " .. money(c.vendor.revenue) .. " for it: sure.") or "",
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
-                    .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
+                    .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; ")
+                    .. (deOK and (" DE model: " .. money(c.de.unit) .. " each; unverified, before deposits.") or ""),
                 (recent and "" or " Recipes not read this week: open the profession window to plan it.")
                 .. (c.catalogOnly and (" Catalogue only; source: " .. c.learn .. "; verify before buying.")
                     or c.crafter and " Alt recipe: verify on its crafter; no purchase or transfer advised." or ""))
