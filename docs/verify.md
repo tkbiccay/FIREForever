@@ -503,3 +503,9 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
 3. Check one `learn:` recipe against the trainer: its skill requirement matches. Report any recipe whose reagents
    differ from the game's recipe once learned.
 4. Leave the Crafting tab open for two minutes while scanning: no stutter when it refreshes.
+
+## 36. FIRE goal
+
+Settings: FIRE goal (gold) = a number above your account gold, Enter. Overview: the first card reads FIRE GOAL,
+`<gold>  (N% of <goal>)`, a green bar about N% wide, and after a week of data `... to go: about D days`. Report
+if the bar is missing or overflows the card.

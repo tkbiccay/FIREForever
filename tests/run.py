@@ -2732,7 +2732,7 @@ def test_settings_view_saves_numbers():
     g = lua.globals()
     ns.UI.Show("Settings")
     boxes = [w for w in g.STUB.frames.values() if w.template == "InputBoxTemplate"]
-    assert len(boxes) == 5
+    assert len(boxes) == 6
     box = boxes[0]
     box.SetText(box, "3")
     box.scripts["OnEnterPressed"](box)
@@ -4398,6 +4398,21 @@ def test_aged_craft_rows_rebuild_in_the_background_without_blocking():
         fn(runners[-1], 0.016)
     assert runners[-1].scripts["OnUpdate"] is None                           # finished and stopped
     assert lua.eval("FIREForever.Crafts.Rows() ~= FIRST and #FIREForever.Crafts.Rows() == #FIRST")   # fresh rows
+
+
+def test_fire_goal_progress_and_days_to_go():
+    lua, ns = new_client()
+    H = ns.History
+    assert H.Goal(5000000, 0, 0, 7) is None                                 # off
+    assert H.Goal(2500000, 10000000, 700000, 7) == (25, 7500000, 75)         # 250g of 1000g, +10g a day
+    assert H.Goal(2500000, 10000000, -5, 7) == (25, 7500000, None)          # not growing: no estimate
+    assert H.Goal(12000000, 10000000, 1, 7) == (100, 0, 0)                  # reached
+    lua2, ns2 = ui_client()
+    g = lua2.globals()
+    ns2.db.settings.goalGold = 1000
+    ns2.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "FIRE GOAL" in texts
 
 
 def main():

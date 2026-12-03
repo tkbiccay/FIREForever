@@ -21,6 +21,7 @@ ns.DEFAULTS = {
     openWithAH = true,   -- open the FIREForever window beside the auction house
     reserveGold = 0,     -- gold the buy plan never spends
     relistCapPct = 25,   -- most of the spendable gold one relist item may take
+    goalGold = 0,        -- FIRE goal: account gold to reach (0 = off)
 }
 
 -- Keep list: [itemID] = true, never offered for sale. Fails closed:

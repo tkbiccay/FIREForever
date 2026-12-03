@@ -60,6 +60,16 @@ views.Overview = function(content)
         c.sub:SetPoint("RIGHT", c, "RIGHT", -12, 0)
         cards[key] = c
     end
+    -- FIRE goal bar on the gold card.
+    local track = UI.Fill(cards.gold, C.side, "ARTWORK")
+    track:ClearAllPoints()
+    track:SetPoint("BOTTOMLEFT", 12, 8)
+    track:SetPoint("BOTTOMRIGHT", -12, 8)
+    track:SetHeight(4)
+    local fill = cards.gold:CreateTexture(nil, "OVERLAY")
+    fill:SetColorTexture(C.good[1], C.good[2], C.good[3], 1)
+    fill:SetPoint("LEFT", track, "LEFT")
+    fill:SetHeight(4)
     -- The next-action card across the top, then two cards per row, sized from the current width.
     local function layout()
         local w = v:GetWidth()
@@ -95,13 +105,26 @@ views.Overview = function(content)
         local gold = GetMoney and GetMoney()
         local today = ns.Flips.Today()
         local g = ns.History.GoldSummary(ns.db, today, 7)
-        cards.gold.title:SetText(g.chars > 1 and string.format("ACCOUNT GOLD (%d characters)", g.chars)
-            or "GOLD")
-        cards.gold.value:SetText(money(g.chars > 0 and g.total or gold or 0))
+        local total = g.chars > 0 and g.total or gold or 0
+        local goal = (ns.Setting("goalGold") or 0) * 10000
+        local pct, left, eta = ns.History.Goal(total, goal, g.change, 7)
+        cards.gold.title:SetText(pct and "FIRE GOAL" or g.chars > 1 and string.format("ACCOUNT GOLD (%d characters)",
+            g.chars) or "GOLD")
+        cards.gold.value:SetText(pct and string.format("%s  (%d%% of %s)", money(total), pct, money(goal))
+            or money(total))
+        track:SetShown(pct ~= nil)
+        fill:SetShown(pct ~= nil and pct > 0)
+        if pct and pct > 0 then
+            local w = track:GetWidth()
+            fill:SetWidth(math.max(1, ((type(w) == "number" and w > 0) and w or 200) * pct / 100))
+        end
         local change = g.change and string.format("7 days: %s%s%s.", g.change >= 0 and "+" or "",
             money(g.change), g.partial > 0 and string.format(" (%d new characters left out)", g.partial) or "")
             or "7-day change shows after a week of data."
-        cards.gold.sub:SetText(string.format("This character %s.  %s", gold and money(gold) or "?", change))
+        cards.gold.sub:SetText(pct and (left == 0 and "Goal reached: FIRE! Set a new one in Settings."
+            or eta and string.format("%s to go: about %d days at this week's pace.", money(left), eta)
+            or string.format("%s to go. %s", money(left), change))
+            or string.format("This character %s.  %s", gold and money(gold) or "?", change))
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
@@ -757,7 +780,7 @@ views.Settings = function(content)
         local function load() e:SetText(string.format("%g", ns.Setting(key) / scale)) end
         e:SetScript("OnEnterPressed", function()
             local n = tonumber(e:GetText())
-            local min = (key == "staleDays" or key == "reserveGold") and 0 or 1
+            local min = (key == "staleDays" or key == "reserveGold" or key == "goalGold") and 0 or 1
             if key == "relistCapPct" and n then n = math.min(n, 100) end
             if n and n >= min then
                 ns.db.settings[key] = n * scale
@@ -779,6 +802,8 @@ views.Settings = function(content)
         "Older Auctionator prices show amber in Sell."), "staleDays", 1)
     local reserve = numberBox(label("Gold to keep (gold)",
         "Plans never spend this gold."), "reserveGold", 1)
+    local goalBox = numberBox(label("FIRE goal (gold)",
+        "Account gold to reach; the Overview shows progress and days to go. 0 turns it off."), "goalGold", 1)
     local cap = numberBox(label("Most gold on one resale item (%)",
         "Share of your spendable gold one AH resale item may use. Vendor deals have no limit."), "relistCapPct", 1)
     local openLabel = label("Open with the auction house", "Shows this window next to the AH.")
@@ -798,6 +823,7 @@ views.Settings = function(content)
         stale.Load()
         reserve.Load()
         cap.Load()
+        goalBox.Load()
         toggle.label:SetText(ns.Setting("openWithAH") and "On" or "Off")
         color(toggle.label, ns.Setting("openWithAH") and C.good or C.dim)
     end

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- FIRE goal: set "FIRE goal (gold)" in Settings; the Overview's gold card becomes FIRE GOAL with your account
+  gold, the percentage reached, a progress bar and "N to go: about D days at this week's pace" (check 36).
 - Every recipe, and who makes it: Crafting now covers the whole recipe list of every profession someone on your
   account has (`RecipeData.lua`, ForeverDB.net data), not only recipes already opened. A Who column names the
   character to log into: green "You" or their name (knows it), amber "learn: Name" (has the skill; trainer or

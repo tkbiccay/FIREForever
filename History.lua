@@ -269,3 +269,14 @@ function History.MarketRows(db, today)
     marketCache = { db = db, version = History.version or 0, today = today, rows = rows }
     return rows
 end
+
+-- FIRE goal progress: total and goal in copper, change = account gold change over `days` days (may be nil).
+-- Returns percent (0-100, whole), copper left, and days to go at the recent pace (nil when not growing).
+function History.Goal(total, goal, change, days)
+    if type(goal) ~= "number" or goal <= 0 or type(total) ~= "number" then return nil end
+    local left = math.max(0, goal - total)
+    local pct = math.min(100, math.floor(total * 100 / goal))
+    if left == 0 then return pct, 0, 0 end
+    local perDay = type(change) == "number" and type(days) == "number" and days > 0 and change / days or 0
+    return pct, left, perDay > 0 and math.ceil(left / perDay) or nil
+end
