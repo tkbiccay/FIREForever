@@ -4325,6 +4325,33 @@ def test_an_alt_sees_and_plans_the_account_crafters_recipes():
     assert list(ns.Crafts.Rows()[0].values())[0].crafter is None
 
 
+def test_craft_click_prints_a_shopping_list_and_fills_auctionators_list():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + """
+Auctionator.API.v1.GetVendorPriceByItemID = function() return nil end
+Auctionator.API.v1.MultiSearchExact = function() end
+Auctionator.API.v1.ConvertToSearchString = function(c, t) return t.searchString .. ";" .. t.quantity end
+Auctionator.API.v1.CreateShoppingList = function(c, name, terms) LIST = { name = name, terms = terms } end
+C_Item.GetItemInfo = (function(f) return function(id) if id == 501 then return "Fish", nil, 1, 1, 1, nil, nil, 20,
+  "", nil, 1, 7, 0, 0 end return f(id) end end)(C_Item.GetItemInfo)""")
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.Handoff.ahOpen = True
+    stew = ns.Crafts.Rows()[0][1]
+    ns.Crafts.Search(stew)
+    assert "shopping list follows" in printed(lua)[-1]
+    lua.execute("STUB.printed = {}")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    out = printed(lua)
+    assert any("Shopping list for 5 x Stew (+16s 30c sure)" in l for l in out), out
+    assert any("15 x Fish, pay at most 70c each (8s 70c)" in l for l in out), out   # 6 at 40c + 9 at 70c
+    assert any("Total 8s 70c. Buy cheapest first." in l for l in out), out
+    assert g.LIST.name == "FIREForever" and list(g.LIST.terms.values()) == ["Fish;15"]
+    n = len(out)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)                  # same plan: not printed again
+    assert len(printed(lua)) == n
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

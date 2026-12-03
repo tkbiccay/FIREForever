@@ -486,3 +486,11 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
 2. Log in on an alt with no professions. Crafting lists the crafter's profitable recipes as `Tailoring (Name)`;
    a Disenchant row's tooltip says `Enchanter: Name`. Click a craft with the AH open: reagents are searched and
    the plan counts them as on the crafter.
+
+## 34. Shopping list
+
+1. `/dump Auctionator.API.v1.CreateShoppingList ~= nil, Auctionator.API.v1.ConvertToSearchString ~= nil`.
+   Expected `true, true` (if false, the chat list still works; say so).
+2. AH open, Crafting tab: click a profitable craft. Chat: `Shopping list for N x <craft> (+X sure):`, one line per
+   reagent `U x <reagent>, pay at most P each (C)`, then `Total ...`. Auctionator's Shopping tab has a list
+   "FIREForever" with those reagents and quantities. Buy following it; report if a "pay at most" price was wrong.

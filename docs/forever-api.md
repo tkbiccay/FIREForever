@@ -137,3 +137,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `UnitFactionGroup("player")` returns "Alliance" or "Horde". | Unverified | 2026-12-03 | 28 |
 | `MAIL_CLOSED`, `MERCHANT_CLOSED`, `TRADE_SKILL_CLOSE` fire when those windows close (with `*_SHOW`); `GetTime()` is seconds, monotonic. Effort.lua relies on these. | Unverified | 2026-12-03 | 31 |
 | `GetProfessionInfo(i)` 3rd value is the skill rank; Enchanting's skill line is 333. `C_Item.GetItemInfo` 4th value is the item level. Disenchant.lua relies on these; uncommon disenchant results and skill by item level follow the classic tables (Disenchantry, warcraft.wiki.gg). | Unverified | 2026-12-03 | 32 |
+| `Auctionator.API.v1.ConvertToSearchString(callerID, { searchString, isExact, quantity })` returns a search string and `CreateShoppingList(callerID, name, searchStrings)` creates or replaces a shopping list. Crafts.lua probes both and falls back to chat only. | Unverified | 2026-12-03 | 34 |

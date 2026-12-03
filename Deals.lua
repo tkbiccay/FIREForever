@@ -275,12 +275,12 @@ end
 -- Cost of n units from a book of listings, cheapest first ({ { unitPrice, quantity } } sorted, a merchant entry
 -- has quantity math.huge). take = true removes them. Returns cost, or nil when the book runs out.
 local function fromBook(book, n, take)
-    local cost, i = 0, 1
+    local cost, i, top = 0, 1, 0
     while n > 0 do
         local l = book[i]
         if not l then return nil end
         local q = math.min(n, l.quantity)
-        cost, n = cost + q * l.unitPrice, n - q
+        cost, n, top = cost + q * l.unitPrice, n - q, l.unitPrice
         if take then
             l.quantity = l.quantity - q
             if l.quantity == 0 then table.remove(book, i) else i = i + 1 end
@@ -288,7 +288,7 @@ local function fromBook(book, n, take)
             i = i + 1
         end
     end
-    return cost
+    return cost, top -- top: the highest price per unit paid (the books are cheapest first)
 end
 
 -- Spend gold once across competing deals and crafts, drawing on one shared supply of listings.
@@ -302,7 +302,8 @@ end
 -- A step is taken only if gold and supply cover all of it; supply and gold drop only when it is taken.
 -- reserve: copper kept back; relistCapPct: most of the spendable gold one relist item may take, counting stock
 -- already held (plan.held, copper); maxQty: at most that many units (about one day of supply), minus heldUnits.
--- Returns { [key] = { qty, cost, profit, buys = { [itemID] = { units, cost } } } } (only plans that got any),
+-- Returns { [key] = { qty, cost, profit, buys = { [itemID] = { units, cost, top } } } } (only plans that got any;
+-- top = highest price per unit paid),
 -- totals { qty, cost, profit, left }. qty counts units for direct plans and crafts for craft plans.
 function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
     local spendable = math.max(0, (gold or 0) - (reserve or 0))
@@ -385,9 +386,9 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
         if not bestP then break end
         local a = out[bestP.key] or { qty = 0, cost = 0, profit = 0, buys = {} }
         out[bestP.key] = a
-        local function took(id, units, cost)
-            local b = a.buys[id] or { units = 0, cost = 0 }
-            b.units, b.cost = b.units + units, b.cost + cost
+        local function took(id, units, cost, top)
+            local b = a.buys[id] or { units = 0, cost = 0, top = 0 }
+            b.units, b.cost, b.top = b.units + units, b.cost + cost, math.max(b.top, top or 0)
             a.buys[id] = b
         end
         local touched = {}
@@ -399,7 +400,7 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
         else
             local id = bestP.bookKey or bestP.itemID
             fromBook(book(id), bestN, true)
-            took(bestP.itemID or bestP.key, bestN, bestN * bestS.unit)
+            took(bestP.itemID or bestP.key, bestN, bestN * bestS.unit, bestS.unit)
             touched[1] = id
         end
         local cost, gain = bestN * bestS.unit, bestN * bestS.gain

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shopping list: click a craft in Crafting with the AH open; once its reagents' listings load, chat lists what to
+  buy ("15 x Mageweave Cloth, pay at most 45s each (6g 75s)"), the total and who crafts it, and Auctionator's
+  shopping list "FIREForever" is filled with the exact names and quantities when its API allows (check 34).
+  `/fireforever list` prints it again.
 - Account-wide: an AH or bank alt sees everything. Crafting lists every character's remembered recipes (saved
   when first read, so no profession is needed to price them), marked with the crafter ("Tailoring (Name)"; buy
   here, mail the reagents). Disenchanting uses the account's best Enchanting skill and names the enchanter.

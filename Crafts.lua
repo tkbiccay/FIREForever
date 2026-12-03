@@ -318,6 +318,67 @@ function Crafts.OnListings(itemID, listings, full, ownUnknown, bad)
     ns.Log("crafts: reagent %d listings read: %d units%s", itemID, n, (full and (bad or 0) == 0 and not ownUnknown)
         and "" or " (incomplete or own auctions unknown: not planned)")
     ns.Changed("buy")
+    if Crafts.shopping then Crafts.Shopping() end
+end
+
+-- Shopping list: the craft last clicked in Crafting. Once its reagents' listings are read, the plan's purchases
+-- print in chat (item, how many, the most to pay per unit) and, when this Auctionator has the API, fill its
+-- shopping list "FIREForever" with the exact names and quantities. Printed again only when the plan changes.
+Crafts.shopping = nil -- { recipeID, name, crafter, sig }
+
+-- Chat lines for a craft plan a = { qty, cost, profit, buys = { [itemID] = { units, cost, top } } }.
+function Crafts.ShoppingLines(name, crafter, a)
+    local M = ns.Money.Format
+    local lines = { string.format("Shopping list for %d x %s (+%s sure%s):", a.qty, tostring(name), M(a.profit),
+        crafter and (", crafted by " .. crafter) or "") }
+    local ids = {}
+    for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local b = a.buys[id]
+        lines[#lines + 1] = string.format("  %d x %s, pay at most %s each (%s)", b.units,
+            ns.Prices.Item(id) or ("item " .. id), M(b.top or 0), M(b.cost))
+    end
+    lines[#lines + 1] = string.format("  Total %s. Buy cheapest first%s.", M(a.cost),
+        crafter and (", then mail them to " .. crafter) or "")
+    return lines
+end
+
+local function auctionatorList(a)
+    local atr = rawget(_G, "Auctionator")
+    local v1 = type(atr) == "table" and type(atr.API) == "table" and atr.API.v1
+    if type(v1) ~= "table" or type(v1.CreateShoppingList) ~= "function"
+        or type(v1.ConvertToSearchString) ~= "function" then
+        return false
+    end
+    local terms = {}
+    for id, b in pairs(a.buys or {}) do
+        local name = ns.Prices.Item(id)
+        if not name then return false end
+        local ok, term = pcall(v1.ConvertToSearchString, ns.Prices.CALLER_ID,
+            { searchString = name, isExact = true, quantity = b.units })
+        if not ok or type(term) ~= "string" then return false end
+        terms[#terms + 1] = term
+    end
+    table.sort(terms)
+    local ok, err = pcall(v1.CreateShoppingList, ns.Prices.CALLER_ID, "FIREForever", terms)
+    if not ok then ns.Log("crafts: Auctionator shopping list failed: %s", tostring(err)) end
+    return ok
+end
+
+function Crafts.Shopping()
+    local s = Crafts.shopping
+    if not s then return end
+    local gold = GetMoney and GetMoney()
+    local alloc = ns.Depth.Plan(ns.Flips.BuyRows(gold), gold)
+    local a = alloc["craft:" .. s.recipeID]
+    if not a then return end -- not planned (yet): listings still loading, unprofitable now, or no gold
+    local sig = a.qty .. ":" .. a.cost
+    if sig == s.sig then return end
+    s.sig = sig
+    for _, line in ipairs(Crafts.ShoppingLines(s.name, s.crafter, a)) do ns.Print(line) end
+    if auctionatorList(a) then ns.Print("  Also in Auctionator's shopping lists as \"FIREForever\".") end
+    ns.Log("crafts: shopping list for recipe %d: %d crafts, %d copper", s.recipeID, a.qty, a.cost)
 end
 
 -- Plans for the shared allocation (Deals.Allocate). A vendor-backed craft is planned only when every reagent has
@@ -351,6 +412,7 @@ end
 -- Search every reagent candidate of a craft (merchant ones too: the AH may be cheaper or have stock) through
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
+    Crafts.shopping = { recipeID = r.recipeID, name = r.name, crafter = r.crafter }
     local names = {}
     for _, id in ipairs(r.candidates or {}) do
         local name = ns.Prices.Item(id)
@@ -359,8 +421,8 @@ function Crafts.Search(r)
     end
     local status = ns.Handoff.SearchNames(names)
     if status == "ok" then
-        ns.Print(string.format("Searching the reagents for %s: FIREForever reads the listings and plans how many "
-            .. "to craft. You buy and craft.", tostring(r.name)))
+        ns.Print(string.format("Searching the reagents for %s: your shopping list follows when the listings "
+            .. "load. You buy and craft.", tostring(r.name)))
     elseif status == "closed" then
         ns.Print("Open the auction house first.")
     elseif status == "combat" then
@@ -407,4 +469,13 @@ ns.RegisterEvent("PLAYER_LOGIN", function() Crafts.Prune() end)
 ns.RegisterEvent("SKILL_LINES_CHANGED", function()
     Crafts.Forget()
     Crafts.Prune()
+end)
+
+ns.AddCommand("list", "- print the shopping list of the craft you last clicked in Crafting again", function()
+    if not Crafts.shopping then return ns.Print("Click a craft in Crafting first (AH open).") end
+    Crafts.shopping.sig = nil
+    Crafts.Shopping()
+    if not Crafts.shopping.sig then
+        ns.Print("No plan yet: the reagent listings are not read, or it is not profitable now.")
+    end
 end)
