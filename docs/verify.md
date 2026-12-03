@@ -444,38 +444,48 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 5. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
    `needs a special reagent` or `output quantity unknown` for a recipe that has neither.
 
-Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then
-`/dump FIREForeverDB.merchantStock` lists it with `units` = packs x pack size.
-With the AH open, a craft using it plans no more merchant units than that.
+0.24.0 supersedes the old merchant-stock funding rule: merchant quotes are leads only. Incomplete commodity
+reads must not fund direct or craft plans. After a price-tier change, AH close or new search, verify the old
+allocation is replaced or cleared.
 
-## 28. Sales per day (relist gate)
+## 26. Neutral auction house cut
 
-1. `/dump UnitFactionGroup("player")`. Expected: `"Alliance"` or `"Horde"`.
-2. Open the Buy tab after a scan, then `/fireforever debug log`. Expected: `sales data: eu normal H, 2500 items, as
-   of 2026-12-02...` (A for Alliance). If your realm is not an EU Normal (PvE) realm, say so: the data file must be
-   rebuilt for your region and ruleset.
-3. Relist rows show `N/day` in Info. Compare one with ForeverDB.net's item page for your house: same order of
-   magnitude. No relist row has fewer than 1/day.
+Sell one cheap item at a neutral AH (Booty Bay, Gadgetzan or Everlook) and one at your faction's AH. When the
+sale mails arrive, the debug log shows `mail raw invoice: seller | <item> | ... cut=<N>`. Expected: about 5% of
+the price at your faction's AH and about 15% at the neutral one. Report both lines. Until confirmed, deals and
+estimates assume 5%: do not use FIREForever's prices at a neutral AH.
+
+## 27. Quest reward pick
+
+1. `/dump GetNumQuestChoices(), GetQuestItemLink("choice", 1), GetQuestItemInfo("choice", 1)` on a quest reward
+   panel with a choice. Expected: a number of choices, an item link, then name, texture, count, quality, usable
+   (and maybe an itemID).
+2. Complete a quest with two or more reward choices. Chat: `Quest reward: take #N <item>, vendor X (sure).` Check
+   the vendor value on the item tooltip times the count. For a BoE reward with a busy AH market, a second sentence
+   `may fetch X on the AH after the cut (est.)` may follow. The debug log lists every choice (`quest: choice ...`).
+
+## 30. Market feed (GitHub, not in game)
+
+1. Create a client at https://develop.battle.net/access/clients, then add the repository secrets
+   `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (Settings > Secrets and variables > Actions).
+2. Actions > market > Run workflow. Expected log: `Normal A: N auctions at <date>, 0 hours observed`, the same
+   for H and N, and no "expected ..." error (that would mean a wrong house id). If your realm is not EU Normal,
+   set the variables `MARKET_REGION` / `MARKET_RULESET` (e.g. `us`, `PvP`).
+3. After 3 days: a pull request "Data: sales per day (Blizzard AH)" appears; its SalesData.lua says
+   `source = "blizzard"`. Merge it after the sales-gate PR; in game the debug log shows the new date.
+
+## 28. Estimated sales scope
+
+Open your faction AH. Check `/dump UnitFactionGroup("player"), Auctionator.State.CurrentRealm` and `/dump GetCurrentRegion and GetCurrentRegion()`. For EU Normal, confirm `/fireforever market eu normal faction`. Unknown region/ruleset, neutral or unconfirmed AH, stale data and missing sales must suppress resale recommendations. Closing the AH clears confirmation. Until automatic AH-type detection is verified, explicit confirmation is required. Vendor exits remain available. Inferred sales may include cancellations.
 
 ## 29. Labels read clearly
 
-Tabs were renamed (older checks use the old names): Vendor -> Vendor deals, Professions -> Crafting,
-Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit.
-1. Open every tab once. Report any text that is cut off, overlaps a column, or that you had to think about.
-2. Buy tab: a planned row reads `N for +X` (vendor) or `N for ~+X` (resell), the plan line `Sure profit +X`.
+Open every tab; check wording, column clipping and overlaps. Vendor plans read `N for +X`; market rows are estimate only, not purchase instructions. Reports label AH-invoice amounts as estimated cost basis.
 
-## 31. Time trading and gold per hour
+## 31. Window time proxy
 
-1. Open the AH for a minute, then the mailbox, a merchant and a profession window, closing each.
-2. Profit tab: `Time trading: Xm (auction house ..., mail ..., vendors ..., crafting ...)` grows by about those
-   minutes. If crafting stays at 0m, `TRADE_SKILL_CLOSE` does not exist on Forever: report it.
-3. After 10 minutes in total, the same line ends with `Profit about +X an hour`.
+Open and close AH/mail/vendor/crafting windows, including overlap. Profit must count overlapping seconds once and cap each window at 30 minutes. Check logout/reload. Rate appears only for fully tracked completed UTC-day periods, not all-time or incomplete data; this is window time, not active play.
 
-## 32. Disenchanting (enchanters)
+## 32. Disenchant seed model
 
-1. On an enchanter: `/dump GetProfessionInfo((GetProfessions()))`. Expected: "Enchanting", icon, your skill
-   (3rd), max skill, ..., 333 (7th). If Enchanting is your second profession, `/dump GetProfessions()` and use
-   the second number.
-2. `/dump C_Item.GetItemInfo(<a green item's ID>)`: the 4th value is its item level (e.g. 22).
-3. Disenchant 5 greens of one level and compare the materials with the tooltip of its Sell row; report the item
-   level and what you got. A green above your skill (e.g. item level 33 with skill under 75) never says Disenchant.
+Check actual skill, item level, eligible variants, materials and yields on the Forever client before enabling funded or destructive advice. Confirm price age and scoped material demand. Equipment remains Check, never a destructive recommendation.
