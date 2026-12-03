@@ -2376,6 +2376,8 @@ def test_crafts_find_vendor_backed_profit_from_remembered_recipes():
     assert not any(i.recipeID for i in shown_items(g))                       # craft rows moved out of Vendor
     ns.UI.Show("Professions")
     assert any(i.recipeID == 1 for i in shown_items(g))
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "+3s 50c est." in texts                                          # indicative until listings are read
 
 
 def test_craft_maths_break_even_and_buy_below():
@@ -2423,8 +2425,7 @@ C_AuctionHouse.HasFullCommoditySearchResults = function() return true end
 
 
 def craft_keys(ns):
-    plans = ns.Crafts.Plans()[0]
-    return [p.key for p in plans.values()]
+    return [p.key for p in ns.Crafts.Plans().values()]
 
 
 def test_craft_plan_joins_the_shared_allocation_with_live_reagent_listings():
@@ -2445,26 +2446,30 @@ def test_craft_plan_joins_the_shared_allocation_with_live_reagent_listings():
     assert "craft:1" not in craft_keys(ns)
 
 
-def test_craft_merchant_supply_needs_a_verified_quote_in_whole_packs():
+def test_merchant_quotes_are_strict_leads_and_never_fund_a_craft():
     lua, ns = ui_client()
-    lua.execute(CRAFT + LISTINGS_501 + "BOOK = {} Auctionator.API.v1.GetVendorPriceByItemID = function(_, id) "
-                "if id == 502 then return 30 end end")
+    lua.execute(CRAFT + LISTINGS_501 + "BOOK = {} Auctionator.API.v1.GetVendorPriceByItemID = function() end")
     g = lua.globals()
     g.STUB.FireEvent("TRADE_SKILL_SHOW")
-    ns.Crafts.Rows()
-    assert "craft:1" not in craft_keys(ns)                                  # cached merchant price only: estimate
-    ns.Merchant.NoteQuote(502, 61, 2, 3, True, False)       # 3 packs of 2 for 61: 31 each (rounded up), 6 units
+    ns.Merchant.NoteQuote(502, 100, 5, -1, True, False, "Vendor Bob")  # a pack of 5 for 100c, unlimited
     ns.Crafts.dirty = True
-    ns.Crafts.Rows()
-    assert "craft:1" in craft_keys(ns)
-    alloc, tot = ns.Depth.Plan(lua.table(), 100000)
-    assert alloc["craft:1"].qty == 2 and alloc["craft:1"].buys[502].cost == 6 * 31   # stock allows two crafts
-    ns.Merchant.NoteQuote(502, 61, 2, 0, True, False)       # sold out at the last visit: no quote
-    ns.Merchant.NoteQuote(501, 1, 1, -1, True, True)        # extended cost: not a gold quote
-    assert ns.Merchant.Quote(502) is None and ns.Merchant.Quote(501) is None
-    ns.Crafts.dirty = True
-    ns.Crafts.Rows()
-    assert "craft:1" not in craft_keys(ns)
+    stew = ns.Crafts.Rows()[0][1]
+    g502 = [x for x in stew.reagents.values() if x.itemID == 502][0]
+    assert (g502.source, g502.price, g502.quote.pack, g502.quote.where) == ("merchant", 20, 5, "Vendor Bob")
+    assert "craft:1" not in craft_keys(ns)                                 # a lead: never funded
+    alloc, tot = ns.Depth.Plan(lua.table(), 30)                              # 30c could not buy a 100c pack
+    assert alloc["craft:1"] is None and tot.cost == 0
+    for args in ((502, 100, None, -1, True, False), (502, 100, 5, None, True, False), (502, 100, 5, -1, None, False),
+                 (502, 100, 5, -1, True, None), (502, 100, 5, 0, True, False), (502, 100, 2.5, -1, True, False),
+                 (502, 0, 5, -1, True, False), (502, 100, 5, -2, True, False)):
+        ns.Merchant.NoteQuote(*args)                                        # unknown or impossible: no quote
+        assert ns.Merchant.Quote(502) is None, args
+    ns.Merchant.NoteQuote(502, 100, 5, 3, True, False)
+    assert ns.Merchant.Quote(502)[2] == 15                                  # 3 packs in stock = 15 units
+    ns.db.merchantQuotes[502].at = 10 ** 10                                 # seen in the future: invalid
+    assert ns.Merchant.Quote(502) is None
+    ns.db.merchantQuotes[502].at = lua.eval("time()") - 15 * 86400         # older than 14 days
+    assert ns.Merchant.Quote(502) is None
 
 
 def test_direct_flips_and_crafts_never_count_the_same_listing_twice():
@@ -2504,7 +2509,7 @@ InCombatLockdown = function() return COMBAT end
     assert g.SEARCHED is None and "Not in combat." in printed(lua)[-1]
     lua.execute("COMBAT = false")
     ns.Crafts.Search(stew)
-    assert list(g.SEARCHED.values()) == [ns.Prices.Item(502)[0]]           # every reagent without a quote
+    assert sorted(g.SEARCHED.values()) == sorted([ns.Prices.Item(501)[0], ns.Prices.Item(502)[0]])  # every candidate
     lua.execute("GetProfessions = function() return 1 end "
                 "GetProfessionInfo = function() return 'Mining', 0, 0, 0, 0, 0, 186 end")
     g.STUB.FireEvent("SKILL_LINES_CHANGED")                                 # Cooking (185) is no longer known
@@ -2526,6 +2531,116 @@ def test_overview_sends_a_craft_only_plan_to_professions():
     lua, ns = new_client()
     step = ns.Cycle.Next(lua.eval("{ now = 100, lastScan = 90, plan = { qty = 0, crafts = 3, cost = 500, profit = 900 } }"))
     assert (step.step, step.view) == ("craft", "Professions")
+
+
+def shared_client(full="true"):
+    lua, ns = ui_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH
+                + "C_AuctionHouse.HasFullCommoditySearchResults = function() return %s end" % full)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # vendor flip on item 100
+    ns.Crafts.Plans = lua.eval("""function() return { { key = "craft:9", kind = "craft", sure = true,
+        reagents = { { itemID = 100, qty = 3 } }, revenue = 2000, minProfit = 1, maxCrafts = 200 } } end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    return lua, ns, g
+
+
+def test_plan_shares_one_complete_snapshot_between_a_deal_and_a_craft():
+    lua, ns, g = shared_client()
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
+    craft, vendor = alloc["craft:9"], alloc["vendor:100"]
+    units = craft.buys[100].units + (vendor.qty if vendor else 0)
+    book = [90] * 6 + [140] * 5 + [200] * 99                              # own units already excluded
+    assert tot.cost == sum(book[:units]) and units <= len(book)            # each unit bought once, cheapest first
+
+
+def test_plan_never_builds_a_craft_on_a_partial_snapshot():
+    lua, ns, g = shared_client("false")
+    alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
+    assert alloc["craft:9"] is None                                       # incomplete list: no shared book
+    assert ns.Depth.Book(100) is None
+
+
+def test_depth_rereads_a_changed_list_and_ignores_own_only_rows():
+    lua, ns, g = shared_client()
+    first = ns.Flips.found["vendor:100"].depth.qty
+    lua.execute("""C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+      return ({ { unitPrice = 90, quantity = 4, numOwnerItems = 4 }, { unitPrice = 140, quantity = 9, numOwnerItems = 0 },
+                { unitPrice = 200, quantity = 99, numOwnerItems = 0 } })[i] end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)              # same rows, first price, own: new qty
+    d = ns.Flips.found["vendor:100"].depth
+    assert d.qty != first and all(l.quantity > 0 for l in d.listings.values())
+    assert [l.unitPrice for l in ns.Depth.Book(100).values()][0] == 140    # the own-only row is not supply
+
+
+def test_a_purchase_always_redraws_even_without_deal_depth():
+    lua, ns = ui_client()
+    ns.Depth.snap[5] = lua.eval("{ listings = {}, at = time(), complete = true }")
+    lua.globals().STUB.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    assert ns.Depth.Book(5) is None and any("purchase made" in l for l in log_lines(ns))
+
+
+def test_recipe_reads_are_all_or_nothing():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    before = list(ns.db.recipes["Player-1-ME"][185].ids.values())
+    lua.execute("REAL_INFO = C_TradeSkillUI.GetRecipeInfo C_TradeSkillUI.GetRecipeInfo = function(id) "
+                "if id == 2 then error('busy') end return REAL_INFO(id) end")
+    g.STUB.FireEvent("TRADE_SKILL_LIST_UPDATE")                             # one read failed: list kept
+    assert list(ns.db.recipes["Player-1-ME"][185].ids.values()) == before
+    lua.execute("C_TradeSkillUI.GetRecipeInfo = REAL_INFO")
+    lua.execute("""C_TradeSkillUI.GetRecipeSchematic = function(id)
+      local slot = { quantityRequired = 1, reagents = { { itemID = 501 } } }
+      if id == 1 then return { outputItemID = 100, quantityMin = 1, reagentSlotSchematics = { [1] = slot, [3] = slot } } end
+      if id == 2 then return { outputItemID = 100, quantityMin = 1, reagentSlotSchematics = { slot,
+          { quantityRequired = 1, reagents = { { itemID = 'x' } } } } } end
+      return { outputItemID = 100, quantityMin = 1, reagentSlotSchematics = { 'bad' } } end""")
+    g.STUB.FireEvent("NEW_RECIPE_LEARNED")                                  # schematics are read again
+    assert ns.Crafts.Recipe(1)[1] == "reagent list unreadable"              # a hole: a slot would be skipped
+    assert ns.Crafts.Recipe(2)[1] == "reagent unknown"
+    assert ns.Crafts.Recipe(3)[1] == "reagent list unreadable"
+    lua.execute("GetProfessions = function() return 1, 2 end "
+                "GetProfessionInfo = function(i) if i == 2 then error('x') end return 'Mining', 0, 0, 0, 0, 0, 186 end")
+    g.STUB.FireEvent("SKILL_LINES_CHANGED")                                 # one unreadable: nothing forgotten
+    assert ns.db.recipes["Player-1-ME"][185] is not None
+
+
+def test_craft_search_failure_and_old_recipe_lists():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + "Auctionator.API.v1.MultiSearchExact = function() error('nope') end")
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.Handoff.ahOpen = True
+    stew = ns.Crafts.Rows()[0][1]
+    ns.Crafts.Search(stew)
+    assert "failed" in printed(lua)[-1]
+    ns.db.recipes["Player-1-ME"][185].at = lua.eval("time()") - 8 * 86400     # read 8 days ago
+    ns.Crafts.dirty = True
+    assert "craft:1" not in craft_keys(ns)                                  # reopen the profession to plan
+
+
+def test_allocator_stays_fast_on_a_large_market():
+    import time as _t
+    lua, D = deals_rt()
+    lua.execute("""
+BOOKS, PLANS = {}, {}
+for id = 1, 150 do
+  local list = {}
+  for i = 1, 40 do list[i] = { unitPrice = 100 + i * 3, quantity = 20 } end
+  BOOKS[id] = list
+  PLANS[#PLANS + 1] = { key = "vendor:" .. id, kind = id % 2 == 0 and "vendor" or "relist", itemID = id,
+    maxUnit = 200, netSell = 220 }
+end
+for r = 1, 60 do
+  PLANS[#PLANS + 1] = { key = "craft:" .. r, kind = "craft", sure = true, revenue = 2500, minProfit = 1,
+    maxCrafts = 200, reagents = { { itemID = r, qty = 3 }, { itemID = r + 60, qty = 2 } } }
+end""")
+    t0 = _t.perf_counter()
+    alloc, tot = D.Allocate(lua.globals().PLANS, 10 ** 9, 0, 100, lua.globals().BOOKS)
+    took = _t.perf_counter() - t0
+    assert tot.qty > 0 and took < 1.0, took                                  # 150 items x 40 listings + 60 crafts
 
 
 def test_craft_ah_outcome_is_an_estimate_shown_never_funded():

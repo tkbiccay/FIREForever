@@ -32,7 +32,8 @@ Each item ships as one small PR with tests, a verify.md check and a CHANGELOG en
 Open in stage 1:
 1. Independent review of #58 and #59; in-game checks 15-18, 20, 22-25 (16 first).
 2. Crafting in the ledger: reagents consumed and the output's cost basis, so craft profit is realised profit.
-3. [v] Merchant stock limits and pack sizes in reagent sourcing (0.24.0: verified quotes from your visits, one shared supply; check 25).
+3. [v] Executable crafting from AH supply, one shared supply (0.24.0); merchant quotes are leads. [ ] Merchant
+   packs and stock as funded supply once the merchant API is verified in game (check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
 5. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
@@ -50,7 +51,7 @@ C = client API, L = our ledger.
 |---|---|---|---|
 | AH -> vendor | sure | A, C | [x] |
 | Craft -> vendor | sure | A, C | [v] |
-| Merchant -> vendor reagents for crafts | sure | A, C | [v] |
+| Merchant -> vendor reagents for crafts | sure once merchant packs are verified | A, C | [v] leads only |
 | Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [ ] next, cheap |
 | Junk and bag value: vendor what no plan needs | sure | C | [v] Sell tab |
 | Repeatable turn-ins and quest money per minute | sure (money), time measured | F (`qrw`, `qwk`), C | [ ] |

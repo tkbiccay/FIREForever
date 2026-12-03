@@ -4,23 +4,30 @@
 
 ## 0.24.0 - 2026-12-03
 
-Professions fixes from the independent review of #59 (merged with changes required). Executable vendor-backed
-crafting first.
-- One allocator, one supply: direct flips (vendor and relist) and crafts draw on the same per-item listings, so
-  no unit is counted twice. Deterministic greedy: each step is one listing or one whole craft, vendor-backed
-  first, then return per copper; a step is taken only if gold and supply cover all of it (never a partial craft).
-- A craft is funded only with executable supply for every reagent: fresh complete AH listings, or a merchant quote
-  from your own visit (price per pack spread over its units, rounded up; limited stock as seen). Auctionator's
-  cached merchant price stays an estimate ("merchant price est., visit to confirm") and is never funded.
-  Replaces 0.22.1's stock-only record.
-- Professions tooltip shows the plan's purchases (units and cost per reagent); the Plan column counts crafts;
-  Overview's next step for a craft-only plan opens Professions ("Buy reagents for N crafts").
-- Reagent search uses the Buy click's guarded search (AH open, not in combat, scan superseded) and reports
-  failure; every reagent without a verified quote is searched.
-- Recipes: an unknown reagent slot (neither basic nor marked optional) fails closed; an empty learned list is
-  remembered; professions the character no longer knows are forgotten (GetProfessions, unverified: check 25).
-- AH estimate: the 5% cut on the whole sale of the craft's output; none for gear (priced per variant), bind on
-  pickup or uncached output. Still an estimate, deposit excluded, never funded.
+Professions fixes from the independent reviews of #59 and #63. Executable vendor-backed crafting from AH supply.
+- One allocator, one supply: each item's latest fresh, complete listings form one book that its direct deals
+  (vendor and relist) and every craft using it draw from, so no unit is counted twice. Deterministic greedy:
+  vendor-backed first, then return per copper; a step is taken only if gold and supply cover all of it (never
+  a partial craft). Crafts are taken in batches of equal marginal cost; steps are cached per plan and recomputed
+  only when a book they use changes (a 150-item, 60-craft market plans in about 0.3 s in the test harness).
+- A craft is funded only when every reagent has fresh, complete AH listings and the recipe list was read within
+  7 days. Merchant prices are leads, never funded: quotes recorded on your visits (pack price and size, stock,
+  merchant, age; refreshed on every merchant update; unknown or impossible fields make no quote; stale or future
+  quotes are ignored) and Auctionator's cached merchant price ("merchant price est., visit to confirm").
+- One canonical snapshot per item (Depth.Book) from every listing read; a direct deal with only partly known
+  listings keeps its own lots and never feeds a craft. Rows of only your own units are not supply. A re-read with
+  changed quantities, own-auction knowledge or unreadable rows replaces the old one. A purchase clears all
+  listings and always redraws.
+- Professions: the Vendor column shows the plan's margin when planned, otherwise the cached estimate marked
+  "est."; the tooltip shows the plan's AH purchases per reagent, total spend and profit, and merchant leads with
+  pack, stock, merchant and age. Overview shows units (Buy) and crafts (Professions) with their own totals and
+  routes a craft-only plan to Professions.
+- Reagent search uses the Buy click's guarded search and covers every candidate reagent, merchant ones too.
+- Recipes: a recipe list read with any failure is not stored; schematics are read again on recipe and skill
+  changes; holes or malformed entries in the reagent lists fail closed; a missing reagent type counts as basic
+  (as KorwinEconomy reads Forever); unlearned professions are forgotten only when every profession reads cleanly.
+- AH estimate: the cut on the whole sale of the craft's output; none for gear, bind on pickup, unknown binding
+  or uncached output. Still an estimate, deposit excluded, never funded.
 
 ## 0.23.0 - 2026-12-02
 

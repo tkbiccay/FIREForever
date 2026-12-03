@@ -304,41 +304,58 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
         end
     end
     local function sure(p) return p.sure or p.kind == "vendor" end
-    -- The next step a plan can take now: { units, cost, gain } or nil.
-    local function nextStep(p)
-        local a = out[p.key] or { qty = 0, cost = 0, profit = 0 }
-        if p.kind == "craft" then
-            if p.maxCrafts and a.qty >= p.maxCrafts then return nil end
-            local cost = 0
-            for _, r in ipairs(p.reagents) do
-                local c = fromBook(book(r.itemID), r.qty, false)
-                if not c then return nil end
-                cost = cost + c
-            end
-            if cost > left or p.revenue - cost < (p.minProfit or 1) then return nil end
-            return { units = 1, cost = cost, gain = p.revenue - cost }
-        end
-        local list = book(p.bookKey or p.itemID)
-        local l = list[1]
-        if not l or l.unitPrice >= p.netSell or (p.maxUnit and l.unitPrice > p.maxUnit) then return nil end
-        local budget = left
-        if p.kind == "relist" then budget = math.min(budget, cap - a.cost - (p.held or 0)) end
-        local q = math.min(l.quantity, math.floor(budget / l.unitPrice))
-        if p.maxQty then q = math.min(q, p.maxQty - (p.heldUnits or 0) - a.qty) end
-        if q <= 0 then return nil end
-        return { units = q, cost = q * l.unitPrice, gain = q * (p.netSell - l.unitPrice) }
+    -- A plan's next step at current supply, before gold: { units, unit (cost each), gain each, limit } or false.
+    -- Crafts come in batches of equal marginal cost (crafts that fit in every reagent's cheapest listing).
+    local users = {} -- itemID or book key -> plans drawing on it
+    local function use(id, p)
+        users[id] = users[id] or {}
+        users[id][#users[id] + 1] = p
     end
+    for _, p in ipairs(plans) do
+        if p.kind == "craft" then
+            for _, r in ipairs(p.reagents) do use(r.itemID, p) end
+        else
+            use(p.bookKey or p.itemID, p)
+        end
+    end
+    local function compute(p)
+        local a = out[p.key] or { qty = 0, cost = 0 }
+        if p.kind == "craft" then
+            local room = (p.maxCrafts or math.huge) - a.qty
+            if room <= 0 then return false end
+            local cost, batch = 0, room
+            for _, r in ipairs(p.reagents) do
+                local list = book(r.itemID)
+                local c = fromBook(list, r.qty, false)
+                if not c then return false end
+                cost = cost + c
+                batch = math.min(batch, list[1].quantity >= r.qty and math.floor(list[1].quantity / r.qty) or 1)
+            end
+            if p.revenue - cost < (p.minProfit or 1) then return false end
+            return { units = math.max(batch, 1), unit = cost, gain = p.revenue - cost }
+        end
+        local l = book(p.bookKey or p.itemID)[1]
+        if not l or l.unitPrice >= p.netSell or (p.maxUnit and l.unitPrice > p.maxUnit) then return false end
+        local q = l.quantity
+        if p.maxQty then q = math.min(q, p.maxQty - (p.heldUnits or 0) - a.qty) end
+        if p.kind == "relist" then q = math.min(q, math.floor((cap - a.cost - (p.held or 0)) / l.unitPrice)) end
+        if q <= 0 then return false end
+        return { units = q, unit = l.unitPrice, gain = p.netSell - l.unitPrice }
+    end
+    local steps = {}
     local function better(p, x, q, y)
         if sure(p) ~= sure(q) then return sure(p) end
-        local m, n = x.gain * y.cost, y.gain * x.cost -- x.gain/x.cost vs y.gain/y.cost, exact
+        local m, n = x.gain * y.unit, y.gain * x.unit -- x.gain/x.unit vs y.gain/y.unit, exact
         if m ~= n then return m > n end
         return p.key < q.key
     end
     for _ = 1, 100000 do
-        local bestP, bestS
+        local bestP, bestS, bestN
         for _, p in ipairs(plans) do
-            local st = nextStep(p)
-            if st and (not bestP or better(p, st, bestP, bestS)) then bestP, bestS = p, st end
+            if steps[p] == nil then steps[p] = compute(p) end
+            local st = steps[p]
+            local n = st and math.min(st.units, math.floor(left / st.unit)) or 0 -- what gold buys of it now
+            if n > 0 and (not bestP or better(p, st, bestP, bestS)) then bestP, bestS, bestN = p, st, n end
         end
         if not bestP then break end
         local a = out[bestP.key] or { qty = 0, cost = 0, profit = 0, buys = {} }
@@ -348,15 +365,26 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books)
             b.units, b.cost = b.units + units, b.cost + cost
             a.buys[id] = b
         end
+        local touched = {}
         if bestP.kind == "craft" then
-            for _, r in ipairs(bestP.reagents) do took(r.itemID, r.qty, fromBook(book(r.itemID), r.qty, true)) end
+            for _, r in ipairs(bestP.reagents) do
+                took(r.itemID, r.qty * bestN, fromBook(book(r.itemID), r.qty * bestN, true))
+                touched[#touched + 1] = r.itemID
+            end
         else
-            fromBook(book(bestP.bookKey or bestP.itemID), bestS.units, true)
-            took(bestP.itemID or bestP.key, bestS.units, bestS.cost)
+            local id = bestP.bookKey or bestP.itemID
+            fromBook(book(id), bestN, true)
+            took(bestP.itemID or bestP.key, bestN, bestN * bestS.unit)
+            touched[1] = id
         end
-        a.qty, a.cost, a.profit = a.qty + bestS.units, a.cost + bestS.cost, a.profit + bestS.gain
-        left = left - bestS.cost
-        tot.qty, tot.cost, tot.profit = tot.qty + bestS.units, tot.cost + bestS.cost, tot.profit + bestS.gain
+        local cost, gain = bestN * bestS.unit, bestN * bestS.gain
+        a.qty, a.cost, a.profit = a.qty + bestN, a.cost + cost, a.profit + gain
+        left = left - cost
+        tot.qty, tot.cost, tot.profit = tot.qty + bestN, tot.cost + cost, tot.profit + gain
+        steps[bestP] = nil
+        for _, id in ipairs(touched) do
+            for _, p in ipairs(users[id] or {}) do steps[p] = nil end
+        end
     end
     tot.left = left
     return out, tot

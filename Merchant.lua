@@ -43,31 +43,35 @@ local function slotInfo(i)
     return nil
 end
 
--- Merchant quotes seen on the player's own visits: ns.db.merchantQuotes[itemID] = { price, pack, units, at }.
--- price is what one purchase costs (gold only; extended costs are not quotes), pack how many it gives, units the
--- limited stock seen (nil: unlimited). Only these verified quotes can fund a craft; Auctionator's cached
--- merchant price stays an estimate. Stock refills over time: the last count seen is the conservative figure.
+-- Merchant quotes seen on the player's own visits: ns.db.merchantQuotes[itemID] = { price, pack, units, at, where }.
+-- price buys one pack of `pack` items, for gold only; units = the limited stock seen (nil: unlimited). Only
+-- explicit, valid values make a quote (unknown pack, stock, purchasability or extended cost: none). A quote is a
+-- lead, never funded: stock changes and packs are bought whole, so the player confirms at the merchant.
+-- Refreshed on every merchant update while the window is open.
 Merchant.QUOTE_DAYS = 14
-function Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended)
+local function wholeN(n) return type(n) == "number" and n == math.floor(n) and n > -2 ^ 31 and n < 2 ^ 31 end
+function Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended, where)
     if not ns.db then return end
     ns.db.merchantQuotes = type(ns.db.merchantQuotes) == "table" and ns.db.merchantQuotes or {}
-    local pack = tonumber(quantity) or 1
-    if extended or purchasable == false or type(price) ~= "number" or price <= 0 or price ~= math.floor(price)
-        or pack < 1 or pack ~= math.floor(pack) or available == 0 then
+    local valid = wholeN(price) and price > 0 and wholeN(quantity) and quantity >= 1 and wholeN(available)
+        and (available == -1 or available > 0) and purchasable == true and extended == false
+    if not valid then
         ns.db.merchantQuotes[itemID] = nil
         return
     end
-    local units = type(available) == "number" and available > 0 and available * pack or nil
-    ns.db.merchantQuotes[itemID] = { price = price, pack = pack, units = units, at = time and time() or 0 }
+    ns.db.merchantQuotes[itemID] = { price = price, pack = quantity, units = available > 0 and available * quantity
+        or nil, at = time and time() or 0, where = type(where) == "string" and where or nil }
 end
 
--- A verified quote: unit price (a whole pack's price spread over its units, rounded up: never cheaper than
--- real), units available (nil: unlimited) and the pack size; nil when not seen within QUOTE_DAYS.
+-- A merchant lead: pack price, pack size, units seen (nil: unlimited), seconds since seen, merchant; nil when
+-- not seen within QUOTE_DAYS, from the future, or malformed.
 function Merchant.Quote(itemID)
     local q = ns.db and type(ns.db.merchantQuotes) == "table" and ns.db.merchantQuotes[itemID]
-    if type(q) ~= "table" or type(q.price) ~= "number" or type(q.pack) ~= "number" or q.pack < 1 then return nil end
-    if (time and time() or 0) - (tonumber(q.at) or 0) > Merchant.QUOTE_DAYS * 86400 then return nil end
-    return math.ceil(q.price / q.pack), q.units, q.pack
+    if type(q) ~= "table" or not wholeN(q.price) or q.price <= 0 or not wholeN(q.pack) or q.pack < 1 then return nil end
+    if q.units ~= nil and not (wholeN(q.units) and q.units > 0) then return nil end
+    local age = (time and time() or 0) - (tonumber(q.at) or -1)
+    if not wholeN(q.at) or age < 0 or age > Merchant.QUOTE_DAYS * 86400 then return nil end
+    return q.price, q.pack, q.units, age, q.where
 end
 
 function Merchant.Scan()
@@ -94,7 +98,7 @@ function Merchant.Scan()
         local price, quantity, available, purchasable, extended = slotInfo(i)
         local okID, itemID = pcall(GetMerchantItemID, i)
         if okID and type(itemID) == "number" then
-            Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended)
+            Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended, who)
         end
         if okID and type(itemID) == "number" and type(price) == "number" and price > 0
             and not extended and purchasable ~= false and available ~= 0 then
@@ -119,6 +123,21 @@ function Merchant.Scan()
 end
 
 ns.RegisterEvent("MERCHANT_SHOW", Merchant.Scan)
+-- Stock and prices change while the window is open (purchases, restocks): the quotes follow, deals are left alone.
+function Merchant.RefreshQuotes()
+    if not (fn("GetMerchantNumItems") and fn("GetMerchantItemID")) then return end
+    local okName, who = pcall(UnitName, "npc")
+    local okN, n = pcall(GetMerchantNumItems)
+    for i = 1, (okN and tonumber(n) or 0) do
+        local okID, itemID = pcall(GetMerchantItemID, i)
+        if okID and type(itemID) == "number" then
+            local price, quantity, available, purchasable, extended = slotInfo(i)
+            Merchant.NoteQuote(itemID, price, quantity, available, purchasable, extended, okName and who or nil)
+        end
+    end
+    if ns.Crafts then ns.Crafts.dirty = true end
+end
+ns.RegisterEvent("MERCHANT_UPDATE", Merchant.RefreshQuotes)
 
 -- Vendor sales of stock you bought on the AH (vendor flips) go into the ledger, so realised profit and
 -- held stock stay right. While a merchant is open, each bag, money or buyback-list change is compared with

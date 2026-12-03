@@ -47,13 +47,16 @@ function Cycle.Next(s)
     end
     if (plan.qty or 0) > 0 then
         return { step = "buy", view = "Buy", title = string.format("Buy %d items", plan.qty),
-            detail = string.format("Spend %s for +%s est. profit. Follow the Buy tab plan.",
-                ns.Money.Format(plan.cost), ns.Money.Format(plan.profit)) }
+            detail = string.format("Spend %s for +%s est. profit. Follow the Buy tab plan.%s",
+                ns.Money.Format(plan.cost - (plan.craftCost or 0)),
+                ns.Money.Format(plan.profit - (plan.craftProfit or 0)),
+                (plan.crafts or 0) > 0 and string.format(" Then %d crafts in Professions.", plan.crafts) or "") }
     end
     if (plan.crafts or 0) > 0 then
+        local cost, profit = plan.craftCost or plan.cost, plan.craftProfit or plan.profit
         return { step = "craft", view = "Professions", title = string.format("Buy reagents for %d crafts", plan.crafts),
-            detail = string.format("Spend %s for +%s est. Follow the Professions plan, craft, then vendor.",
-                ns.Money.Format(plan.cost), ns.Money.Format(plan.profit)) }
+            detail = string.format("Spend %s for +%s. Follow the Professions plan, craft, then vendor.",
+                ns.Money.Format(cost), ns.Money.Format(profit)) }
     end
     if (s.deals or 0) > 0 then
         return { step = "depth", view = "Buy", title = string.format("Check %d deals", s.deals),
