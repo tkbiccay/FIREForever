@@ -213,7 +213,8 @@ function Crafts.Analyze(id, today, owner, catalogRecipe)
             reagents[#reagents + 1] = r
         end
     end
-    local out = { recipeID = id, name = rec.name or ns.Prices.Item(rec.outputID), outputID = rec.outputID, qty = rec.qty, reagents = reagents,
+    local out = { recipeID = id, name = rec.name or ns.Prices.Item(rec.outputID),
+        outputID = rec.outputID, qty = rec.qty, reagents = reagents,
         candidates = candidates, live = rec.live }
     local sell = ns.Prices.Vendor(rec.outputID)
     if sell then
