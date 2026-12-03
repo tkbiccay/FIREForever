@@ -36,8 +36,8 @@ Open in stage 1:
    packs and stock as funded supply once the merchant API is verified in game (check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
-5. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
-   active minute.
+5. [v] Measure the player's time: active minutes per cycle step (trading windows open, 30-minute cap per
+   span), shown as gold per hour in Profit and the Overview (check 31).
 
 ## Stage 2: the opportunity model (after stage 1)
 
