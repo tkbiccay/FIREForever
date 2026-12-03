@@ -29,5 +29,6 @@ AtrDB.lua
 Crafts.lua
 Quests.lua
 Owned.lua
+Effort.lua
 UI.lua
 UIViews.lua

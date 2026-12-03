@@ -4354,6 +4354,60 @@ def test_relist_quantity_follows_sales_not_listings():
     assert ns.Depth.Plan(rows, 10000000)[1].qty == 0
 
 
+def test_effort_union_midnight_caps_and_complete_rate_coverage():
+    lua, ns = new_client()
+    g = lua.globals()
+    E, db = ns.Effort, lua.eval("{}")
+    E.Add(db, 100, "ah", 600)
+    E.Add(db, 100, "ah", 7200)
+    E.Add(db, 101, "mail", 120.4)
+    E.Add(db, 100, "vendor", float("nan"))
+    total, by, valid = E.Total(db, None, None)
+    assert (total, by.ah, by.mail, valid) == (2520, 2400, 120, True)
+    E.AddSpan(db, 102 * 86400 - 30, 102 * 86400 + 30, "craft")
+    assert E.Total(db, 101, 101)[0] == 150
+    assert E.Total(db, 102, 102)[0] == 30
+    E.Add(db, 200, "craft", 60)
+    assert db.effortV2[100] is None
+    assert E.PerHour(10000, 1800) == 20000 and E.PerHour(10000, 300) is None
+    assert E.PerHour(10000, float("nan")) is None
+    db.effortV2[200].craft = float("inf")
+    assert E.Total(db, 200, 200)[2] is False
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute("""
+CLOCK = 1000
+EPOCH = 200 * 86400 - 300 - CLOCK
+GetTime = function() return CLOCK end
+time = function() return EPOCH + CLOCK end
+""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    lua.execute("CLOCK = CLOCK + 200")
+    g.STUB.FireEvent("MAIL_SHOW")
+    lua.execute("CLOCK = CLOCK + 400")
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    lua.execute("CLOCK = CLOCK + 300")
+    g.STUB.FireEvent("PLAYER_LOGOUT")
+    assert E.Total(ns.db, 199, 199)[0] == 300
+    assert E.Total(ns.db, 200, 200)[0] == 600
+    total, by, valid = E.Total(ns.db, None, None)
+    assert (total, by.ah, by.mail, valid) == (900, 600, 300, True)
+    assert E.Rate(ns.db, 7, 201) is None
+    assert E.Rate(ns.db, 0, 201) is None
+
+
+def test_profit_tab_shows_window_time_not_active_time():
+    lua, ns = ui_client()
+    g = lua.globals()
+    ns.Effort.Add(ns.db, ns.Flips.Today(), "ah", 1500)
+    ns.Effort.Add(ns.db, ns.Flips.Today(), "mail", 300)
+    ns.UI.Show("Reports")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    line = [t for t in texts if t.startswith("Window time")]
+    assert line and "30m (AH 25m, mail 5m, vendor 0m, craft 0m)" in line[0]
+    assert "rate pending full-day coverage" in line[0]
+    assert g.FIREForeverFrame.heading._text == "Profit"
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

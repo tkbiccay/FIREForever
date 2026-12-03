@@ -145,3 +145,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 
 | ForeverDB.net's market data (addon `Data/Market.lua`, from foreverdb.net/api/ah/prices) gives per region and house (`normal|A`, `normal|H`, `normal|N`...) the market price, lowest price, units sold per day and units listed for about 2,500 items each; the owner's Auctionator data is EU `PvE Horde`. SalesData.lua and the relist gate rely on these. | [web] ForeverDB.net 0.81.1 data, 2026-12-02 | 2026-12-03 | 28 |
 | `UnitFactionGroup("player")` returns "Alliance" or "Horde". | Unverified | 2026-12-03 | 28 |
+
+| `GetTime()` and `time()` supply monotonic and epoch seconds; trading windows emit SHOW/CLOSED events. | Unverified | 2026-12-03 | 31 |

@@ -481,3 +481,7 @@ Open your faction AH. Check `/dump UnitFactionGroup("player"), Auctionator.State
 ## 29. Labels read clearly
 
 Open every tab; check wording, column clipping and overlaps. Vendor plans read `N for +X`; market rows are estimate only, not purchase instructions. Reports label AH-invoice amounts as estimated cost basis.
+
+## 31. Window time proxy
+
+Open and close AH/mail/vendor/crafting windows, including overlap. Profit must count overlapping seconds once and cap each window at 30 minutes. Check logout/reload. Rate appears only for fully tracked completed UTC-day periods, not all-time or incomplete data; this is window time, not active play.
