@@ -5,6 +5,12 @@
 - Quest rewards: when a quest offers a choice, chat names the reward a vendor pays most for (sure) and, only when
   better, a tradable reward worth more on the AH after the cut (estimate: fresh price, liquid market). Never picks
   for you (check 27).
+
+- Market feed (`tools/market.py`, `.github/workflows/market.yml`): hourly snapshots of your Forever auction houses
+  from Blizzard's Game Data API; once a day a pull request refreshes `SalesData.lua` with units sold per day
+  estimated for your own houses (auctions that vanished and could not have expired), after 72 observed hours.
+  Needs the repository secrets `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (check 30). Raw data stays in
+  the Actions cache (21 days, inside Blizzard's 30-day limit), never in the repository.
 - Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
   (check 26); Goonberg Data noted as an offline replay source.
 
