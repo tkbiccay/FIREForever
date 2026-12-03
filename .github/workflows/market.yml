@@ -1,0 +1,81 @@
+name: market
+
+# Market feed (tools/market.py): every hour a snapshot of your Forever auction houses from Blizzard's Game Data
+# API; once a day SalesData.lua (units sold per day per item) is rebuilt and proposed as a pull request.
+# Does nothing until the repository secrets BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET exist
+# (free client: https://develop.battle.net/access/clients). Optional variables: MARKET_REGION (eu),
+# MARKET_RULESET (Normal).
+# Blizzard allows its API data to be kept for 30 days: raw snapshots live only in the Actions cache (21 days
+# of daily totals plus the latest listings), never in the repository; only per-item averages are published.
+on:
+  schedule:
+    - cron: "23 * * * *"   # GitHub may skip scheduled runs; a missed hour only shortens the observed time
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Rebuild SalesData.lua now
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: market
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      MARKET_REGION: ${{ vars.MARKET_REGION || 'eu' }}
+      MARKET_RULESET: ${{ vars.MARKET_RULESET || 'Normal' }}
+      STATE: market-state.json.gz
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Skip without API keys
+        id: keys
+        run: |
+          if [ -z "$BLIZZARD_CLIENT_ID" ] || [ -z "$BLIZZARD_CLIENT_SECRET" ]; then
+            echo "No Blizzard API secrets: nothing to do."; echo "on=false" >> "$GITHUB_OUTPUT"
+          else echo "on=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.keys.outputs.on == 'true'
+        uses: actions/checkout@v7
+      - if: steps.keys.outputs.on == 'true'
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.STATE }}
+          key: market-state-${{ github.run_id }}
+          restore-keys: market-state-
+      - if: steps.keys.outputs.on == 'true'
+        run: python3 tools/market.py snapshot "$STATE"
+      - if: steps.keys.outputs.on == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.STATE }}
+          key: market-state-${{ github.run_id }}
+      - name: Drop the previous state copy
+        if: steps.keys.outputs.on == 'true' && steps.restore.outputs.cache-matched-key != ''
+        run: gh cache delete "${{ steps.restore.outputs.cache-matched-key }}" -R "$GITHUB_REPOSITORY" || true
+      - name: Daily SalesData.lua pull request
+        if: steps.keys.outputs.on == 'true'
+        run: |
+          hour=$(date -u +%H)
+          if [ "${{ inputs.build }}" != "true" ] && [ "$hour" != "05" ]; then echo "not build hour"; exit 0; fi
+          python3 tools/market.py build "$STATE"
+          if git diff --quiet -- SalesData.lua; then echo "SalesData.lua unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B data/sales
+          git add SalesData.lua
+          git commit -m "Data: sales per day from Blizzard's AH data ($(date -u +%F))"
+          git push -f origin data/sales
+          gh pr view data/sales >/dev/null 2>&1 || gh pr create --head data/sales --base main \
+            --title "Data: sales per day (Blizzard AH)" \
+            --body "Daily refresh of SalesData.lua by the market workflow (tools/market.py). Data only."

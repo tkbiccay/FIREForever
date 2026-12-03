@@ -37,10 +37,11 @@ end
 Depth.REPEAT_SECONDS = 2
 local lastApply = {}
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
-    local units = 0
-    for _, l in ipairs(listings) do units = units + l.quantity end
-    local sig = table.concat({ #listings, listings[1] and listings[1].unitPrice or 0, units, own, tostring(full),
-        tostring(ownUnknown), unreadable or 0 }, ":")
+    local parts = { source, tostring(full), tostring(ownUnknown), own, unreadable or 0 }
+    for _, l in ipairs(listings) do
+        parts[#parts + 1] = l.unitPrice .. ":" .. l.quantity
+    end
+    local sig = table.concat(parts, "|")
     local now = type(rawget(_G, "GetTime")) == "function" and GetTime() or (time and time() or 0)
     local prev = lastApply[itemID]
     if prev and prev.sig == sig and now - prev.at < Depth.REPEAT_SECONDS then return end
@@ -120,18 +121,39 @@ end
 -- The latest commodity listings read per item, whatever the reason for the read: one canonical snapshot that
 -- every strategy (direct deals, crafts) uses. complete = the whole list, every row readable, own auctions known.
 Depth.snap = {}
-local function remember(itemID, listings, full, ownUnknown, bad)
+local function remember(itemID, listings, full, own, ownUnknown, bad, source, key)
     local list = {}
     for _, l in ipairs(listings) do list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity } end
     table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
-    Depth.snap[itemID] = { listings = list, at = time and time() or 0,
+    Depth.snap[itemID] = { listings = list, at = time and time() or 0, source = source,
+        own = own, ownUnknown = ownUnknown, bad = bad or 0,
+        itemLevel = key and (key.itemLevel or 0), itemSuffix = key and (key.itemSuffix or 0),
+        pet = key and (key.battlePetSpeciesID or 0),
         complete = full and (bad or 0) == 0 and not ownUnknown and true or false }
 end
 
 -- An item's fresh, complete listings (cheapest first), or nil: the only supply plans may share.
-function Depth.Book(itemID)
+local function freshSnapshot(itemID)
     local s = Depth.snap[itemID]
-    if s and s.complete and (time and time() or 0) - s.at <= Depth.FRESH_SECONDS then return s.listings end
+    local age = s and (time and time() or 0) - s.at
+    if age and age >= 0 and age <= Depth.FRESH_SECONDS then return s end
+end
+
+function Depth.Book(itemID)
+    local s = freshSnapshot(itemID)
+    if s and s.source == "commodity" and s.complete then return s.listings end
+end
+
+-- Direct deals share the same observed supply. Partial commodities are advice only; single
+-- non-commodity listings can be used when readable, even when stacks elsewhere were skipped.
+local function directSnapshot(d)
+    local s = freshSnapshot(d.itemID)
+    if not s or s.ownUnknown or s.bad ~= 0 then return nil end
+    if s.source == "commodity" then return s.complete and s or nil end
+    local k = d.itemKey
+    if s.source == "item" and type(k) == "table" and k.itemID == d.itemID
+        and (k.itemLevel or 0) == s.itemLevel and (k.itemSuffix or 0) == s.itemSuffix
+        and (k.battlePetSpeciesID or 0) == s.pet then return s end
 end
 
 -- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
@@ -143,13 +165,13 @@ function Depth.OnCommodityResults(_, itemID)
     if not owned and not posting and not reagent and not hasDeal(itemID) then return end
     local listings, own, ownUnknown, full, bad = Depth.ReadCommodity(itemID)
     if not listings then return end
-    remember(itemID, listings, full, ownUnknown, bad)
-    if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full, bad) end
-    if posting then ns.Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad) end
-    if reagent then ns.Crafts.OnListings(itemID, listings, full, ownUnknown, bad) end
+    remember(itemID, listings, full, own, ownUnknown, bad, "commodity")
     if ns.Flips.found["vendor:" .. itemID] or ns.Flips.found["relist:" .. itemID] then
         apply(itemID, listings, full, own, ownUnknown, "commodity", bad)
     end
+    if owned then ns.Owned.OnListings(itemID, listings, ownUnknown, full, bad) end
+    if posting then ns.Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad) end
+    if reagent then ns.Crafts.OnListings(itemID, listings, full, ownUnknown, bad) end
 end
 
 -- Gear and other non-commodity items: only single-item listings are used (price per item is then the
@@ -197,13 +219,14 @@ function Depth.OnItemResults(_, itemKey)
         local okF, f = pcall(ah.HasFullItemSearchResults, itemKey)
         full = okF and f and true or false
     end
+    remember(itemID, listings, full, own, ownUnknown, bad, "item", itemKey)
     apply(itemID, listings, full, own, ownUnknown, multi > 0 and (multi .. " stacked listings skipped") or "item", bad)
 end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
-function Depth.OnPurchase()
+function Depth.Invalidate(reason)
+    if ns.Crafts and ns.Crafts.ClearShopping then ns.Crafts.ClearShopping(reason) end
     lastApply = {} -- the listings changed: the next read is processed even if it looks the same
-    if ns.Owned then ns.Owned.ClearMarket("purchase made") end
     Depth.snap = {}
     local n = 0
     for _, d in pairs(ns.Flips.found) do
@@ -212,37 +235,46 @@ function Depth.OnPurchase()
             n = n + 1
         end
     end
-    ns.Log("depth: purchase made, cleared live listings (%d deals)", n)
+    ns.Log("depth: %s, cleared live listings (%d deals)", reason, n)
     ns.Changed("buy") -- craft plans depend on the listings too, even with no deal depth
 end
 
-function Depth.Fresh(d)
-    return d.depth and time and (time() - d.depth.at) <= Depth.FRESH_SECONDS
+function Depth.OnPurchase()
+    if ns.Owned then ns.Owned.ClearMarket("purchase made") end
+    Depth.Invalidate("purchase made")
 end
 
--- One allocation for Buy, Vendor and Professions. Items with a fresh, complete snapshot (Depth.Book) form one
--- shared book that their direct deals (vendor and relist alike) and every craft using them draw from, so no
--- unit is counted twice. A direct deal whose listings are only partly known keeps its own lots (never shared:
--- no craft can be built on them). Crafts need complete books for every reagent (Crafts.Plans). AH supply only:
--- merchant quotes are leads, never funded.
+function Depth.Fresh(d)
+    local age = d.depth and time and time() - d.depth.at
+    return age and age >= 0 and age <= Depth.FRESH_SECONDS
+end
+
+-- One allocation for Buy, Vendor and Professions. Every direct deal uses the latest shared snapshot;
+-- incomplete commodity reads are advice only. Crafts require complete commodity books. Never create private
+-- competing copies of one item's supply. Merchant quotes remain leads, never funded.
+-- Until actual deposits and sale economics are verified (checks 22/26), market trades are advice only.
+-- This developer gate is not a user setting. Do not enable without a verified cost and reserve model.
+Depth.RELIST_FUNDING = false
+
 function Depth.Plan(rows, gold)
     local plans, books = {}, {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
-        -- Unknown own auctions: the count may include your own listings, so it is shown, not planned.
-        local readable = d and d.depth and not (d.depth.qty == 0 and (d.depth.unreadable or 0) > 0)
-        if d and Depth.Fresh(d) and not d.depth.ownUnknown and readable then
+        local s = d and directSnapshot(d)
+        local sold = d and d.kind == "relist" and ns.Prices.SoldPerDay(d.itemID)
+        if d and s and (d.kind == "vendor"
+            or (d.kind == "relist" and Depth.RELIST_FUNDING and sold and sold >= ns.Deals.MIN_SOLD)) then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
             local minProfit = ns.Flips.MinFor(d.kind)
-            local depth = ns.Deals.Depth(d.depth.listings, net, minProfit, Depth.MaxCap(d))
+            local depth = ns.Deals.Depth(s.listings, net, minProfit, Depth.MaxCap(d))
             -- Worth a click: tiny margins (1c vendor flips) enter the plan only if the whole deal reaches the
             -- silver minimum, so the plan never fills with thousands of units for a few silver.
             if depth.qty > 0 and depth.profit >= ns.Flips.MinProfit() then
                 -- Exposure already taken: tradeable copies in bags plus your own auctions, at resale value.
                 local held, units = 0, 0
                 if r.kind == "relist" then
-                    units = d.depth.own or 0
+                    units = s.own or 0
                     for _, e in ipairs(ns.Bags and ns.Bags.Get() or {}) do
                         if e.itemID == d.itemID and not e.bound then units = units + e.count end
                     end
@@ -250,40 +282,29 @@ function Depth.Plan(rows, gold)
                 end
                 local maxUnit = ns.Deals.MaxBuy(net, minProfit)
                 if Depth.MaxCap(d) then maxUnit = math.min(maxUnit, Depth.MaxCap(d)) end
-                -- Relist: what sells in a couple of days at a modest share of the house's sales (Deals.RelistCap).
-                local maxQty = r.kind == "relist" and (ns.Deals.RelistCap(d.sold, d.perDayLow) or 0) or nil
-                local p = { key = r.key, kind = r.kind, netSell = net, held = held, maxQty = maxQty, heldUnits = units }
-                local book = d.depth.source == "commodity" and Depth.Book(d.itemID)
-                if book then
-                    books[d.itemID] = book
-                    p.itemID, p.maxUnit = d.itemID, maxUnit
-                else
-                    p.lots = depth.lots
-                end
-                plans[#plans + 1] = p
+                local maxQty = r.kind == "relist" and (ns.Deals.RelistCap(sold, d.perDayLow) or 0) or nil
+                books[d.itemID] = s.listings
+                plans[#plans + 1] = { key = r.key, kind = r.kind, netSell = net, held = held, maxQty = maxQty,
+                    heldUnits = units, itemID = d.itemID, maxUnit = maxUnit }
             end
         end
     end
     if ns.Crafts then
         for _, p in ipairs(ns.Crafts.Plans()) do
-            for _, g in ipairs(p.reagents) do books[g.itemID] = books[g.itemID] or Depth.Book(g.itemID) end
-            plans[#plans + 1] = p
+            local complete = true
+            for _, g in ipairs(p.reagents) do
+                local book = Depth.Book(g.itemID)
+                if not book then complete = false else books[g.itemID] = book end
+            end
+            if complete then plans[#plans + 1] = p end
         end
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
-    local alloc, tot = ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
-    -- Relist profit is shown as expected value, not the target (Deals.Expected): every total reads from here.
-    for key, a in pairs(alloc) do
-        if key:match("^relist:") then
-            a.target = a.profit
-            a.profit = ns.Deals.Expected(a.profit)
-            tot.profit = tot.profit - a.target + a.profit
-        end
-    end
-    return alloc, tot
+    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)
 ns.RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED", Depth.OnItemResults)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Depth.Invalidate("auction house closed") end)
 ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", Depth.OnPurchase)
 ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", Depth.OnPurchase)

@@ -2,45 +2,37 @@
 
 ## Unreleased
 
-- Every recipe, and who makes it: Crafting now covers the whole recipe list of every profession someone on your
-  account has (`RecipeData.lua`, ForeverDB.net data), not only recipes already opened. A Who column names the
-  character to log into: green "You" or their name (knows it), amber "learn: Name" (has the skill; trainer or
-  recipe item named in the tooltip), grey "Name 150/225" (skill too low). Only known recipes are planned and
-  get a shopping list. Each character's professions are saved at login. Crafting rows older than a minute are
-  rebuilt in the background (4 ms per frame), so the window never stalls on the full list (check 35).
-- Shopping list: click a craft in Crafting with the AH open; once its reagents' listings load, chat lists what to
-  buy ("15 x Mageweave Cloth, pay at most 45s each (6g 75s)"), the total and who crafts it, and Auctionator's
-  shopping list "FIREForever" is filled with the exact names and quantities when its API allows (check 34).
-  `/fireforever list` prints it again.
-- Account-wide: an AH or bank alt sees everything. Crafting lists every character's remembered recipes (saved
-  when first read, so no profession is needed to price them), marked with the crafter ("Tailoring (Name)"; buy
-  here, mail the reagents). Disenchanting uses the account's best Enchanting skill and names the enchanter.
-- Disenchanting (enchanters): uncommon weapons and armor listed at least 20% under the likely value of their
-  materials show in Buy as "Disenchant" with "~+X" (likely, never funded by the plan); in Sell, gear you hold says
-  "Disenchant" when its materials are likely worth 25% more than the best sure sale. Only materials that sell on
-  your AH are counted, after the 5% cut. Table and wand exclusions adapted from Disenchantry (MIT) (check 32).
-- Gold per hour: time with the auction house, mailbox, a merchant or a profession window open is counted per day
-  (a window left open while away counts at most 30 minutes). Profit shows "Time trading: 1h 10m (auction house
-  ..., mail ..., vendors ..., crafting ...). Profit about +X an hour"; the Overview adds the 7-day rate (check 31).
-- Plain-English labels across the window and chat. Tabs: Vendor deals, Crafting, My auctions, Prices, Stock,
-  Profit. Buy columns: Then (To vendor / Resell), Price, Sell for, Profit, Plan ("11 for +15s"), Sells (a day, or
-  "sure"). The plan line reads "Sure profit +X, likely +Y more from AH resales". No "est.", "median", "FIFO",
-  "relist" or "depth" on screen; "~" marks a likely (not sure) amount. Chat alerts say DEAL.
-- Honest relist profit: plans, Overview and the next-step line show a relist's expected profit (34% of its target
-  profit), not the target. Replay on Auctionator's real history: a third of the target profit was realised
-  (90% range 20-49%) and 1 relist in 4 lost money. Vendor profit stays guaranteed.
-- Relist sizing from sales: the plan buys at most what should sell in 2 days if your listings take 25% of the
-  house's daily sales (at least 1, never more than a typical day's listed supply), minus what you already hold.
-  Before, it was a day of *listed* supply, which over-bought slow items.
-- Relist only what sells: a relist deal (and a craft's AH estimate) now needs at least 1 unit sold a day on your
-  faction's AH, from ForeverDB.net's Blizzard AH data (`SalesData.lua`, eu normal houses, rebuilt with
-  `tools/build_sales.py`). Replay on Auctionator's real history: items without sales were 54% of relist signals
-  and 7% of the profit; the rest earn about twice as much per signal. Buy shows "N/day" sold (check 28).
+- Disenchant seed model: fresh scoped material prices, known live gear variant and skill. Advisory only; no purchase, no destructive Sell advice. Equipment remains protected.
+
+- Trading-window time: count overlapping windows once, split at UTC midnight, cap each window at 30 minutes. Rate is an estimated profit per window-hour for identical fully tracked completed days, not active gameplay.
+
+- Plain-English labels across tabs, reports and chat. Preserve market-estimate-only safeguards and distinguish the AH-invoice subtotal from confirmed net profit.
+
+- Market estimates use an illustrative historical asking-price scenario, not measured realised returns or a loss probability. Resale and merchant-to-AH purchases remain advisory only until deposit/fee and sale economics are verified. Vendor-backed allocation remains executable.
+
+- Resale position sizing: use current scoped estimated sales, assumed 25% share over two days, less stock held. No funding from unknown or non-finite sales.
+
+- Resale demand gate: fresh, scoped estimated sales data only. Confirm the faction AH each session with /fireforever market eu normal faction until automatic AH-type detection is verified. Neutral/unknown scope fails closed; vendor exits are unaffected.
+
 - Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
   reasons for left-out recipes (thin market, not enough scans...) are gone from the window; the reasons stay in
   `/fireforever debug log`. The last-search line is one short sentence.
 
+- Quest rewards: when a quest offers a choice, chat names the reward a vendor pays most for (sure) and, only when
+  better, a tradable reward worth more on the AH after the cut (estimate: fresh price, liquid market). Never picks
+  for you (check 27).
+
+- Market feed (`tools/market.py`, `.github/workflows/market.yml`): hourly snapshots of your Forever auction houses
+  from Blizzard's Game Data API; once a day a pull request refreshes `SalesData.lua` with units sold per day
+  estimated for your own houses (auctions that vanished and could not have expired), after 72 observed hours.
+  Needs the repository secrets `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (check 30). Raw data stays in
+  the Actions cache (21 days, inside Blizzard's 30-day limit), never in the repository.
+- Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
+  (check 26); Goonberg Data noted as an offline replay source.
+
 ## 0.24.0 - 2026-12-03
+
+- Shared allocation safety: incomplete commodity reads are advice only; all funded direct deals draw from the same latest snapshot. Price-tier changes, new searches and AH closure invalidate stale recommendations. Merchant quotes remain unfunded.
 
 Professions fixes from the independent reviews of #59 and #63. Executable vendor-backed crafting from AH supply.
 - One allocator, one supply: each item's latest fresh, complete listings form one book that its direct deals
@@ -52,10 +44,10 @@ Professions fixes from the independent reviews of #59 and #63. Executable vendor
   7 days. Merchant prices are leads, never funded: quotes recorded on your visits (pack price and size, stock,
   merchant, age; refreshed on every merchant update; unknown or impossible fields make no quote; stale or future
   quotes are ignored) and Auctionator's cached merchant price ("merchant price est., visit to confirm").
-- One canonical snapshot per item (Depth.Book) from every listing read; a direct deal with only partly known
-  listings keeps its own lots and never feeds a craft. Rows of only your own units are not supply. A re-read with
-  changed quantities, own-auction knowledge or unreadable rows replaces the old one. A purchase clears all
-  listings and always redraws.
+- One canonical snapshot per item from every listing read. Incomplete commodity reads are advice only.
+  Known single-item listings share one book; they never feed crafts. Own-only rows are not supply. Any changed
+  price tier, quantity, own-auction knowledge or unreadable row replaces the old observation. Purchase, AH
+  closure and new searches clear plans.
 - Professions: the Vendor column shows the plan's margin when planned, otherwise the cached estimate marked
   "est."; the tooltip shows the plan's AH purchases per reagent, total spend and profit, and merchant leads with
   pack, stock, merchant and age. Overview shows units (Buy) and crafts (Professions) with their own totals and
