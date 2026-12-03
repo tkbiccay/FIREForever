@@ -459,7 +459,10 @@ function Flips.BuyRows(gold)
     local rows = {}
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
-        if d.profit >= Flips.MinFor(d.kind) then
+        local market = d.kind == "relist" or d.kind == "merchant"
+        local sold = market and ns.Prices.SoldPerDay(d.itemID)
+        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD)) then
+            if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
                 source = d.source, perDay = d.perDay, perDayLow = d.perDayLow, sold = d.sold,

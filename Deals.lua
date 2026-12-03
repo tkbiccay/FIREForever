@@ -77,13 +77,33 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
 end
 
--- How many units of one item to hold for relisting: what you can expect to sell within SELL_DAYS if your listings
--- take SHARE % of the house's daily sales (sold: units sold a day, Prices.SoldPerDay), never more than a typical
--- day's listed supply (listedLow, AtrDB.Liquidity low). Units already held are subtracted by the allocator.
--- At least 1 when the item sells at all; nil when sales are unknown (the liquidity gate refuses those anyway).
+-- Quest reward choice. choices: dense array of { count, vendor, ah, ageDays, bindType, liquid }.
+-- The pick is the most vendor gold (sure). An AH value counts only for a tradable reward (bindType 0, 2, 3;
+-- unknown counts as bound) with a fresh price (<= QUEST_STALE days) in a liquid market, after the cut and
+-- before the deposit, and is shown as an estimate only when it beats the sure pick.
+-- Returns { pick, sure, best, est } (pick or best may be nil), or nil and a reason.
+Deals.QUEST_STALE = 2
+local TRADABLE = { [0] = true, [2] = true, [3] = true }
+function Deals.QuestPick(choices)
+    local pick, sure, best, est = nil, 0, nil, 0
+    for i = 1, #choices do
+        local c = choices[i]
+        local n = positive(c.count) and c.count or 1
+        if positive(c.vendor) and c.vendor * n > sure then pick, sure = i, c.vendor * n end
+        if TRADABLE[c.bindType] and c.liquid == true and positive(c.ah) and type(c.ageDays) == "number"
+            and c.ageDays >= 0 and c.ageDays <= Deals.QUEST_STALE and Deals.Net(c.ah) * n > est then
+            best, est = i, Deals.Net(c.ah) * n
+        end
+    end
+    if best and est <= sure then best, est = nil, 0 end
+    if not pick and not best then return nil, "no price" end
+    return { pick = pick, sure = sure, best = best, est = best and est or nil }
+end
+
+-- Estimated position limit, not a measured fill rate: two days at 25% market share.
 Deals.SELL_DAYS, Deals.SHARE = 2, 25
 function Deals.RelistCap(sold, listedLow)
-    if type(sold) ~= "number" or sold < Deals.MIN_SOLD then return nil end
+    if not positive(sold) or sold < Deals.MIN_SOLD then return nil end
     local cap = math.max(1, math.floor(sold * Deals.SELL_DAYS * Deals.SHARE / 100))
     if positive(listedLow) then cap = math.min(cap, math.max(1, math.floor(listedLow))) end
     return cap
@@ -108,7 +128,7 @@ function Deals.Liquid(liq)
     -- Selling, not just listed: liq.sold = units sold per day on this house (Prices.SoldPerDay). Replayed on
     -- Auctionator's real history (tools/replay.py, 2026-12-03): relist signals for items missing from the house's
     -- sales list were 54% of signals but earned 8s each, 7% of the profit; with sales >= 1 a day: +135s each.
-    if type(liq.sold) ~= "number" or liq.sold < Deals.MIN_SOLD then return false, "not selling" end
+    if not positive(liq.sold) or liq.sold < Deals.MIN_SOLD then return false, "not selling" end
     return true
 end
 
