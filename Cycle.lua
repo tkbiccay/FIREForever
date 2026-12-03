@@ -24,54 +24,54 @@ function Cycle.Next(s)
     s = s or {}
     local plan, post, vendor = s.plan or {}, s.post or {}, s.vendor or {}
     if s.scanning then
-        return { step = "scanning", title = string.format("Scanning... %d pages", s.scanPages or 0),
+        return { step = "scanning", title = string.format("Scanning... page %d", s.scanPages or 0),
             detail = "Keep the AH open on its Browse tab until it finishes." }
     end
     if (s.reposts or 0) > 0 and s.ahOpen then
         return { step = "repost", view = "Auctions", title = string.format("Repost %d auctions", s.reposts),
-            detail = "Others undercut you. Cancel and relist at the advised price." }
+            detail = "Someone is cheaper. Cancel and post again at the price in My auctions." }
     end
     if s.newMail then
         return { step = "collect", view = "Reports", title = "Collect your mail",
-            detail = "Sales, purchases and returned items are waiting at a mailbox." }
+            detail = "Gold, purchases or returned items are waiting at a mailbox." }
     end
     if s.stopped then
         return { step = "scan", view = "Buy", title = "Scan incomplete: " .. s.stopped,
-            detail = "Deals so far are partial. " .. (s.ahOpen and "Click here to scan again."
+            detail = "Only some deals were found. " .. (s.ahOpen and "Click here to scan again."
                 or "Open the AH, then click here to scan again.") }
     end
     if not s.lastScan or (s.now or 0) - s.lastScan > Cycle.SCAN_STALE then
         return { step = "scan", view = "Buy", title = "Scan the auction house",
-            detail = s.ahOpen and "Click here to scan (AH Browse tab open). Deals appear in Buy."
+            detail = s.ahOpen and "Click here to scan (keep the AH's Browse tab open). Deals appear in Buy."
                 or "Open the AH, then click here to scan. Deals appear in Buy." }
     end
     if (plan.qty or 0) > 0 then
         return { step = "buy", view = "Buy", title = string.format("Buy %d items", plan.qty),
-            detail = string.format("Spend %s for +%s est. profit. Follow the Buy tab plan.%s",
+            detail = string.format("Spend %s for about +%s profit. Follow the plan in Buy.%s",
                 ns.Money.Format(plan.cost - (plan.craftCost or 0)),
                 ns.Money.Format(plan.profit - (plan.craftProfit or 0)),
-                (plan.crafts or 0) > 0 and string.format(" Then %d crafts in Professions.", plan.crafts) or "") }
+                (plan.crafts or 0) > 0 and string.format(" Then make %d crafts (Crafting).", plan.crafts) or "") }
     end
     if (plan.crafts or 0) > 0 then
         local cost, profit = plan.craftCost or plan.cost, plan.craftProfit or plan.profit
         return { step = "craft", view = "Professions", title = string.format("Buy reagents for %d crafts", plan.crafts),
-            detail = string.format("Spend %s for +%s. Follow the Professions plan, craft, then vendor.",
+            detail = string.format("Spend %s for +%s. Follow the plan in Crafting, craft, then sell to a vendor.",
                 ns.Money.Format(cost), ns.Money.Format(profit)) }
     end
     if (s.deals or 0) > 0 then
         return { step = "depth", view = "Buy", title = string.format("Check %d deals", s.deals),
-            detail = "Click each in Buy: live listings set how many to buy." }
+            detail = "Click each in Buy with the AH open: FIREForever checks how many to buy." }
     end
     if (post.n or 0) > 0 then
         return { step = "post", view = "Sell", title = string.format("Post %d items", post.n),
-            detail = string.format("About %s after the cut. Click each in Sell, then press Post.",
+            detail = string.format("About %s after the AH cut. Click each in Sell, then press Post.",
                 ns.Money.Format(post.total)) }
     end
     if (vendor.n or 0) > 0 then
         return { step = "vendor", view = "Sell", title = string.format("Vendor %d items", vendor.n),
-            detail = string.format("Worth %s at any merchant.", ns.Money.Format(vendor.total)) }
+            detail = string.format("Worth %s at any vendor.", ns.Money.Format(vendor.total)) }
     end
     return { step = "done", title = "All done: log out",
-        detail = (s.listed or 0) > 0 and string.format("%d auctions are working. Come back to collect.", s.listed)
-            or "Nothing profitable right now. Scan again later." }
+        detail = (s.listed or 0) > 0 and string.format("%d auctions are up. Come back later to collect the gold.",
+            s.listed) or "Nothing profitable right now. Scan again later." }
 end

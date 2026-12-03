@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Plain-English labels across tabs, reports and chat. Preserve market-estimate-only safeguards and distinguish the AH-invoice subtotal from confirmed net profit.
+
 - Market estimates use an illustrative historical asking-price scenario, not measured realised returns or a loss probability. Resale and merchant-to-AH purchases remain advisory only until deposit/fee and sale economics are verified. Vendor-backed allocation remains executable.
 
 - Resale position sizing: use current scoped estimated sales, assumed 25% share over two days, less stock held. No funding from unknown or non-finite sales.

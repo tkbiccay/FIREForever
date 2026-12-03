@@ -283,7 +283,7 @@ function Flips.OnItemInfo(_, itemID, success)
     if ns.Changed then ns.Changed("scan") end
 end
 
-local LABEL = { vendor = "sell to vendor", relist = "relist on AH", merchant = "buy from merchant, list on AH" }
+local LABEL = { vendor = "sell to a vendor for", relist = "resell on the AH at", merchant = "post on the AH at" }
 
 -- Chat alerts: at most ALERT_MAX detailed lines per ALERT_WINDOW seconds; the rest are counted and
 -- summed up in one line (a full scan finds dozens of deals; Buy lists them all).
@@ -292,7 +292,7 @@ local win = { start = -1000, shown = 0, more = 0, best = nil }
 
 function Flips.FlushAlerts()
     if win.more > 0 then
-        ns.Print(string.format("... and %d more deals, best %s +%s each. Open Buy (/fireforever) for all.",
+        ns.Print(string.format("... and %d more deals, best %s +%s each. /fireforever, then Buy, lists them all.",
             win.more, itemText(win.best.itemID), money(win.best.profit)))
     end
     win.shown, win.more, win.best = 0, 0, nil
@@ -323,9 +323,9 @@ function Flips.Alert(deal)
         return
     end
     win.shown = win.shown + 1
-    local extra = deal.kind == "relist" and string.format(" (median of %d days)", deal.days or 0)
-        or deal.where and (" at " .. deal.where) or ""
-    local tag = deal.kind == "merchant" and "MERCHANT" or "FLIP"
+    local extra = deal.kind == "relist" and " (its usual price, likely not sure)"
+        or deal.where and (" (merchant: " .. deal.where .. ")") or ""
+    local tag = deal.kind == "merchant" and "MERCHANT DEAL" or "DEAL"
     ns.Print(string.format("%s %s: buy %s, %s %s%s, +%s each.", tag, itemText(deal.itemID),
         money(deal.buy), LABEL[deal.kind], money(deal.sellAt), extra, money(deal.profit)))
 end
@@ -487,12 +487,14 @@ ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", Flips.OnItemInfo)
 ns.AddCommand("flips", "- list buy opportunities found this session", function()
     local rows = Flips.BuyRows(GetMoney and GetMoney())
     if #rows == 0 then
-        ns.Print("no buy opportunities yet this session. Search the AH or open a merchant.")
+        ns.Print("No deals yet this session. Scan the AH or open a merchant.")
         return
     end
-    ns.Print(string.format("%d buy opportunities this session:", #rows))
+    ns.Print(string.format("%d deals this session:", #rows))
     for _, d in ipairs(rows) do
-        print(string.format("  %s: %s, buy %s, sell %s, +%s each", itemText(d.itemID), d.kind,
-            money(d.buy), money(d.sellAt), money(d.profit)))
+        local market = d.kind == "relist" or d.kind == "merchant"
+        print(string.format("  %s: %s, price %s, target %s, %s%s each", itemText(d.itemID), d.kind,
+            money(d.buy), money(d.sellAt), market and "estimate only ~+" or "+",
+            money(market and ns.Deals.ScenarioProfit(d.profit) or d.profit)))
     end
 end)

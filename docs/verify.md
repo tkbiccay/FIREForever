@@ -477,3 +477,7 @@ estimates assume 5%: do not use FIREForever's prices at a neutral AH.
 ## 28. Estimated sales scope
 
 Open your faction AH. Check `/dump UnitFactionGroup("player"), Auctionator.State.CurrentRealm` and `/dump GetCurrentRegion and GetCurrentRegion()`. For EU Normal, confirm `/fireforever market eu normal faction`. Unknown region/ruleset, neutral or unconfirmed AH, stale data and missing sales must suppress resale recommendations. Closing the AH clears confirmation. Until automatic AH-type detection is verified, explicit confirmation is required. Vendor exits remain available. Inferred sales may include cancellations.
+
+## 29. Labels read clearly
+
+Open every tab; check wording, column clipping and overlaps. Vendor plans read `N for +X`; market rows are estimate only, not purchase instructions. Reports label AH-invoice amounts as estimated cost basis.
