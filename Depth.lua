@@ -250,7 +250,8 @@ function Depth.Plan(rows, gold)
                 end
                 local maxUnit = ns.Deals.MaxBuy(net, minProfit)
                 if Depth.MaxCap(d) then maxUnit = math.min(maxUnit, Depth.MaxCap(d)) end
-                local maxQty = r.kind == "relist" and d.perDayLow or nil -- about one day of listed supply
+                -- Relist: what sells in a couple of days at a modest share of the house's sales (Deals.RelistCap).
+                local maxQty = r.kind == "relist" and (ns.Deals.RelistCap(d.sold, d.perDayLow) or 0) or nil
                 local p = { key = r.key, kind = r.kind, netSell = net, held = held, maxQty = maxQty, heldUnits = units }
                 local book = d.depth.source == "commodity" and Depth.Book(d.itemID)
                 if book then

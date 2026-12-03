@@ -77,6 +77,18 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
 end
 
+-- How many units of one item to hold for relisting: what you can expect to sell within SELL_DAYS if your listings
+-- take SHARE % of the house's daily sales (sold: units sold a day, Prices.SoldPerDay), never more than a typical
+-- day's listed supply (listedLow, AtrDB.Liquidity low). Units already held are subtracted by the allocator.
+-- At least 1 when the item sells at all; nil when sales are unknown (the liquidity gate refuses those anyway).
+Deals.SELL_DAYS, Deals.SHARE = 2, 25
+function Deals.RelistCap(sold, listedLow)
+    if type(sold) ~= "number" or sold < Deals.MIN_SOLD then return nil end
+    local cap = math.max(1, math.floor(sold * Deals.SELL_DAYS * Deals.SHARE / 100))
+    if positive(listedLow) then cap = math.min(cap, math.max(1, math.floor(listedLow))) end
+    return cap
+end
+
 -- Buy on the AH below its recent market and relist near the median.
 -- stats: History.Stats result. Needs minDays of history and a buy at least DISCOUNT % under
 -- the median, so one cheap day or a thin history does not look like a deal.

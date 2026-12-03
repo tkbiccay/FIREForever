@@ -4176,6 +4176,25 @@ def test_relist_needs_items_that_sell_on_this_house():
     assert shipped.startswith("-- Data: ForeverDB.net (https://foreverdb.net)")        # GPL-3 7(b) credit kept
 
 
+def test_relist_quantity_follows_sales_not_listings():
+    lua, ns = new_client()
+    D = ns.Deals
+    assert D.RelistCap(40, 100) == 20          # 40 a day x 2 days x 25%
+    assert D.RelistCap(40, 8) == 8             # never more than a typical day's listed supply
+    assert D.RelistCap(1, 10) == 1 and D.RelistCap(3, None) == 1
+    assert D.RelistCap(0.5, 10) is None and D.RelistCap(None, 10) is None
+
+    # In the plan: 50 units listed under the cap, sells 6 a day -> plan at most 3 (2 days x 25%)
+    g = lua.globals()
+    lua.execute("time = function() return 1000 end")
+    ns.Flips.found["relist:300"] = lua.eval("""{ key = "relist:300", kind = "relist", itemID = 300, buy = 100,
+        sellAt = 10000, profit = 9000, days = 10, perDayLow = 30, sold = 6, depth = { at = 1000, qty = 50,
+        source = "item", listings = { { unitPrice = 100, quantity = 50 } } } }""")
+    rows = lua.eval('{ { key = "relist:300", kind = "relist", itemID = 300, buy = 100, profit = 9000 } }')
+    alloc, tot = ns.Depth.Plan(rows, 10000000)
+    assert alloc["relist:300"].qty == 3, alloc["relist:300"].qty
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

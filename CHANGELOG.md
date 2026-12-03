@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Relist sizing from sales: the plan buys at most what should sell in 2 days if your listings take 25% of the
+  house's daily sales (at least 1, never more than a typical day's listed supply), minus what you already hold.
+  Before, it was a day of *listed* supply, which over-bought slow items.
 - Relist only what sells: a relist deal (and a craft's AH estimate) now needs at least 1 unit sold a day on your
   faction's AH, from ForeverDB.net's Blizzard AH data (`SalesData.lua`, eu normal houses, rebuilt with
   `tools/build_sales.py`). Replay on Auctionator's real history: items without sales were 54% of relist signals
