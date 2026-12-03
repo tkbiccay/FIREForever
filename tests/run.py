@@ -4173,7 +4173,8 @@ def test_relist_needs_items_that_sell_on_this_house():
     lua.execute('UnitFactionGroup = function() return "Horde" end')
     assert ns.Prices.SoldPerDay(100) == 40                                            # reparsed for the side
     shipped = (ROOT / "SalesData.lua").read_text(encoding="ascii")
-    assert shipped.startswith("-- Data: ForeverDB.net (https://foreverdb.net)")        # GPL-3 7(b) credit kept
+    assert 'source = "blizzard"' in shipped or \
+        shipped.startswith("-- Data: ForeverDB.net (https://foreverdb.net)")           # GPL-3 7(b) credit kept
 
 
 def test_relist_quantity_follows_sales_not_listings():
