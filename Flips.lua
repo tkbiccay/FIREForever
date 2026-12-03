@@ -143,17 +143,15 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     elseif venWhy ~= "item not cached" then
         Flips.Remove("vendor:" .. itemID) -- evaluated and no longer a vendor flip
     end
-    -- Disenchant (enchanters only): an uncommon weapon or armor listed well under its likely material value.
-    -- Random yield, market materials: shown as likely, never funded by the plan.
-    local skill = not noVendor and ns.Disenchant and ns.Disenchant.skill
-    local de = skill and ns.Disenchant.For(itemID, skill)
-    if de and minPrice * 100 <= de * (100 - ns.Deals.DISCOUNT) and de - minPrice >= Flips.MinFor("disenchant") then
+    local de = not noVendor and ns.Disenchant and ns.Disenchant.Offer(itemID, itemKey, minPrice,
+        ns.Disenchant.skill, source)
+    if de then
         if Flips.Add({ kind = "disenchant", itemID = itemID, buy = minPrice, sellAt = de, profit = de - minPrice,
             listed = listed, itemKey = itemKey, source = source }, seenAt) then
             deals[#deals + 1] = Flips.found["disenchant:" .. itemID]
         end
         profit = profit or (de - minPrice)
-    elseif skill then
+    else
         Flips.Remove("disenchant:" .. itemID)
     end
     -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
@@ -296,8 +294,7 @@ function Flips.OnItemInfo(_, itemID, success)
     if ns.Changed then ns.Changed("scan") end
 end
 
-local LABEL = { vendor = "sell to a vendor for", relist = "resell on the AH at", merchant = "post on the AH at",
-    disenchant = "disenchant, materials worth about" }
+local LABEL = { vendor = "sell to a vendor for", relist = "resell on the AH at", merchant = "post on the AH at" }
 
 -- Chat alerts: at most ALERT_MAX detailed lines per ALERT_WINDOW seconds; the rest are counted and
 -- summed up in one line (a full scan finds dozens of deals; Buy lists them all).
@@ -314,6 +311,10 @@ end
 
 Flips.alerted = {} -- key -> price alerted this session: the same deal is not alerted again
 function Flips.Alert(deal)
+    if deal.kind ~= "vendor" then
+        ns.Log("market lead: %d; not funded (deposit and resale costs unverified)", deal.itemID)
+        return
+    end
     if deal.key and Flips.alerted[deal.key] == deal.buy then return end
     if deal.key then Flips.alerted[deal.key] = deal.buy end
     local now = time and time() or 0
@@ -473,7 +474,14 @@ function Flips.BuyRows(gold)
     local rows = {}
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
-        if d.profit >= Flips.MinFor(d.kind) then
+        local market = d.kind == "relist" or d.kind == "merchant"
+        local sold = market and ns.Prices.SoldPerDay(d.itemID)
+        local de = d.kind == "disenchant"
+        local value = de and ns.Disenchant.Offer(d.itemID, d.itemKey, d.buy, ns.Disenchant.skill, d.source)
+        if value then d.sellAt, d.profit = value, value - d.buy end
+        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD))
+            and (not de or value) then
+            if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
                 source = d.source, perDay = d.perDay, perDayLow = d.perDayLow, sold = d.sold,
@@ -499,7 +507,9 @@ ns.AddCommand("flips", "- list buy opportunities found this session", function()
     end
     ns.Print(string.format("%d deals this session:", #rows))
     for _, d in ipairs(rows) do
-        print(string.format("  %s: %s, buy %s, sell %s, +%s each", itemText(d.itemID), d.kind,
-            money(d.buy), money(d.sellAt), money(d.profit)))
+        local market = d.kind ~= "vendor"
+        print(string.format("  %s: %s, price %s, target %s, %s%s each", itemText(d.itemID), d.kind,
+            money(d.buy), money(d.sellAt), market and "estimate only ~+" or "+",
+            money(market and d.kind ~= "disenchant" and ns.Deals.ScenarioProfit(d.profit) or d.profit)))
     end
 end)

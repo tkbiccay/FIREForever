@@ -60,6 +60,13 @@ local SKILL = { { 20, 1 }, { 25, 25 }, { 30, 50 }, { 35, 75 }, { 40, 100 }, { 45
     { 55, 175 }, { 60, 200 }, { 65, 225 } }
 Disenchant.ENCHANTING = 333 -- skill line
 
+local function whole(n)
+    return type(n) == "number" and n > 0 and n < math.huge and n == math.floor(n)
+end
+local function positive(n)
+    return type(n) == "number" and n > 0 and n < math.huge
+end
+
 -- Possible results of disenchanting one item: { { itemID, chance %, min, max }, ... }, or nil and a reason.
 -- info: Prices.Class result (quality, classID, level). Uncommon weapons and armor only, for now.
 function Disenchant.Results(itemID, info)
@@ -68,6 +75,7 @@ function Disenchant.Results(itemID, info)
     if info.classID ~= 2 and info.classID ~= 4 then return nil, "not gear" end
     if info.quality ~= 2 then return nil, "not uncommon" end
     local level = info.level
+    if not whole(level) then return nil, "item level unknown" end
     for _, row in ipairs(UNCOMMON) do
         if type(level) == "number" and level >= row[1] and level <= row[2] then
             local weapon = info.classID == 2
@@ -86,7 +94,7 @@ end
 
 -- Enchanting skill an uncommon item needs, or nil.
 function Disenchant.Required(level)
-    if type(level) ~= "number" then return nil end
+    if not whole(level) then return nil end
     for _, s in ipairs(SKILL) do
         if level <= s[1] then return level >= 5 and s[2] or nil end
     end
@@ -97,12 +105,21 @@ end
 -- value(itemID) -> copper per unit, or nil (then the whole value is unknown: no half-priced estimate).
 function Disenchant.Value(results, value)
     if type(results) ~= "table" or #results == 0 then return nil, "no results" end
-    local total = 0
+    local total, probability, count = 0, 0, 0
+    for k in pairs(results) do
+        if not whole(k) or k > #results then return nil, "invalid yield table" end
+        count = count + 1
+    end
+    if count ~= #results then return nil, "invalid yield table" end
     for _, r in ipairs(results) do
+        if type(r) ~= "table" or not whole(r.itemID) or not whole(r.min) or not whole(r.max)
+            or r.min > r.max or not positive(r.chance) or r.chance > 100 then return nil, "invalid yield table" end
         local v = value(r.itemID)
-        if type(v) ~= "number" or v <= 0 then return nil, "a material has no price" end
+        if not positive(v) then return nil, "a material has no price" end
+        probability = probability + r.chance
         total = total + r.chance * (r.min + r.max) * v / 200
     end
+    if math.abs(probability - 100) > 0.000001 or not positive(total) then return nil, "invalid yield table" end
     return math.floor(total)
 end
 
@@ -114,7 +131,7 @@ function Disenchant.Skill()
     if not ok then return nil end
     for _, idx in pairs({ a, b }) do
         local okI, _, _, rank, _, _, _, line = pcall(info, idx)
-        if okI and line == Disenchant.ENCHANTING and type(rank) == "number" then return rank end
+        if okI and line == Disenchant.ENCHANTING and whole(rank) then return rank end
     end
     return nil
 end
@@ -122,14 +139,16 @@ end
 -- What a material sells for on the AH after the cut, only if it sells (the relist liquidity gate), else nil.
 function Disenchant.MaterialValue(itemID)
     local ah = ns.Prices.Auction(itemID)
-    if not ah then return nil end
+    local age = ns.Prices.AuctionAge(itemID)
+    if not positive(ah) or type(age) ~= "number" or age ~= age or age < 0
+        or age > math.min(2, ns.Setting("staleDays") or 2) then return nil end
     local liquid = ns.Deals.Liquid(ns.AtrDB.Liquidity(itemID, ns.Flips.Today() - 1))
     return liquid and ns.Deals.Net(ah) or nil
 end
 
 -- Likely value of disenchanting one itemID for this character, or nil and a reason.
 function Disenchant.For(itemID, skill)
-    if not skill then return nil, "not an enchanter" end
+    if not whole(skill) then return nil, "not an enchanter" end
     local info = ns.Prices.Class(itemID)
     local results, why = Disenchant.Results(itemID, info)
     if not results then return nil, why end
@@ -138,26 +157,22 @@ function Disenchant.For(itemID, skill)
     return Disenchant.Value(results, Disenchant.MaterialValue)
 end
 
--- The best Enchanting skill on the account, so an AH or bank alt sees what its enchanter can disenchant. Each
--- character's skill is saved when read (login, skill change); Disenchant.who names the enchanter.
-Disenchant.skill, Disenchant.who = nil, nil
-local function readSkill()
-    local db = ns.db
-    if not db then return end
-    local okG, key = pcall(UnitGUID, "player")
-    if okG and type(key) == "string" then
-        db.skills = type(db.skills) == "table" and db.skills or {}
-        local rank = Disenchant.Skill()
-        db.skills[key] = rank and { enchanting = rank, who = type(UnitName) == "function" and UnitName("player")
-            or nil } or nil
+-- Only a live observed, exact-level, tradeable gear offer can become an advisory row.
+-- Never a funded purchase or a destructive action; the yield/skill model is an unverified seed.
+function Disenchant.Offer(itemID, key, buy, skill, source)
+    if source or type(key) ~= "table" or key.itemID ~= itemID or not whole(key.itemLevel)
+        or not positive(buy) then return nil end
+    local info = ns.Prices.Class(itemID)
+    if info.level ~= key.itemLevel or (info.bindType ~= 0 and info.bindType ~= 2 and info.bindType ~= 3) then
+        return nil
     end
-    Disenchant.skill, Disenchant.who = nil, nil
-    for _, s in pairs(type(db.skills) == "table" and db.skills or {}) do
-        local r = type(s) == "table" and tonumber(s.enchanting)
-        if r and (not Disenchant.skill or r > Disenchant.skill) then
-            Disenchant.skill, Disenchant.who = r, type(s.who) == "string" and s.who or nil
-        end
-    end
+    local value = Disenchant.For(itemID, skill)
+    if value and buy * 100 <= value * (100 - ns.Deals.DISCOUNT)
+        and value - buy >= ns.Flips.MinFor("disenchant") then return value end
 end
+
+-- The skill, read at login and when skills change (not per item).
+Disenchant.skill = nil
+local function readSkill() Disenchant.skill = Disenchant.Skill() end
 ns.RegisterEvent("PLAYER_LOGIN", readSkill)
 ns.RegisterEvent("SKILL_LINES_CHANGED", readSkill)

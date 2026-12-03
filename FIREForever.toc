@@ -28,6 +28,7 @@ Depth.lua
 AtrDB.lua
 Crafts.lua
 Disenchant.lua
+Quests.lua
 Owned.lua
 Effort.lua
 UI.lua
