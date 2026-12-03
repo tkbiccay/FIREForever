@@ -440,3 +440,10 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then
 `/dump FIREForeverDB.merchantStock` lists it with `units` = packs x pack size.
 With the AH open, a craft using it plans no more merchant units than that.
+
+## 26. Neutral auction house cut
+
+Sell one cheap item at a neutral AH (Booty Bay, Gadgetzan or Everlook) and one at your faction's AH. When the
+sale mails arrive, the debug log shows `mail raw invoice: seller | <item> | ... cut=<N>`. Expected: about 5% of
+the price at your faction's AH and about 15% at the neutral one. Report both lines. Until confirmed, deals and
+estimates assume 5%: do not use FIREForever's prices at a neutral AH.

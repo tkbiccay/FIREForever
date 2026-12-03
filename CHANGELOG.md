@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
+  (check 26); Goonberg Data noted as an offline replay source.
+
 ## 0.23.0 - 2026-12-02
 
 Ledger fixes from the independent review of #58 (it was merged with changes required). Saved data migrates
