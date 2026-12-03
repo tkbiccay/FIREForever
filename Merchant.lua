@@ -146,7 +146,9 @@ local function buybackList()
         local ok, _, _, price, qty = pcall(info, i)
         local okL, l = pcall(link, i)
         local id = okL and type(l) == "string" and tonumber(l:match("item:(%d+)"))
-        if not (ok and id and whole(price) and whole(qty)) then return nil end
+        if not (ok and id and id >= 1 and id == math.floor(id) and whole(price) and whole(qty) and qty >= 1) then
+            return nil
+        end
         list[#list + 1] = id .. ":" .. qty .. ":" .. price
     end
     return list
@@ -197,9 +199,13 @@ local function buyback(sale, name)
             .. "is unknown: ledger unchanged", sale.qty, tostring(name or sale.itemID))
     end
     local s = table.remove(visit.sales, matches[1])
-    if s.id and ns.Ledger.Void(ns.db, s.id, "bought back") then
+    if not s.id then return end
+    if ns.Ledger.Void(ns.db, s.id, "bought back") then
         ns.Log("vendor: buyback of %d x %s: its sale voided", sale.qty, tostring(name))
         ns.Changed("ledger")
+    else
+        count("unresolvedVendor", "buyback of %d x %s: its sale could not be voided (already summarised?)",
+            sale.qty, tostring(name))
     end
 end
 
@@ -256,7 +262,7 @@ function Merchant.OnVisitChange()
     if visit.pendingAt and t - visit.pendingAt > Merchant.PAIR_SECONDS then
         local what = visit.pendingWhat
         settle(visit.seen)
-        if what ~= "money down" then -- a repair or a purchase is an ordinary half change
+        if what ~= "money down" and what ~= "list" then -- a repair, a purchase or a list refresh is ordinary
             count("vendorUnattributed", "%s got no other half in %ds: forgotten", tostring(what),
                 Merchant.PAIR_SECONDS)
         end
@@ -266,7 +272,9 @@ function Merchant.OnVisitChange()
     local base = { counts = visit.counts, money = visit.money, blist = visit.blist }
     local changed, delta = changes(base, now)
     if #changed == 0 then
-        if delta == 0 then visit.blist = now.blist return end -- only the buyback list moved: new baseline
+        -- Only the buyback list moved (it may come before the bags and money of a buyback): keep the old list as
+        -- evidence for PAIR_SECONDS, then it becomes the baseline.
+        if delta == 0 then return wait(t, "list") end
         return wait(t, delta < 0 and "money down" or "money up")
     end
     if delta == 0 then
@@ -286,7 +294,10 @@ function Merchant.OnVisitChange()
         if not lost(from.blist, now.blist, entry) then return wait(t, "buyback without list evidence") end
     end
     settle(now)
-    if not sale then return ns.Log("vendor: change not recorded (%s)", tostring(why)) end
+    if not sale then
+        if delta > 0 then return count("vendorUnattributed", "change not recorded (%s)", tostring(why)) end
+        return ns.Log("vendor: change not recorded (%s)", tostring(why)) -- a purchase: never a sale
+    end
     if sale.back then return buyback(sale, ns.Prices.Item(sale.itemID)) end
     record(sale)
 end
@@ -296,7 +307,13 @@ ns.RegisterEvent("MERCHANT_SHOW", function()
     visit = m and c and { counts = c, money = m, blist = buybackList(), sales = {} } or nil
     if visit then visit.seen = { counts = c, money = m, blist = visit.blist } end
 end)
-ns.RegisterEvent("MERCHANT_CLOSED", function() visit = nil end)
+ns.RegisterEvent("MERCHANT_CLOSED", function()
+    if visit and visit.pendingAt and visit.pendingWhat ~= "money down" and visit.pendingWhat ~= "list" then
+        count("vendorUnattributed", "merchant closed with %s still waiting for its other half",
+            tostring(visit.pendingWhat))
+    end
+    visit = nil
+end)
 ns.RegisterEvent("BAG_UPDATE_DELAYED", Merchant.OnVisitChange)
 ns.RegisterEvent("PLAYER_MONEY", Merchant.OnVisitChange)
 ns.RegisterEvent("MERCHANT_UPDATE", Merchant.OnVisitChange)

@@ -113,9 +113,9 @@ views.Overview = function(content)
 
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
-            foot:SetText(string.format("Realised profit, 7 days: %s%s from %d sales (ROI %s). est. = estimate "
-                .. "from current prices, not a result.", rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales,
-                rep.roi and (rep.roi .. "%") or "n/a"))
+            foot:SetText(string.format("Trading result, 7 days (estimate): %s%s from %d sales, %s%s from AH "
+                .. "invoices. est. = estimate from current prices.", rep.profit >= 0 and "+" or "", money(rep.profit),
+                rep.sales, rep.confirmedProfit >= 0 and "+" or "", money(rep.confirmedProfit)))
             color(foot, rep.profit >= 0 and C.good or C.bad)
         else
             foot:SetText("No AH sales recorded yet: open your mailbox after AH activity and Reports fills in. "
@@ -576,14 +576,18 @@ views.Reports = function(content)
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
         local fromT = period > 0 and (time() - period * 86400) or nil
         local r = ns.Ledger.Report(ns.db, fromT, nil)
-        lines[1]:SetText(string.format("Realised profit %s%s   |   ROI %s   |   %d sales",
-            r.profit >= 0 and "+" or "", money(r.profit), r.roi and (r.roi .. "%") or "n/a", r.sales))
+        lines[1]:SetText(string.format("Trading result %s%s (est.)  |  from AH invoices %s%s  |  ROI %s  |  %d sales",
+            r.profit >= 0 and "+" or "", money(r.profit), r.confirmedProfit >= 0 and "+" or "",
+            money(r.confirmedProfit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
         lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits paid %s, refunded %s.  "
             .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.depositsPaid),
             money(r.depositsRefunded), r.buys, money(r.spent)))
         local notes = {}
-        if r.incomplete then notes[#notes + 1] = "Oldest history is summarised: this period may be incomplete." end
+        if r.incomplete then
+            notes[#notes + 1] = "Incomplete: part of this period is summarised, from an older version, or changed "
+                .. "since" .. (r.late > 0 and string.format(" (%d late invoices left out)", r.late) or "") .. "."
+        end
         if r.unknownUnits > 0 then
             notes[#notes + 1] = string.format("No recorded purchase or identity for %d units sold: %s proceeds "
                 .. "(not profit).", r.unknownUnits, money(r.unknownProceeds))
@@ -592,8 +596,9 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d sales with an unknown AH cut (not profit).", r.unresolvedSales)
         end
         if r.depositsHeld + r.depositsLost + r.unmatchedRefunds > 0 then
-            notes[#notes + 1] = string.format("Deposits est.: %s on recent posts, %s likely lost; %s refunds from "
-                .. "untracked posts (not a gain).", money(r.depositsHeld), money(r.depositsLost),
+            notes[#notes + 1] = string.format("Deposits est.: %s on recent posts, %s likely lost; %s refunded with "
+                .. "no tracked deposit to match (a post before tracking or a missed deposit: not a gain). Refunds are "
+                .. "pooled, not matched per auction.", money(r.depositsHeld), money(r.depositsLost),
                 money(r.unmatchedRefunds))
         end
         local L = ns.db.ledger
@@ -612,7 +617,8 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d merchant changes could not be read or paired and were left out.",
                 skippedVendor)
         end
-        notes[#notes + 1] = "Sales match your AH purchases of the same item first in, first out."
+        notes[#notes + 1] = "Sales match your AH purchases of the same item first in, first out, across all your "
+            .. "characters; farmed or crafted stock of the same item counts against them."
         lines[3]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)

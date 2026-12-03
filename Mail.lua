@@ -93,9 +93,12 @@ end
 -- `present` only when a complete read in the same mailbox visit no longer shows it after an earlier read did.
 -- Complete = shown equals total, every read succeeded, and no auction-house mail lacked its invoice (the AH's
 -- sender name is learned from mails that had one). If a mail is taken and an identical one arrives between two
--- reads, they cannot be told apart: it counts once.
--- Ids from before character scoping ("<base>|<hour>#<k>") are honoured once: a mail that arrived before
--- ledger.scopedSince and matches one is already recorded, by some character (ownership unknown).
+-- reads, they cannot be told apart: it counts once. A known mail that reads as a different valid invoice (another
+-- amount or quantity) looks like a new mail: the client gives mail no id, so this cannot be ruled out.
+-- Ids from before character scoping ("<base>|<hour>#<k>") are each honoured once, durably (ledger.legacyClaims):
+-- a mail that arrived before ledger.scopedSince and matches an unclaimed one is already recorded, by some
+-- character (ownership unknown). If matching legacy ids exist but all are claimed, the mail is recorded as new and
+-- counted in ledger.legacyAmbiguous: it may be a second copy, or one of them was another character's.
 local visitSeen = {} -- ids seen during this mailbox visit
 
 local function guid()
@@ -118,6 +121,7 @@ local function assign(who, base, hour, present, used, legacyBefore)
         end
         if not any then break end
     end
+    local claims, ambiguous = ns.db.ledger.legacyClaims, false
     if legacyBefore and hour <= legacyBefore then
         for k = 1, 99 do
             local any = false
@@ -125,10 +129,11 @@ local function assign(who, base, hour, present, used, legacyBefore)
                 local old = base .. "|" .. h .. "#" .. k
                 if ids[old] then
                     any = true
-                    if not used[old] then
-                        used[old] = true
+                    if not used[old] and not claims[old] then
+                        used[old], claims[old] = true, true
                         return nil, true, old
                     end
+                    ambiguous = true
                 end
             end
             if not any then break end
@@ -136,10 +141,12 @@ local function assign(who, base, hour, present, used, legacyBefore)
     end
     for k = 1, 999 do
         local id = scoped .. "|" .. hour .. "#" .. k
-        if not ids[id] and not used[id] then return id, false end
+        if not ids[id] and not used[id] then return id, false, nil, ambiguous end
     end
     return nil
 end
+
+local function whole(n) return type(n) == "number" and n >= 0 and n == math.floor(n) and n < 2 ^ 31 end
 
 function Mail.Scan()
     if not (fn("GetInboxNumItems") and fn("GetInboxInvoiceInfo") and fn("GetInboxHeaderInfo")) then
@@ -152,18 +159,20 @@ function Mail.Scan()
     local L, now = ns.db.ledger, time()
     if type(L.present) ~= "table" then L.present = {} end
     if type(L.ahSenders) ~= "table" then L.ahSenders = {} end
+    if type(L.legacyClaims) ~= "table" then L.legacyClaims = {} end
     if not tonumber(L.scopedSince) then L.scopedSince = math.floor(now / 3600) end -- set once, on upgrade
     local present = type(L.present[who]) == "table" and L.present[who] or {}
     local okN, n, total = pcall(GetInboxNumItems)
-    n = okN and tonumber(n) or 0
-    local complete = okN and tonumber(total) ~= nil and tonumber(total) == n
+    local complete = okN and whole(n) and whole(total) and total == n
+    n = okN and whole(n) and n or 0
     local added, known, skipped, why, used = 0, 0, 0, {}, {}
     local unreadable = 0
     for i = 1, n do
         local okH, _, _, sender, subject, _, _, daysLeft = pcall(GetInboxHeaderInfo, i)
         local ok, iType, item, player, bid, buyout, deposit, consignment, _, tenth, eleventh =
             pcall(GetInboxInvoiceInfo, i)
-        if not ok or not okH or type(daysLeft) ~= "number" then complete = false end
+        local ageOK = type(daysLeft) == "number" and daysLeft >= 0 and daysLeft <= Mail.AH_MAIL_DAYS + 1
+        if not ok or not okH or not ageOK then complete = false end
         if ok and okH and iType and type(sender) == "string" then L.ahSenders[sender] = true end
         if ok and okH and not iType and (type(sender) ~= "string" or L.ahSenders[sender] or not next(L.ahSenders)) then
             complete, unreadable = false, unreadable + 1 -- an AH mail without its invoice: maybe still loading
@@ -188,8 +197,13 @@ function Mail.Scan()
                     buyout = buyout, deposit = deposit, consignment = consignment, count = eleventh,
                     subject = subject }, hour, attach)
                 if ev then
-                    local legacy
-                    id, same, legacy = assign(who, ev.base, hour, present, used, tonumber(L.scopedSince))
+                    local legacy, ambiguous
+                    id, same, legacy, ambiguous = assign(who, ev.base, hour, present, used, tonumber(L.scopedSince))
+                    if ambiguous then
+                        L.legacyAmbiguous = (tonumber(L.legacyAmbiguous) or 0) + 1
+                        ns.Log("mail: %s may be a second copy of a mail recorded before 0.23 (recorded)",
+                            tostring(item))
+                    end
                     if legacy then -- recorded before scoping: keep it known under this character's id too
                         id = select(1, assign(who, ev.base, hour, present, used))
                         if id then L.ids[id] = true end
@@ -207,8 +221,12 @@ function Mail.Scan()
             else
                 reason = "no mail age"
             end
+            if not ev and reason ~= "already recorded" and reason ~= "not a settled invoice" then
+                complete = false -- a settled invoice that could not be read this time: absence proves nothing
+            end
             if ev then
                 local res, bad = ns.Ledger.Add(ns.db, ev)
+                if res == nil then complete = false end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events
                 if res then added = added + 1 elseif res == false then known = known + 1 else
                     skipped = skipped + 1
@@ -330,4 +348,12 @@ ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", Mail.OnAuctionCreated)
 ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", Mail.OnPurchase)
 ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", Mail.OnPurchase)
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", function() ahOpen = true end)
-ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() ahOpen = false end) -- a pending burst still waits its quiet time
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() ahOpen = false end)
+-- Logging out with a burst still waiting: its posts are counted as unresolved, never booked or lost silently.
+ns.RegisterEvent("PLAYER_LOGOUT", function()
+    if burst and burst.creates > 0 and ns.db and ns.db.ledger then
+        local L = ns.db.ledger
+        L.unresolvedDeposits = (tonumber(L.unresolvedDeposits) or 0) + burst.creates
+    end
+    burst = nil
+end) -- a pending burst still waits its quiet time

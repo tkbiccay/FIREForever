@@ -73,7 +73,9 @@ function Bags.Counts()
     local c = {}
     for bag = 0, Bags.BAGS do
         local ok, slots = pcall(C_Container.GetContainerNumSlots, bag)
-        if not ok or type(slots) ~= "number" then return nil end
+        if not ok or type(slots) ~= "number" or slots < 0 or slots > 200 or slots ~= math.floor(slots) then
+            return nil
+        end
         for slot = 1, slots do
             local okID, id = pcall(C_Container.GetContainerItemID, bag, slot)
             if not okID or (id ~= nil and (type(id) ~= "number" or id < 1 or id ~= math.floor(id)

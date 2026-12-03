@@ -1204,6 +1204,45 @@ def test_mail_upgrade_keeps_old_ids_and_characters_are_separate():
     assert mail_sales(ns) == 2
 
 
+def test_mail_a_known_invoice_misread_once_is_not_imported_again():
+    lua, ns = mail_client(IDENTICAL)
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_SHOW")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    for bad in ("SALE.days = 29", "SALE.subj = 'Auction successful: Linen Cloth (19)'",
+                "SALE.inv[4], SALE.inv[5] = 'x', 'x'"):
+        lua.execute("SAVED = { days = SALE.days, subj = SALE.subj, bid = SALE.inv[4], bo = SALE.inv[5] } " + bad)
+        g.STUB.FireEvent("MAIL_INBOX_UPDATE")              # same visit, the mail reads badly once ...
+        lua.execute("SALE.days, SALE.subj, SALE.inv[4], SALE.inv[5] = SAVED.days, SAVED.subj, SAVED.bid, SAVED.bo")
+        g.STUB.FireEvent("MAIL_INBOX_UPDATE")              # ... and normally again: still one sale
+        assert mail_sales(ns) == 1, bad
+    lua.execute("GetInboxNumItems = function() return #MAIL, 0 / 0 end")
+    lua.execute("MAIL = {}")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # an impossible total proves no absence
+    lua.execute("MAIL = { SALE } GetInboxNumItems = function() return #MAIL, #MAIL end")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert mail_sales(ns) == 1
+
+
+def test_mail_legacy_ids_are_claimed_once_and_ambiguity_is_counted():
+    lua, ns = mail_client(IDENTICAL)
+    g = lua.globals()
+    ns.db.ledger.ids["sell|Linen Cloth|nil|360|20|" + str(round((1000000 - 0.5 * 86400) / 3600)) + "#1"] = True
+    ns.db.ledger.scopedSince = 999999                       # every mail here arrived before the upgrade
+    g.STUB.FireEvent("MAIL_SHOW")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # Ann's mail matches the one legacy id: known
+    assert mail_sales(ns) == 0
+    lua.execute("MAIL = {}")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # collected
+    g.STUB.FireEvent("MAIL_CLOSED")
+    lua.execute('MAIL = { SALE } WHO = "Bob"')              # Bob's identical mail, same hour
+    g.STUB.FireEvent("MAIL_SHOW")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                   # the legacy id is already claimed: recorded, flagged
+    assert mail_sales(ns) == 1 and ns.db.ledger.legacyAmbiguous == 1
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert mail_sales(ns) == 1
+
+
 def test_mail_unreadable_invoice_or_rejected_event_never_drops_a_present_mail():
     lua, ns = mail_client(IDENTICAL + """
 LETTER = { days = 10.5, subj = "Hello", sender = "Friend" }
@@ -1411,6 +1450,64 @@ def test_ledger_damaged_checkpoint_is_reported_and_never_folded_over():
     assert L.Compact(db, 0) == 0 and db.ledger.base.t == "x"
 
 
+def test_ledger_late_invoice_is_kept_apart_and_the_checkpoint_only_moves_forward():
+    lua, L, db, add = ledger_lua()
+    add(id="b1", t=20, kind="buy", item="Ore", itemID=8, qty=1, gross=100)
+    for i in range(3):
+        add(id="x%d" % i, t=30 + i, kind="buy", item="Cloth", itemID=9, qty=1, gross=1)
+    assert L.Compact(db, 2) == 2 and db.ledger.base.t == 30
+    assert add(id="late", t=10, kind="sell", item="Ore", itemID=8, qty=1, gross=500, fee=25) == (True, "late")
+    r = L.Report(db, None, None)
+    assert (r.sales, r.late, r.incomplete) == (0, 1, True)           # never matched to the later t=20 lot
+    assert add(id="late", t=10, kind="sell", item="Ore", itemID=8, qty=1, gross=500, fee=25) is False
+    assert L.Compact(db, 5) == 0 and db.ledger.base.t == 30            # nothing to fold: never backwards
+
+
+def test_ledger_identity_learned_after_the_checkpoint_and_tied_lots():
+    lua, L, db, add = ledger_lua()
+    add(id="h1", t=1, kind="buy", item="Herb", qty=1, gross=50)       # name only when folded
+    add(id="o1", t=2, kind="buy", item="Ore", itemID=8, qty=1, gross=100)
+    add(id="o2", t=2, kind="buy", item="Ore", itemID=8, qty=1, gross=300)   # same second, recorded later
+    add(id="z", t=9, kind="buy", item="Cloth", itemID=9, qty=1, gross=1)
+    assert L.Compact(db, 1) == 3
+    add(id="s", t=10, kind="sell", item="Ore", itemID=8, qty=1, gross=400, fee=20)
+    assert L.Report(db, 10, None).cogs == 100                          # FIFO order kept through the checkpoint
+    add(id="h5", t=11, kind="buy", item="Herb", itemID=5, qty=1, gross=60)
+    assert L.Report(db, None, None).incomplete is None                 # the folded Herb lot joins itemID 5
+    assert [(l.itemID, l.qty) for l in L.OpenLots(db).values() if l.itemID == 5] == [(5, 2)]
+    add(id="h6", t=12, kind="buy", item="Herb", itemID=6, qty=1, gross=60)  # now ambiguous: basis unsure
+    assert L.Report(db, None, None).incomplete is True
+
+
+def test_ledger_old_or_damaged_checkpoints_are_never_trusted_silently():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=50, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    db.ledger.base = lua.eval("{ t = 10, lots = {}, deposits = {} }")  # saved by 0.21/0.22: no totals
+    assert L.Report(db, None, None).incomplete is True
+    assert L.Report(db, 20, None).incomplete is None
+    add(id="b2", t=60, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    assert L.Compact(db, 1) == 1 and db.ledger.base.historyIncomplete is True
+    assert L.Report(db, None, None).incomplete is True                 # carried through the next fold
+    for bad in ("{ t = 10, lots = { [8] = { { qty = -1, cost = 5 } } }, deposits = {} }",
+                "{ t = 10, lots = {}, deposits = { 7 } }", "{ t = 10, lots = {}, deposits = {}, totals = 1 }", "7"):
+        db.ledger.base = lua.eval(bad)
+        assert L.Report(db, None, None).incomplete is True, bad
+        assert L.Compact(db, 0) == 0
+    assert add(id="after", t=70, kind="buy", item="Ore", itemID=8, qty=1, gross=10) is True
+    assert any(e.id == "after" for e in db.ledger.events.values())     # new evidence is still kept
+
+
+def test_ledger_inferred_families_from_older_versions_and_the_confirmed_result():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=1, kind="buy", item="Ore", itemID=8, qty=3, gross=300)
+    add(id="vendor2|Ore|1|2.1|0", t=2, kind="sell", item="Ore", itemID=8, qty=1, gross=150, fee=0)  # no flag
+    add(id="sell|Ore||400|1|0#1", t=3, kind="sell", item="Ore", qty=1, gross=400, fee=20)
+    add(id="deposit|4|6|n1", t=4, kind="deposit", item="auction deposit", qty=1, gross=6)
+    r = L.Report(db, None, None)
+    assert (r.inferredSales, r.inferredProfit, r.inferredDeposits) == (1, 50, 6)
+    assert (r.profit, r.confirmedProfit) == (50 + 280 - 6, 280)
+
+
 def test_ledger_refund_counts_when_its_mail_arrives():
     lua, L, db, add = ledger_lua()
     h = 3600
@@ -1526,11 +1623,11 @@ def test_reports_and_portfolio_show_ledger_results():
     ns.UI.Show("Reports")
     f = g.FIREForeverFrame
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any(s.startswith("Realised profit +1s 42c") for s in texts), [s for s in texts if "Realised" in s]
+    assert any(s.startswith("Trading result +1s 42c (est.)") for s in texts), [s for s in texts if "Trading" in s]
     ns.UI.Select("Portfolio")
     ns.UI.Select("Overview")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any("Realised profit, 7 days: +1s 42c from 1 sales" in s for s in texts)
+    assert any("Trading result, 7 days (estimate): +1s 42c from 1 sales, +1s 42c from AH invoices" in s for s in texts)
 
 
 COLD = """
@@ -3767,6 +3864,37 @@ def test_vendor_bags_first_buyback_waits_for_its_money():
     lua.execute("MONEY = MONEY - 500 BACK(100, 2, 500)")
     g.STUB.FireEvent("PLAYER_MONEY")
     assert sells(ns) == [] and ns.db.ledger.events[ len(list(ns.db.ledger.events.values())) ].void == "bought back"
+
+
+def test_vendor_list_first_buyback_pairs_and_leftovers_are_counted():
+    lua, ns, g = vendor_client()
+    lua.execute("CLOCK = 0 GetTime = function() return CLOCK end")
+    lua.execute("BAG[1] = { 100, 4 } MONEY = MONEY + 500 SOLD(100, 2, 500)")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    lua.execute("CLOCK = 1 BACK(100, 2, 500)")
+    g.STUB.FireEvent("MERCHANT_UPDATE")                            # the list first ...
+    lua.execute("CLOCK = 1.4 BAG[1] = { 100, 6 } MONEY = MONEY - 500")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # ... then bags and money
+    assert sells(ns) == []
+    lua.execute("CLOCK = 5 BAG[1] = { 100, 5 }")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")                         # an item gone, no money yet ...
+    g.STUB.FireEvent("MERCHANT_CLOSED")                            # ... and the merchant closes
+    assert ns.db.ledger.vendorUnattributed == 1
+
+
+def test_vendor_impossible_slot_counts_are_unreadable():
+    lua, ns, g = vendor_client()
+    for bad in ("-1", "2.5", "1/0"):
+        lua.execute("C_Container.GetContainerNumSlots = function(b) if b == 0 then return %s end return 0 end" % bad)
+        assert ns.Bags.Counts() is None, bad
+
+
+def test_deposit_burst_pending_at_logout_is_unresolved():
+    lua, ns, g, at, deps = deposit_client()
+    at(0, "AUCTION_HOUSE_AUCTION_CREATED")
+    at(0.3, None, 40)
+    g.STUB.FireEvent("PLAYER_LOGOUT")
+    assert deps() == [] and ns.db.ledger.unresolvedDeposits == 1
 
 
 def test_vendor_sale_ids_never_repeat_across_visits():
