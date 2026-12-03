@@ -722,7 +722,7 @@ def test_relist_flips_come_from_recorded_history():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(10000).values())
     assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 10)]   # today's own listing is not market history
-    assert any("resell on the AH at 10s (its usual price, likely not sure)" in l for l in printed(lua)), printed(lua)
+    assert any("market lead: 300" in l for l in log_lines(ns))
 
 
 def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
@@ -807,7 +807,7 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
     flips = [l for l in printed(lua) if "DEAL " in l]
     assert len(flips) == 3, flips                                                  # 1 from the scan + 2
     ns.Flips.FlushAlerts()
-    assert "and 4 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
+    assert "and 3 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
 
 
 def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
@@ -881,7 +881,7 @@ def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     rows = list(ns.Flips.BuyRows(100000).values())
     assert [(r.kind, r.itemID, r.buy, r.sellAt, r.profit, r.where) for r in rows] == [
         ("merchant", 100, 100, 1234, 1073, "Bob")]
-    assert any("MERCHANT" in l and "post on the AH at" in l for l in printed(lua))
+    assert any("market lead: 100" in l for l in log_lines(ns))
     assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
 
 
@@ -1682,7 +1682,7 @@ def test_reports_and_portfolio_show_ledger_results():
     ns.UI.Select("Portfolio")
     ns.UI.Select("Overview")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any("Last 7 days: profit about +1s 42c from 1 sales (+1s 42c confirmed by AH mail)" in s for s in texts)
+    assert any("Last 7 days: profit about +1s 42c from 1 sales (+1s 42c from AH invoices, estimated basis)" in s for s in texts)
 
 
 COLD = """
@@ -1763,9 +1763,9 @@ def test_buy_click_without_auctionator_search_api_explains():
     lua, ns, g = handoff_client()
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     row = lua.eval("{ kind = 'relist', itemID = 100, buy = 100, sellAt = 250, profit = 137 }")
-    assert ns.Handoff.Buy(row).startswith('Search "Thing" in the AH')
+    assert "market estimate only" in ns.Handoff.Buy(row)
     merchant = lua.eval("{ kind = 'merchant', itemID = 100, buy = 100, sellAt = 1234, where = 'Bob' }")
-    assert "buy it from Bob" in ns.Handoff.Buy(merchant)
+    assert "no purchase advised" in ns.Handoff.Buy(merchant)
 
 
 def test_sell_click_on_hold_row_never_picks_up():
@@ -2099,6 +2099,22 @@ C_AuctionHouse.HasFullItemSearchResults = function() return true end""")
     assert "1 stacked listings skipped" in log_lines(ns)[-1]
     alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(100000), 100000)
     assert tot.qty == 1 and tot.profit == 150
+
+
+def test_gear_snapshot_does_not_fund_a_different_variant():
+    lua, ns = flips_client("""{ { itemKey = { itemID = 100, itemLevel = 20 }, minPrice = 100 } }""")
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("""
+C_AuctionHouse.GetNumItemSearchResults = function() return 1 end
+C_AuctionHouse.GetItemSearchResultInfo = function() return { buyoutAmount = 100, quantity = 1, containsOwnerItem = false } end
+C_AuctionHouse.HasFullItemSearchResults = function() return true end
+""")
+    g.STUB.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 100, itemLevel = 20 }"))
+    rows = ns.Flips.BuyRows(100000)
+    assert ns.Depth.Plan(rows, 100000)[1].qty == 1
+    ns.Flips.found["vendor:100"].itemKey.itemLevel = 25
+    assert ns.Depth.Plan(rows, 100000)[1].qty == 0
 
 
 def test_empty_listings_replace_old_depth_and_unknown_own_is_not_planned():
@@ -2561,6 +2577,33 @@ def test_plan_never_builds_a_craft_on_a_partial_snapshot():
     alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
     assert alloc["craft:9"] is None                                       # incomplete list: no shared book
     assert ns.Depth.Book(100) is None
+
+
+def test_partial_commodity_never_funds_a_direct_or_craft_plan():
+    lua, ns, g = shared_client("false")
+    # Both direct strategies and a craft see one incomplete commodity snapshot.
+    ns.Flips.found["relist:100"] = lua.eval("""{ kind = "relist", itemID = 100, buy = 90,
+        sellAt = 1000, perDayLow = 100 }""")
+    rows = lua.eval('{{key="vendor:100",kind="vendor"},{key="relist:100",kind="relist"}}')
+    alloc, tot = ns.Depth.Plan(rows, 10 ** 7)
+    assert tot.qty == 0 and alloc["craft:9"] is None
+
+
+def test_depth_price_tier_changes_with_same_total_and_close_invalidate():
+    lua, ns, g = shared_client()
+    lua.execute("GetTime = function() return 5 end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    old = ns.Flips.found["vendor:100"].depth.cost
+    lua.execute("""C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+      return ({ { unitPrice = 90, quantity = 10, numOwnerItems = 4 },
+                { unitPrice = 145, quantity = 5, numOwnerItems = 0 },
+                { unitPrice = 200, quantity = 99, numOwnerItems = 0 } })[i] end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Flips.found["vendor:100"].depth.cost == old + 25
+    assert ns.Depth.Book(100)[2].unitPrice == 145
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert ns.Depth.Book(100) is None
+    assert ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)[1].qty == 0
 
 
 def test_depth_rereads_a_changed_list_and_ignores_own_only_rows():
@@ -4135,6 +4178,100 @@ def test_vendor_sale_ids_never_repeat_across_visits():
     assert len(ids) == 2 and len(set(ids)) == 2, ids               # same item, qty and second: both kept
 
 
+def _market():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("market", ROOT / "tools" / "market.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_market_feed_counts_sales_only_where_an_auction_cannot_have_expired():
+    m = _market()
+    data = {"auctions": [{"id": 1, "item": {"id": 10}, "quantity": 5, "time_left": "VERY_LONG"},
+                         {"id": 2, "item": {"id": 10}, "quantity": 3, "time_left": "SHORT"},
+                         {"id": 3, "item": {"id": 20}, "quantity": 20, "time_left": "LONG"},
+                         {"id": 4, "item": {"id": 30}, "quantity": 1, "time_left": "MEDIUM"},
+                         {"id": "x", "item": {"id": 40}, "quantity": 1}]}
+    prev = m.listings(data)
+    assert set(prev) == {1, 2, 3, 4}                                   # malformed row dropped
+    cur = {3: (20, 12, "LONG")}                                        # 1, 2, 4 gone; 3 partly bought
+    assert m.sold_between(prev, cur, 3600) == {10: 5, 20: 8}           # SHORT may have expired; MEDIUM (2h) not
+    assert m.sold_between(prev, cur, 1200) == {10: 5, 20: 8, 30: 1}    # 20 min: only SHORT could expire
+    assert m.sold_between(prev, cur, 4 * 3600) is None                 # too long a gap: unusable
+    house = {}
+    m.add_interval(house, 1000000, prev)
+    m.add_interval(house, 1000000 + 3600, cur)
+    hours, pd = m.per_day(house)
+    assert hours == 1.0 and pd == {10: 120.0, 20: 192.0}               # 5 and 8 in one hour, per day
+    assert m.add_interval(house, 1000000 + 40 * 86400, cur)["days"] == {}   # older than KEEP_DAYS: dropped
+    text = m.sales_lua("eu", "Normal", {"A": (80, {10: 2.04, 11: 0.01}), "H": (80, {})}, "2026-12-03T05:00:00+00:00")
+    assert 'A = ";10,2;", -- 80 hours observed' in text and 'H = ";;"' in text and 'N = ";;"' in text
+    assert 'source = "blizzard"' in text and text.isascii()
+
+
+def _quest_pick(lua, D, rows):
+    return D.QuestPick(lua.eval("{" + ",".join("{" + r + "}" for r in rows) + "}"))
+
+
+def test_quest_pick_vendor_is_sure_and_ah_only_when_tradable_fresh_liquid_and_better():
+    lua, ns = new_client()
+    D = ns.Deals
+    r = _quest_pick(lua, D, ["count=1, vendor=100", "count=3, vendor=50", "count=1"])
+    assert (r.pick, r.sure, r.best, r.est) == (2, 150, None, None)          # count multiplies vendor value
+    liquid = "count=1, vendor=100, ah=1000, ageDays=1, liquid=true, bindType=%s"
+    r = _quest_pick(lua, D, ["count=1, vendor=300", liquid % "2"])
+    assert (r.pick, r.sure, r.best, r.est) == (1, 300, 2, 950)             # BoE, fresh, liquid: est. after cut
+    for bind in ("1", "4", "nil"):                                            # BoP, quest, unknown: vendor only
+        r = _quest_pick(lua, D, ["count=1, vendor=300", liquid % bind])
+        assert (r.pick, r.best) == (1, None), bind
+    for bad in ("count=1, vendor=100, ah=1000, ageDays=3, liquid=true, bindType=0",   # stale
+                "count=1, vendor=100, ah=1000, liquid=true, bindType=0",              # age unknown
+                "count=1, vendor=100, ah=1000, ageDays=0, liquid=false, bindType=0",  # thin market
+                "count=1, vendor=100, ah=310, ageDays=0, liquid=true, bindType=0"):   # 294 after cut < 300 sure
+        r = _quest_pick(lua, D, ["count=1, vendor=300", bad])
+        assert (r.pick, r.best) == (1, None), bad
+    r = _quest_pick(lua, D, ["count=1, ah=1000, ageDays=0, liquid=true, bindType=0", "count=1"])
+    assert (r.pick, r.sure, r.best, r.est) == (None, 0, 1, 950)            # no vendor price anywhere
+    assert _quest_pick(lua, D, ["count=1", "count=2, vendor=0"]) == (None, "no price")
+
+
+QUEST_CLIENT = """
+QCHOICES = { {id = 101, n = 1}, {id = 102, n = 2} }
+UNCACHED = {}
+function GetNumQuestChoices() return #QCHOICES end
+function GetQuestItemInfo(kind, i) return "x", nil, QCHOICES[i].n, 2, true, QCHOICES[i].id end
+function GetQuestItemLink(kind, i) return "|Hitem:" .. QCHOICES[i].id .. "::|h[I" .. QCHOICES[i].id .. "]|h" end
+C_Item = { GetItemInfo = function(id)
+  if UNCACHED[id] then return nil end
+  local vendor = id == 101 and 500 or 300
+  return "I" .. id, "[I" .. id .. "]", 2, nil, nil, nil, nil, 1, "INVTYPE_CHEST", nil, vendor, 4, 0, 1
+end, RequestLoadItemDataByID = function(id) end }
+"""
+
+
+def test_quest_reward_panel_prints_the_vendor_pick_and_waits_for_item_data():
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT)
+    g = lua.globals()
+    g.STUB.FireEvent("QUEST_COMPLETE")
+    assert any("take #2 |Hitem:102::|h[I102]|h, vendor 6s (sure)" in l for l in printed(lua)), printed(lua)   # 2 x 300 > 500
+    assert not any("AH" in l for l in printed(lua))                       # BoP: no AH estimate
+    lua.execute("UNCACHED[101] = true STUB.printed = {}")
+    g.STUB.FireEvent("QUEST_COMPLETE")
+    assert printed(lua) == [] and any("not cached yet" in l for l in log_lines(ns))
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 999, True)                # still not cached: still quiet
+    assert printed(lua) == []
+    lua.execute("UNCACHED[101] = nil")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 101, True)
+    assert len(printed(lua)) == 1 and "take #2" in printed(lua)[0]
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 101, True)                # answered once only
+    assert len(printed(lua)) == 1
+    lua.execute("QCHOICES = { {id = 101, n = 1} } STUB.printed = {}")
+    g.STUB.FireEvent("QUEST_COMPLETE")                                    # one reward: nothing to choose
+    assert printed(lua) == []
+
+
 def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     lua, ns = ui_client()
     lua.execute(CRAFT)
@@ -4162,41 +4299,59 @@ def test_relist_needs_items_that_sell_on_this_house():
     D, g = ns.Deals, lua.globals()
     liq = "{ scans = 14, days = 14, median = 10, low = 10%s }"
     assert D.Liquid(lua.eval(liq % ", sold = 1")) is True
-    assert D.Liquid(lua.eval(liq % ", sold = 0.5")) == (False, "not selling")
-    assert D.Liquid(lua.eval(liq % "")) == (False, "not selling")                       # unknown is not selling
+    for sold in ("0.5", "0/0", "math.huge", "nil"):
+        assert D.Liquid(lua.eval(liq % (", sold = " + sold))) == (False, "not selling")
     ns.Prices.SoldPerDay = g.TEST_REAL_SOLD
-    ns.salesData = lua.eval('{ A = ";100,2.5;7,0;", H = ";100,40;" }')
-    assert ns.Prices.SoldPerDay(100) == (None, "faction unknown")                     # stub: no faction API
-    lua.execute('UnitFactionGroup = function() return "Alliance" end')
-    assert ns.Prices.SoldPerDay(100) == 2.5 and ns.Prices.SoldPerDay(7) == 0
+    lua.execute("""
+UnitFactionGroup = function() return "Horde" end
+GetCurrentRegion = function() return 3 end
+Auctionator = { State = { CurrentRealm = "PvE Horde" } }
+""")
+    ns.salesData = lua.eval('{ region="eu", ruleset="normal", day=math.floor(time()/86400), at="today", H=";100,40;7,0;" }')
+    assert ns.Prices.SoldPerDay(100) == (None, "faction AH not confirmed")
+    ns.Handoff.ahOpen = True
+    assert ns.Prices.ConfirmMarket("eu", "normal", "neutral")[0] is False
+    assert ns.Prices.ConfirmMarket("us", "normal", "faction")[0] is False
+    assert ns.Prices.ConfirmMarket("eu", "normal", "faction") is True
+    assert ns.Prices.SoldPerDay(100) == 40 and ns.Prices.SoldPerDay(7) == 0
     assert ns.Prices.SoldPerDay(8) == (None, "not in sales data")
-    lua.execute('UnitFactionGroup = function() return "Horde" end')
-    assert ns.Prices.SoldPerDay(100) == 40                                            # reparsed for the side
+    lua.execute('GetCurrentRegion = function() return 1 end')
+    assert ns.Prices.SoldPerDay(100) == (None, "region mismatch")
+    lua.execute('GetCurrentRegion = function() return 3 end; Auctionator.State.CurrentRealm = "PvP Horde"')
+    assert ns.Prices.SoldPerDay(100) == (None, "ruleset or market unknown")
+    lua.execute('Auctionator.State.CurrentRealm = "PvE Horde"')
+    ns.salesData.day = ns.salesData.day - 4
+    assert ns.Prices.SoldPerDay(100) == (None, "sales data stale")
+    ns.salesData.day = ns.salesData.day + 4
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert ns.Prices.SoldPerDay(100) == (None, "faction AH not confirmed")
+    assert D.VendorFlip(100, 200, 1) == 100
     shipped = (ROOT / "SalesData.lua").read_text(encoding="ascii")
-    assert 'source = "blizzard"' in shipped or \
-        shipped.startswith("-- Data: ForeverDB.net (https://foreverdb.net)")           # GPL-3 7(b) credit kept
+    assert 'source = "blizzard"' in shipped or shipped.startswith("-- Data: ForeverDB.net (https://foreverdb.net)")
 
 
 def test_relist_quantity_follows_sales_not_listings():
     lua, ns = new_client()
     D = ns.Deals
-    assert D.RelistCap(40, 100) == 20          # 40 a day x 2 days x 25%
-    assert D.RelistCap(40, 8) == 8             # never more than a typical day's listed supply
+    assert D.RelistCap(40, 100) == 20
+    assert D.RelistCap(40, 8) == 8
     assert D.RelistCap(1, 10) == 1 and D.RelistCap(3, None) == 1
     assert D.RelistCap(0.5, 10) is None and D.RelistCap(None, 10) is None
-
-    # In the plan: 50 units listed under the cap, sells 6 a day -> plan at most 3 (2 days x 25%)
-    g = lua.globals()
+    assert D.RelistCap(float("nan"), 10) is None and D.RelistCap(float("inf"), 10) is None
     lua.execute("time = function() return 1000 end")
-    ns.Flips.found["relist:300"] = lua.eval("""{ key = "relist:300", kind = "relist", itemID = 300, buy = 100,
-        sellAt = 10000, profit = 9000, days = 10, perDayLow = 30, sold = 6, depth = { at = 1000, qty = 50,
-        source = "item", listings = { { unitPrice = 100, quantity = 50 } } } }""")
-    rows = lua.eval('{ { key = "relist:300", kind = "relist", itemID = 300, buy = 100, profit = 9000 } }')
+    ns.Prices.SoldPerDay = lua.eval("function() return 6 end")
+    ns.Flips.found["relist:300"] = lua.eval("""{ key = "relist:300", kind = "relist", itemID = 300,
+        buy = 100, sellAt = 10000, profit = 9000, days = 10, perDayLow = 30, sold = 999 }""")
+    ns.Depth.snap[300] = lua.eval("""{ at=1000, source="commodity", complete=true, bad=0, own=0,
+        ownUnknown=false, listings={{unitPrice=100, quantity=50}} }""")
+    rows = lua.eval('{{ key="relist:300",kind="relist",itemID=300 }}')
+    assert ns.Depth.Plan(rows, 10000000)[1].qty == 0   # production gate: deposits unverified
+    assert D.ScenarioProfit(1000) == 340 and D.ScenarioProfit(0) is None
+    ns.Depth.RELIST_FUNDING = True   # exercise sizing capability in isolation, not the shipped setting
     alloc, tot = ns.Depth.Plan(rows, 10000000)
-    assert alloc["relist:300"].qty == 3, alloc["relist:300"].qty
-    a = alloc["relist:300"]                                   # shown as expected value, the target kept
-    assert a.target == 3 * (9500 - 100) and a.profit == 3 * 9400 * 34 // 100 and tot.profit == a.profit
-    assert ns.Deals.Expected(1000) == 340
+    assert alloc["relist:300"].qty == 3
+    ns.Prices.SoldPerDay = lua.eval("function() return nil end")
+    assert ns.Depth.Plan(rows, 10000000)[1].qty == 0
 
 
 def main():
