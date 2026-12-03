@@ -104,35 +104,51 @@ local function inferred(e)
 end
 Ledger.IsInferred = inferred
 
--- The checkpoint as saved, checked field by field. Returns base, or nil and status: "damaged" (present but
--- unusable: it is kept, never folded over, and results that depend on it are incomplete) or nil (none).
+-- The checkpoint as saved, checked field by field (every value replay reads, and that lots, deposits and refunds
+-- are on the right side of its time). Returns base, or nil and status: "damaged" (present but unusable: it is
+-- kept, never folded over, and results that depend on it are incomplete) or nil (none).
 local function pos(n) return int(n) and n > 0 end
+-- A list 1..n with no holes, every entry passing ok.
+local function array(t, ok)
+    if type(t) ~= "table" then return false end
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    if n ~= #t then return false end
+    for _, v in ipairs(t) do if not ok(v) then return false end end
+    return true
+end
+
 local function checkpoint(L)
     local b = L.base
     if b == nil then return nil end
-    if type(b) ~= "table" or not int(b.t) or type(b.lots) ~= "table" or type(b.deposits) ~= "table" then
-        return nil, "damaged"
+    if type(b) ~= "table" or not int(b.t) or type(b.lots) ~= "table" then return nil, "damaged" end
+    local function lotOK(lot)
+        return type(lot) == "table" and pos(lot.qty) and int(lot.cost) and lot.cost >= 0
+            and (lot.t == nil or (int(lot.t) and lot.t <= b.t)) and (lot.n == nil or int(lot.n))
     end
     for k, l in pairs(b.lots) do
-        if (type(k) ~= "number" and type(k) ~= "string") or type(l) ~= "table" then return nil, "damaged" end
-        for _, lot in ipairs(l) do
-            if type(lot) ~= "table" or not pos(lot.qty) or not int(lot.cost) or lot.cost < 0 then
-                return nil, "damaged"
-            end
-        end
+        if (type(k) ~= "number" and type(k) ~= "string") or not array(l, lotOK) then return nil, "damaged" end
     end
-    for _, d in ipairs(b.deposits) do
-        if type(d) ~= "table" or not int(d.t) or not pos(d.left) then return nil, "damaged" end
-    end
-    for _, r in ipairs(type(b.pending) == "table" and b.pending or {}) do
-        if type(r) ~= "table" or not int(r.t) or not pos(r.gross) or type(r.id) ~= "string" then
-            return nil, "damaged"
-        end
-    end
-    for _, f in ipairs({ "labels", "names", "totals", "guessed", "pending" }) do
+    if not array(b.deposits, function(d)
+        return type(d) == "table" and int(d.t) and d.t <= b.t and pos(d.left)
+    end) then return nil, "damaged" end
+    if b.pending ~= nil and not array(b.pending, function(r)
+        return type(r) == "table" and int(r.t) and r.t > b.t and pos(r.gross) and type(r.id) == "string"
+            and (r.n == nil or int(r.n))
+    end) then return nil, "damaged" end
+    for _, f in ipairs({ "labels", "names", "totals", "guessed" }) do
         if b[f] ~= nil and type(b[f]) ~= "table" then return nil, "damaged" end
     end
-    if b.lost ~= nil and not int(b.lost) then return nil, "damaged" end
+    for _, v in pairs(b.totals or {}) do if not int(v) then return nil, "damaged" end end
+    for _, v in pairs(b.labels or {}) do if type(v) ~= "string" then return nil, "damaged" end end
+    for name, set in pairs(b.names or {}) do
+        if type(name) ~= "string" or type(set) ~= "table" then return nil, "damaged" end
+        for id in pairs(set) do if not pos(id) then return nil, "damaged" end end
+    end
+    for _, v in pairs(b.guessed or {}) do
+        if v ~= false and not pos(v) and type(v) ~= "string" then return nil, "damaged" end
+    end
+    if b.lost ~= nil and (not int(b.lost) or b.lost < 0) then return nil, "damaged" end
     return b
 end
 
@@ -285,7 +301,7 @@ function Ledger.Add(db, ev)
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
     if ev.deposit ~= nil and (not int(ev.deposit) or ev.deposit < 0) then return nil, "bad deposit" end
     if ev.itemID ~= nil and (not int(ev.itemID) or ev.itemID < 1) then return nil, "bad item id" end
-    if ev.arrived ~= nil and not int(ev.arrived) then return nil, "bad arrival" end
+    if ev.arrived ~= nil and (not int(ev.arrived) or ev.arrived < ev.t) then return nil, "bad arrival" end
     L.n = (int(L.n) and L.n or #L.events) + 1
     local fee = ev.fee -- nil on a sale: AH cut unknown
     if ev.kind ~= "sell" then fee = 0 end
@@ -295,7 +311,8 @@ function Ledger.Add(db, ev)
     L.ids[ev.id] = true
     Ledger.lastDropped = 0
     local base = checkpoint(L)
-    if base and e.t <= base.t then
+    -- Late: the trade, or the refund it brings, would land at or before the checkpoint.
+    if base and (e.t <= base.t or (e.kind == "sell" and e.deposit and refundOf(e).t <= base.t)) then
         L.late = type(L.late) == "table" and L.late or {}
         L.late[#L.late + 1] = e
         return true, "late"

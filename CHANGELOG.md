@@ -29,6 +29,11 @@ additively; older entries keep counting.
   incomplete; legacy ids are claimed once, durably, and a possible second copy is recorded and counted. Merchant:
   list-first buybacks pair; unpaired sale-like changes, changes pending at close and failed voids are counted;
   impossible slot counts are unreadable. A deposit burst still pending at logout is counted as unresolved.
+- Final review fixes: a mail age outside 0..31 days (or not a number) never imports or claims an id; the
+  checkpoint check covers every value replay reads (lot and deposit times, lot order fields, holes, totals,
+  pending refunds after the cut, names), so a malformed one is reported, never sorted or replayed; an arrival
+  before its trade is rejected and a sale whose refund would land at or before the checkpoint is late. Overview
+  says when results are incomplete; Reports shows possible second copies of pre-0.23 mail.
 
 ## 0.22.1 - 2026-12-02
 

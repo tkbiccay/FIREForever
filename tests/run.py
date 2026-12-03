@@ -1224,6 +1224,18 @@ def test_mail_a_known_invoice_misread_once_is_not_imported_again():
     assert mail_sales(ns) == 1
 
 
+def test_mail_ages_out_of_range_never_import_or_claim():
+    lua, ns = mail_client(IDENTICAL)
+    g = lua.globals()
+    ns.db.ledger.scopedSince = 99999999
+    for age in ("31.5", "-0.5", "0 / 0", "1 / 0", "-1 / 0"):
+        lua.execute("SALE.days = " + age)
+        g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+        assert mail_sales(ns) == 0, age
+        assert not any(True for _ in ns.db.ledger.legacyClaims.keys()), age
+        assert not any(True for _ in (ns.db.ledger.present["Player-1-Ann"] or lua.table()).keys()), age
+
+
 def test_mail_legacy_ids_are_claimed_once_and_ambiguity_is_counted():
     lua, ns = mail_client(IDENTICAL)
     g = lua.globals()
@@ -1495,6 +1507,47 @@ def test_ledger_old_or_damaged_checkpoints_are_never_trusted_silently():
         assert L.Compact(db, 0) == 0
     assert add(id="after", t=70, kind="buy", item="Ore", itemID=8, qty=1, gross=10) is True
     assert any(e.id == "after" for e in db.ledger.events.values())     # new evidence is still kept
+
+
+def test_ledger_checkpoint_values_replay_reads_are_validated():
+    lua, L, db, add = ledger_lua()
+    add(id="b", t=50, kind="buy", item="Ore", itemID=8, qty=1, gross=10)
+    good = "{ t = 10, lots = {}, deposits = {}, totals = {} }"
+    db.ledger.base = lua.eval(good)
+    assert L.Report(db, None, None).incomplete is None
+    bad = [
+        "{ t = 10, lots = { [8] = { { qty = 1, cost = 5, t = 'bad' } }, ['name:Ore'] = { { qty = 1, cost = 5, t = 3 } } },"
+        " deposits = {} }",                                                        # would crash the merge sort
+        "{ t = 10, lots = { [8] = { { qty = 1, cost = 5, t = 3, n = 'x' } } }, deposits = {} }",
+        "{ t = 10, lots = { [8] = { [1] = { qty = 1, cost = 5 }, [3] = { qty = 1, cost = 5 } } }, deposits = {} }",
+        "{ t = 10, lots = { [8] = { { qty = 1, cost = 5, t = 30 } } }, deposits = {} }",   # after the cut
+        "{ t = 10, lots = {}, deposits = {}, totals = { profit = 0 / 0 } }",
+        "{ t = 10, lots = {}, deposits = {}, totals = { profit = 1 / 0 } }",
+        "{ t = 10, lots = {}, deposits = {}, pending = { { t = 5, gross = 30, id = 's~' } } }",  # before the cut
+        "{ t = 10, lots = {}, deposits = { { t = 20, left = 5 } } }",
+        "{ t = 10, lots = {}, deposits = {}, names = { Ore = { [0.5] = true } } }",
+    ]
+    for b in bad:
+        db.ledger.base = lua.eval(b)
+        r = L.Report(db, None, None)                                    # never an error
+        assert r.incomplete is True, b
+        assert L.Compact(db, 0) == 0, b
+        L.OpenLots(db)
+
+
+def test_ledger_a_refund_that_would_land_before_the_checkpoint_is_late():
+    lua, L, db, add = ledger_lua()
+    db.ledger.base = lua.eval("{ t = 100, lots = {}, deposits = { { t = 90, left = 30 } }, totals = {} }")
+    assert add(id="s", t=101, arrived=90, kind="sell", item="Ore", qty=1, gross=50, fee=2, deposit=30) == \
+        (None, "bad arrival")                                           # arrival before the trade: invalid
+    assert add(id="s2", t=95, arrived=150, kind="sell", item="Ore", qty=1, gross=50, fee=2,
+               deposit=30) == (True, "late")
+    lua2, L2, db2, add2 = ledger_lua()
+    db2.ledger.base = lua2.eval("{ t = 100, lots = {}, deposits = { { t = 90, left = 30 } }, totals = {} }")
+    db2.ledger.events = lua2.table()
+    # legacy sale with no arrival: its refund falls at t + delay, after the checkpoint
+    assert add2(id="s3", t=101, kind="sell", item="Ore", qty=1, gross=50, fee=2, deposit=30) is True
+    assert L2.Report(db2, None, None).depositsRefunded == 30
 
 
 def test_ledger_inferred_families_from_older_versions_and_the_confirmed_result():

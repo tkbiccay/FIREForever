@@ -191,7 +191,7 @@ function Mail.Scan()
                 if okA then attach = { itemID = tonumber(aID), count = tonumber(aCount) } end
             end
             local ev, reason, id, same
-            if okH and type(daysLeft) == "number" and daysLeft ~= math.floor(daysLeft) then
+            if okH and ageOK and daysLeft ~= math.floor(daysLeft) then
                 local hour = arrivalHour(daysLeft, now)
                 ev, reason = Mail.EventFrom({ type = iType, item = item, player = player, bid = bid,
                     buyout = buyout, deposit = deposit, consignment = consignment, count = eleventh,
@@ -216,7 +216,7 @@ function Mail.Scan()
                         if same then ev, reason = nil, "already recorded" end
                     end
                 end
-            elseif okH and type(daysLeft) == "number" then
+            elseif okH and ageOK then
                 reason = "mail age not precise"
             else
                 reason = "no mail age"

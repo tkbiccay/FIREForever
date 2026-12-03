@@ -114,8 +114,9 @@ views.Overview = function(content)
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
             foot:SetText(string.format("Trading result, 7 days (estimate): %s%s from %d sales, %s%s from AH "
-                .. "invoices. est. = estimate from current prices.", rep.profit >= 0 and "+" or "", money(rep.profit),
-                rep.sales, rep.confirmedProfit >= 0 and "+" or "", money(rep.confirmedProfit)))
+                .. "invoices%s. est. = estimate from current prices.", rep.profit >= 0 and "+" or "",
+                money(rep.profit), rep.sales, rep.confirmedProfit >= 0 and "+" or "", money(rep.confirmedProfit),
+                rep.incomplete and " (incomplete: see Reports)" or ""))
             color(foot, rep.profit >= 0 and C.good or C.bad)
         else
             foot:SetText("No AH sales recorded yet: open your mailbox after AH activity and Reports fills in. "
@@ -611,6 +612,11 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("Estimated, not confirmed by the game: %d vendor sales (%s profit) "
                 .. "and %s deposits, worked out from bag and money changes.", r.inferredSales,
                 money(r.inferredProfit), money(r.inferredDeposits))
+        end
+        local copies = tonumber(L.legacyAmbiguous) or 0
+        if copies > 0 then
+            notes[#notes + 1] = string.format("%d invoices may be second copies of mail recorded before 0.23 "
+                .. "(counted).", copies)
         end
         local skippedVendor = tonumber(L.vendorUnattributed) or 0
         if skippedVendor > 0 then
