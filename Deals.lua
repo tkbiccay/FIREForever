@@ -77,6 +77,14 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
 end
 
+-- Expected profit of a relist from its target profit. Replay of the shipped relist rule with the sales gate on
+-- Auctionator's real history (tools/replay.py, 569 signals, 2026-12-03): realised profit was 34% of the target
+-- profit (bootstrap by item, 90%: 20-49%); 1 in 4 signals lost money. Integer maths.
+Deals.RELIST_REALISE = 34
+function Deals.Expected(targetProfit)
+    return math.floor(targetProfit * Deals.RELIST_REALISE / 100)
+end
+
 -- How many units of one item to hold for relisting: what you can expect to sell within SELL_DAYS if your listings
 -- take SHARE % of the house's daily sales (sold: units sold a day, Prices.SoldPerDay), never more than a typical
 -- day's listed supply (listedLow, AtrDB.Liquidity low). Units already held are subtracted by the allocator.

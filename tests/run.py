@@ -4193,6 +4193,9 @@ def test_relist_quantity_follows_sales_not_listings():
     rows = lua.eval('{ { key = "relist:300", kind = "relist", itemID = 300, buy = 100, profit = 9000 } }')
     alloc, tot = ns.Depth.Plan(rows, 10000000)
     assert alloc["relist:300"].qty == 3, alloc["relist:300"].qty
+    a = alloc["relist:300"]                                   # shown as expected value, the target kept
+    assert a.target == 3 * (9500 - 100) and a.profit == 3 * 9400 * 34 // 100 and tot.profit == a.profit
+    assert ns.Deals.Expected(1000) == 340
 
 
 def main():

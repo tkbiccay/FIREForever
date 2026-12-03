@@ -179,7 +179,7 @@ local function planText(alloc, tot)
         if key:match("^vendor:") or key:match("^craft:") then sure = sure + a.profit else spec = spec + a.profit end
     end
     if planned == 0 then return nil end
-    return string.format("Plan: spend %s on %d deals: +%s guaranteed (vendor), +%s if relists sell "
+    return string.format("Plan: spend %s on %d deals: +%s guaranteed (vendor), +%s expected from relists "
         .. "(listings from the last %d min). %s left%s.", money(tot.cost), planned, money(sure), money(spec),
         math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
         ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold")) or "")
@@ -243,7 +243,8 @@ local function buyView(content, kind)
             local deal = ns.Flips.found[d.key]
             local a = alloc[d.key]
             if a then
-                r.cells[6]:SetText(string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)))
+                local approx = a.target and "~" or ""
+                r.cells[6]:SetText(string.format("%d = %s+%s", a.qty, approx, ns.Money.Short(a.profit)))
                 color(r.cells[6], C.good)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
                 r.cells[6]:SetText("no gold")
@@ -268,9 +269,11 @@ local function buyView(content, kind)
             if d.kind == "relist" then
                 r.cells[7]:SetText(d.sold and string.format("%g/day", d.sold) or (d.days .. "d data"))
                 r.tip = string.format("Relist target %s (a price reached often over %d days). About %s sold a day on "
-                    .. "your faction's AH (ForeverDB.net data, as of %s); estimate, not guaranteed.", money(d.sellAt),
+                    .. "your faction's AH (ForeverDB.net data, as of %s). Expected about +%s each, not +%s: on past data a third "
+                    .. "of the target profit was realised and 1 relist in 4 lost money.", money(d.sellAt),
                     d.days, d.sold and string.format("%g", d.sold) or "?",
-                    ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?") .. depthTip
+                    ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?",
+                    money(ns.Deals.Expected(d.profit)), money(d.profit)) .. depthTip
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",

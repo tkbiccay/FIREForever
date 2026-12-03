@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Honest relist profit: plans, Overview and the next-step line show a relist's expected profit (34% of its target
+  profit), not the target. Replay on Auctionator's real history: a third of the target profit was realised
+  (90% range 20-49%) and 1 relist in 4 lost money. Vendor profit stays guaranteed.
 - Relist sizing from sales: the plan buys at most what should sell in 2 days if your listings take 25% of the
   house's daily sales (at least 1, never more than a typical day's listed supply), minus what you already hold.
   Before, it was a day of *listed* supply, which over-bought slow items.

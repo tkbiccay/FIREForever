@@ -271,7 +271,16 @@ function Depth.Plan(rows, gold)
         end
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
-    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
+    local alloc, tot = ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
+    -- Relist profit is shown as expected value, not the target (Deals.Expected): every total reads from here.
+    for key, a in pairs(alloc) do
+        if key:match("^relist:") then
+            a.target = a.profit
+            a.profit = ns.Deals.Expected(a.profit)
+            tot.profit = tot.profit - a.target + a.profit
+        end
+    end
+    return alloc, tot
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)
