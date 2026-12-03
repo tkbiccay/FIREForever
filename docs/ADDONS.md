@@ -38,6 +38,14 @@ ruleset, faction and neutral AH).
 - Not installed in game. Goonberg Data's public release can feed tools/ replays (liquidity, sales estimates)
   for your own market, like the Auctionator history today.
 
+## Market data sources (ranked 2026-12-03)
+
+1. Blizzard's Game Data API (namespace `dynamic-forever-<region>`, `/data/wow/ruleset/<id>/auctions/<house>`):
+   our own hourly feed, tools/market.py. Blizzard data may be kept 30 days: only derived averages are published.
+2. Our ledger (real sales). 3. ForeverDB.net data (GPL-3, credited). 4. Auctionator in game.
+5. Goonberg Data release: offline checks only (no licence stated for the data).
+Not usable: Undermine Exchange (terms forbid automated collection and compiling), TSM (ARR).
+
 ## Not used
 
 | Addon | Why not |

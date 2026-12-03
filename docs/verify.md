@@ -447,3 +447,13 @@ Sell one cheap item at a neutral AH (Booty Bay, Gadgetzan or Everlook) and one a
 sale mails arrive, the debug log shows `mail raw invoice: seller | <item> | ... cut=<N>`. Expected: about 5% of
 the price at your faction's AH and about 15% at the neutral one. Report both lines. Until confirmed, deals and
 estimates assume 5%: do not use FIREForever's prices at a neutral AH.
+
+## 30. Market feed (GitHub, not in game)
+
+1. Create a client at https://develop.battle.net/access/clients, then add the repository secrets
+   `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (Settings > Secrets and variables > Actions).
+2. Actions > market > Run workflow. Expected log: `Normal A: N auctions at <date>, 0 hours observed`, the same
+   for H and N, and no "expected ..." error (that would mean a wrong house id). If your realm is not EU Normal,
+   set the variables `MARKET_REGION` / `MARKET_RULESET` (e.g. `us`, `PvP`).
+3. After 3 days: a pull request "Data: sales per day (Blizzard AH)" appears; its SalesData.lua says
+   `source = "blizzard"`. Merge it after the sales-gate PR; in game the debug log shows the new date.

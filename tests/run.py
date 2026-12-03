@@ -3962,6 +3962,39 @@ def test_vendor_sale_ids_never_repeat_across_visits():
     assert len(ids) == 2 and len(set(ids)) == 2, ids               # same item, qty and second: both kept
 
 
+
+def _market():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("market", ROOT / "tools" / "market.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_market_feed_counts_sales_only_where_an_auction_cannot_have_expired():
+    m = _market()
+    data = {"auctions": [{"id": 1, "item": {"id": 10}, "quantity": 5, "time_left": "VERY_LONG"},
+                         {"id": 2, "item": {"id": 10}, "quantity": 3, "time_left": "SHORT"},
+                         {"id": 3, "item": {"id": 20}, "quantity": 20, "time_left": "LONG"},
+                         {"id": 4, "item": {"id": 30}, "quantity": 1, "time_left": "MEDIUM"},
+                         {"id": "x", "item": {"id": 40}, "quantity": 1}]}
+    prev = m.listings(data)
+    assert set(prev) == {1, 2, 3, 4}                                   # malformed row dropped
+    cur = {3: (20, 12, "LONG")}                                        # 1, 2, 4 gone; 3 partly bought
+    assert m.sold_between(prev, cur, 3600) == {10: 5, 20: 8}           # SHORT may have expired; MEDIUM (2h) not
+    assert m.sold_between(prev, cur, 1200) == {10: 5, 20: 8, 30: 1}    # 20 min: only SHORT could expire
+    assert m.sold_between(prev, cur, 4 * 3600) is None                 # too long a gap: unusable
+    house = {}
+    m.add_interval(house, 1000000, prev)
+    m.add_interval(house, 1000000 + 3600, cur)
+    hours, pd = m.per_day(house)
+    assert hours == 1.0 and pd == {10: 120.0, 20: 192.0}               # 5 and 8 in one hour, per day
+    assert m.add_interval(house, 1000000 + 40 * 86400, cur)["days"] == {}   # older than KEEP_DAYS: dropped
+    text = m.sales_lua("eu", "Normal", {"A": (80, {10: 2.04, 11: 0.01}), "H": (80, {})}, "2026-12-03T05:00:00+00:00")
+    assert 'A = ";10,2;", -- 80 hours observed' in text and 'H = ";;"' in text and 'N = ";;"' in text
+    assert 'source = "blizzard"' in text and text.isascii()
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
