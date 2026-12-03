@@ -124,7 +124,8 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | Auctionator calls RegisterForDBUpdate callbacks after every search, not only after a full scan. | [in-game] | 2026-12-01 | - |
 | `C_TradeSkillUI.GetAllRecipeIDs` lists only the open profession's recipes; `GetRecipeInfo(id).learned`, `GetRecipeSchematic(id, false)` give reagents (`reagentSlotSchematics`) and `outputItemID`/`quantityMin`. Used by KorwinEconomy on 1.60.1. | [addon] | 2026-12-02 | 23 |
 | `Auctionator.API.v1.GetVendorPriceByItemID` returns what a merchant charges (Auctionator's merchant price cache), not what a vendor pays. | [addon] | 2026-12-02 | 23 |
-| `GetNumBuybackItems()` returns the merchant buyback list length (rises on a sale, falls on a buyback); `MERCHANT_UPDATE` fires when it changes. Buybacks are only voided when it falls. | Unverified | 2026-12-02 | 24 |
+| `GetNumBuybackItems()` returns the merchant buyback list length; `GetBuybackItemInfo(i)` returns name, texture, price (stack total), quantity; `GetBuybackItemLink(i)` an item link; `MERCHANT_UPDATE` fires when the list changes. A buyback is voided only when an entry with the same item, quantity and price leaves the list. | Unverified | 2026-12-02 | 24 |
+| `UnitGUID("player")` is stable per character; mail ids are scoped by it (0.23.0). | Unverified | 2026-12-02 | 24 |
 | `GetInboxNumItems()` returns `shown, total`; equal values mean the whole inbox is loaded. Mail identity only drops an id after such a read. | Unverified | 2026-12-02 | 24 |
 | `MAIL_SHOW` / `MAIL_CLOSED` fire on opening and closing the mailbox. | Unverified | 2026-12-02 | 24 |
 | `C_TradeSkillUI.GetRecipeSchematic(id, false)` gives `outputItemID`, `quantityMin`, and `reagentSlotSchematics` with `quantityRequired`, `reagentType` (Basic for normal reagents), `required` and `reagents[].itemID`. Missing values make a recipe unpriced. | Unverified | 2026-12-02 | 25 |

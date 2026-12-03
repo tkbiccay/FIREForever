@@ -113,39 +113,72 @@ ns.RegisterEvent("MERCHANT_SHOW", Merchant.Scan)
 
 -- Vendor sales of stock you bought on the AH (vendor flips) go into the ledger, so realised profit and
 -- held stock stay right. While a merchant is open, each bag, money or buyback-list change is compared with
--- the last settled state: one item gone and money up by exactly its vendor value = a sale
--- (Ledger.MatchVendorSale). Bags are read strictly (any unreadable slot: no evidence). Half a change (money or
--- bags alone) waits at most PAIR_SECONDS for the other half, then is forgotten. Only items with an unsold
--- recorded purchase are recorded. A buyback needs the client's buyback list to shrink, and voids (never
--- deletes) the one sale this visit it matches; if matching sales include unrecorded ones, which was bought
--- back is unknown, so nothing changes and it is counted as unresolved. Unverified on Forever: check 24.
+-- the last settled state, and failing that with the previous observation (so a repair just before a sale, or
+-- money arriving before the bags, still pairs): one item gone and money up by exactly its vendor value = a
+-- sale (Ledger.MatchVendorSale). Such a sale is inferred, not confirmed by the client, and is recorded as
+-- inferred. Bags and money are read strictly (anything unreadable: no evidence). Half a change, in either
+-- direction, waits at most PAIR_SECONDS for the other half, then is forgotten and counted. Only items with an
+-- unsold recorded purchase are recorded. A buyback needs the buyback list to lose an entry with the same item,
+-- quantity and price (GetBuybackItemInfo/Link); it then voids (never deletes) the one sale this visit it
+-- matches; if matching sales include unrecorded ones, which was bought back is unknown, so nothing changes and
+-- it is counted as unresolved. Unverified on Forever: check 24.
 Merchant.PAIR_SECONDS = 2
-local visit -- { counts, money, buyback, sales = { { itemID, qty, gross, id } }, pendingAt, seen } while open
+local visit -- { counts, money, blist, sales = { { itemID, qty, gross, id } }, pendingAt, pendingWhat, seen }
+
+local function whole(n) return type(n) == "number" and n >= 0 and n == math.floor(n) and n < 2 ^ 53 end
 
 local function money()
     local f = rawget(_G, "GetMoney")
     local ok, m = false, nil
     if type(f) == "function" then ok, m = pcall(f) end
-    return ok and type(m) == "number" and m or nil
+    return ok and whole(m) and m or nil
 end
 
-local function buybacks()
-    local f = rawget(_G, "GetNumBuybackItems")
-    local ok, n = false, nil
-    if type(f) == "function" then ok, n = pcall(f) end
-    return ok and tonumber(n) or nil
+-- The buyback list as "itemID:qty:price" entries, or nil when it cannot be read exactly.
+local function buybackList()
+    local num, info, link = rawget(_G, "GetNumBuybackItems"), rawget(_G, "GetBuybackItemInfo"),
+        rawget(_G, "GetBuybackItemLink")
+    if type(num) ~= "function" or type(info) ~= "function" or type(link) ~= "function" then return nil end
+    local okN, n = pcall(num)
+    if not okN or not whole(n) then return nil end
+    local list = {}
+    for i = 1, n do
+        local ok, _, _, price, qty = pcall(info, i)
+        local okL, l = pcall(link, i)
+        local id = okL and type(l) == "string" and tonumber(l:match("item:(%d+)"))
+        if not (ok and id and id >= 1 and id == math.floor(id) and whole(price) and whole(qty) and qty >= 1) then
+            return nil
+        end
+        list[#list + 1] = id .. ":" .. qty .. ":" .. price
+    end
+    return list
+end
+
+-- Whether `entry` occurs fewer times in `after` than in `before`.
+local function lost(before, after, entry)
+    if not before or not after then return false end
+    local n = 0
+    for _, e in ipairs(before) do if e == entry then n = n + 1 end end
+    for _, e in ipairs(after) do if e == entry then n = n - 1 end end
+    return n > 0
 end
 
 local function nowT() return type(rawget(_G, "GetTime")) == "function" and GetTime() or time() end
 
-local function unresolved(fmt, ...)
+local function count(field, fmt, ...)
     local L = ns.db.ledger
-    L.unresolvedVendor = (tonumber(L.unresolvedVendor) or 0) + 1
+    L[field] = (tonumber(L[field]) or 0) + 1
     ns.Log("vendor: " .. fmt, ...)
 end
 
 local function settle(state)
-    visit.counts, visit.money, visit.buyback, visit.pendingAt = state.counts, state.money, state.buyback, nil
+    visit.counts, visit.money, visit.blist = state.counts, state.money, state.blist
+    visit.pendingAt, visit.pendingWhat = nil, nil
+end
+
+local function wait(t, what)
+    visit.pendingAt = visit.pendingAt or t
+    visit.pendingWhat = visit.pendingWhat or what
 end
 
 local function buyback(sale, name)
@@ -158,65 +191,39 @@ local function buyback(sale, name)
         end
     end
     if #matches == 0 then
-        return unresolved("buyback of %d x %s matches no sale this visit: ledger unchanged", sale.qty,
-            tostring(name or sale.itemID))
+        return count("unresolvedVendor", "buyback of %d x %s matches no sale this visit: ledger unchanged",
+            sale.qty, tostring(name or sale.itemID))
     end
     if recorded > 0 and recorded < #matches then
-        return unresolved("buyback of %d x %s: recorded and unrecorded sales match, which one is unknown: "
-            .. "ledger unchanged", sale.qty, tostring(name or sale.itemID))
+        return count("unresolvedVendor", "buyback of %d x %s: recorded and unrecorded sales match, which one "
+            .. "is unknown: ledger unchanged", sale.qty, tostring(name or sale.itemID))
     end
     local s = table.remove(visit.sales, matches[1])
-    if s.id and ns.Ledger.Void(ns.db, s.id, "bought back") then
+    if not s.id then return end
+    if ns.Ledger.Void(ns.db, s.id, "bought back") then
         ns.Log("vendor: buyback of %d x %s: its sale voided", sale.qty, tostring(name))
         ns.Changed("ledger")
+    else
+        count("unresolvedVendor", "buyback of %d x %s: its sale could not be voided (already summarised?)",
+            sale.qty, tostring(name))
     end
 end
 
-function Merchant.OnVisitChange()
-    if not visit or not (ns.db and ns.db.ledger) then return end
-    local now = { counts = ns.Bags.Counts(), money = money(), buyback = buybacks() }
-    if not now.counts or not now.money then
-        visit.stale = true
-        return ns.Log("vendor: bags or money unreadable: changes not attributed")
-    end
-    if visit.stale then -- after an unreadable moment the last settled state is no evidence
-        visit.stale = nil
-        visit.seen = now
-        return settle(now)
-    end
-    local t = nowT()
-    if visit.pendingAt and t - visit.pendingAt > Merchant.PAIR_SECONDS then
-        ns.Log("vendor: half a change got no other half in %ds: forgotten", Merchant.PAIR_SECONDS)
-        settle(visit.seen)
-    end
-    visit.seen = now
-    local c, delta, changed = now.counts, now.money - visit.money, {}
-    for k, n in pairs(c) do if (visit.counts[k] or 0) ~= n then changed[#changed + 1] = k end end
-    for k, n in pairs(visit.counts) do if c[k] == nil and n ~= 0 then changed[#changed + 1] = k end end
-    if #changed == 0 then
-        if delta < 0 then return settle(now) end -- a repair or purchase: sales never lower money
-        if delta > 0 then visit.pendingAt = visit.pendingAt or t end -- money first: wait for the bags
-        return
-    end
-    if delta == 0 then
-        -- Bags first: wait for the money, unless nothing that changed has a vendor price (no sale coming).
-        for _, k in ipairs(changed) do
-            if ns.Prices.Vendor(k) then
-                visit.pendingAt = visit.pendingAt or t
-                return
-            end
-        end
-        return settle(now)
-    end
-    local sale, why = ns.Ledger.MatchVendorSale(visit.counts, c, delta, function(id) return ns.Prices.Vendor(id) end)
-    if sale and sale.back and not (now.buyback and visit.buyback and now.buyback < visit.buyback) then
-        visit.pendingAt = visit.pendingAt or t -- a buyback needs the buyback list to shrink: wait for it
-        return
-    end
-    settle(now)
-    if not sale then return ns.Log("vendor: change not recorded (%s)", why) end
+local function changes(from, to)
+    local changed = {}
+    for k, n in pairs(to.counts) do if (from.counts[k] or 0) ~= n then changed[#changed + 1] = k end end
+    for k, n in pairs(from.counts) do if to.counts[k] == nil and n ~= 0 then changed[#changed + 1] = k end end
+    return changed, to.money - from.money
+end
+
+local function match(from, to)
+    local changed, delta = changes(from, to)
+    if #changed == 0 or delta == 0 then return nil, "incomplete" end
+    return ns.Ledger.MatchVendorSale(from.counts, to.counts, delta, function(id) return ns.Prices.Vendor(id) end)
+end
+
+local function record(sale)
     local name = ns.Prices.Item(sale.itemID)
-    if sale.back then return buyback(sale, name) end
     local entry = { itemID = sale.itemID, qty = sale.qty, gross = sale.gross }
     visit.sales[#visit.sales + 1] = entry
     local lots = ns.Ledger.LotsByID(ns.db)[sale.itemID]
@@ -226,25 +233,87 @@ function Merchant.OnVisitChange()
     end
     local L = ns.db.ledger
     local seq = tonumber(L.vendorSeq)
-    L.vendorSeq = (seq and seq >= 0 and seq == math.floor(seq) and seq < 2 ^ 53 and seq or 0) + 1
+    L.vendorSeq = (seq and whole(seq) and seq or 0) + 1
     local ts = time()
     -- "vendor2|": a distinct prefix, so these ids can never collide with ids from older versions.
     local id = string.format("vendor2|%s|%d|%d.%d|%d", name, sale.qty, ts, L.vendorSeq, math.floor(ts / 3600))
     local ok = ns.Ledger.Add(ns.db, { id = id, t = ts, kind = "sell", item = name, itemID = sale.itemID,
-        qty = sale.qty, gross = sale.gross, fee = 0 })
+        qty = sale.qty, gross = sale.gross, fee = 0, inferred = true })
     if ok then
         entry.id = id
-        ns.Log("vendor: sold %d x %s for %s: recorded", sale.qty, name, ns.Money.Format(sale.gross))
+        ns.Log("vendor: sold %d x %s for %s: recorded (inferred)", sale.qty, name, ns.Money.Format(sale.gross))
         ns.Changed("ledger")
     end
 end
 
+function Merchant.OnVisitChange()
+    if not visit or not (ns.db and ns.db.ledger) then return end
+    local now = { counts = ns.Bags.Counts(), money = money(), blist = buybackList() }
+    if not now.counts or not now.money then
+        visit.stale = true
+        return count("vendorUnattributed", "bags or money unreadable: changes not attributed")
+    end
+    if visit.stale then -- after an unreadable moment the last settled state is no evidence
+        visit.stale = nil
+        visit.seen = now
+        return settle(now)
+    end
+    local t = nowT()
+    if visit.pendingAt and t - visit.pendingAt > Merchant.PAIR_SECONDS then
+        local what = visit.pendingWhat
+        settle(visit.seen)
+        if what ~= "money down" and what ~= "list" then -- a repair, a purchase or a list refresh is ordinary
+            count("vendorUnattributed", "%s got no other half in %ds: forgotten", tostring(what),
+                Merchant.PAIR_SECONDS)
+        end
+    end
+    local prev = visit.seen
+    visit.seen = now
+    local base = { counts = visit.counts, money = visit.money, blist = visit.blist }
+    local changed, delta = changes(base, now)
+    if #changed == 0 then
+        -- Only the buyback list moved (it may come before the bags and money of a buyback): keep the old list as
+        -- evidence for PAIR_SECONDS, then it becomes the baseline.
+        if delta == 0 then return wait(t, "list") end
+        return wait(t, delta < 0 and "money down" or "money up")
+    end
+    if delta == 0 then
+        -- Bags first: wait for the money, unless nothing that changed has a vendor price (no sale coming).
+        for _, k in ipairs(changed) do
+            if ns.Prices.Vendor(k) then return wait(t, "bags") end
+        end
+        return settle(now)
+    end
+    local from, sale, why = base, match(base, now)
+    if not sale and prev then -- the earlier half change may stand alone (a repair, unrelated gold)
+        local s2 = match(prev, now)
+        if s2 then from, sale = prev, s2 end
+    end
+    if sale and sale.back then
+        local entry = sale.itemID .. ":" .. sale.qty .. ":" .. sale.gross
+        if not lost(from.blist, now.blist, entry) then return wait(t, "buyback without list evidence") end
+    end
+    settle(now)
+    if not sale then
+        if delta > 0 then return count("vendorUnattributed", "change not recorded (%s)", tostring(why)) end
+        return ns.Log("vendor: change not recorded (%s)", tostring(why)) -- a purchase: never a sale
+    end
+    if sale.back then return buyback(sale, ns.Prices.Item(sale.itemID)) end
+    record(sale)
+end
+
 ns.RegisterEvent("MERCHANT_SHOW", function()
     local m, c = money(), ns.Bags.Counts()
-    visit = m and c and { counts = c, money = m, buyback = buybacks(), sales = {} } or nil
-    if visit then visit.seen = { counts = c, money = m, buyback = visit.buyback } end
+    visit = m and c and { counts = c, money = m, blist = buybackList(), sales = {} } or nil
+    if visit then visit.seen = { counts = c, money = m, blist = visit.blist } end
 end)
-ns.RegisterEvent("MERCHANT_CLOSED", function() visit = nil end)
+ns.RegisterEvent("MERCHANT_CLOSED", function()
+    if visit and visit.pendingAt and visit.pendingWhat ~= "money down" and visit.pendingWhat ~= "list" then
+        count("vendorUnattributed", "merchant closed with %s still waiting for its other half",
+            tostring(visit.pendingWhat))
+    end
+    visit = nil
+end)
 ns.RegisterEvent("BAG_UPDATE_DELAYED", Merchant.OnVisitChange)
 ns.RegisterEvent("PLAYER_MONEY", Merchant.OnVisitChange)
 ns.RegisterEvent("MERCHANT_UPDATE", Merchant.OnVisitChange)

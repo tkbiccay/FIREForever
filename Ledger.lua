@@ -4,7 +4,8 @@
 -- terms of the GNU General Public License v3 or later. See LICENSE for details.
 --
 -- Engine code: pure, no WoW API calls. All money is integer copper.
--- Event: { id, t, n, kind = "buy"|"sell"|"deposit", item, itemID?, qty, gross, fee?, deposit?, arrived?, void? }
+-- Event: { id, t, n, kind = "buy"|"sell"|"deposit", item, itemID?, qty, gross, fee?, deposit?, arrived?, void?,
+--   inferred? }
 --   buy:     gross = total paid for qty.
 --   sell:    gross = total sale price, fee = AH cut (nil = unknown: the sale is unresolved, never profit),
 --            deposit = deposit refunded with it, arrived = when its invoice mail arrived.
@@ -15,8 +16,9 @@
 -- basis, never guessed). Sales match purchases of the same key, first in first out; unmatched units have
 -- unknown basis and are reported apart, never as profit.
 -- Deposits are cash: paid when posting, refunded when a sale's invoice arrives. A refund counts only against
--- deposits paid within REFUND_WINDOW before it (no identity is claimed); any excess (a post from before
--- tracking) is reported as unmatched, never a gain. Lua 5.1, plain ASCII.
+-- deposits paid within REFUND_WINDOW before it, pooled (no auction identity exists, so none is claimed); any
+-- excess (a post from before tracking) is reported as unmatched, never a gain. Events from indirect evidence
+-- (inferred = true: vendor sales, deposits) are reported apart from confirmed invoices. Lua 5.1, plain ASCII.
 
 local _, ns = ...
 ns = ns or {}
@@ -24,22 +26,28 @@ ns = ns or {}
 local Ledger = {}
 ns.Ledger = Ledger
 
-Ledger.MAX_EVENTS = 5000   -- beyond this the oldest are folded into a checkpoint (open lots, deposits kept)
+Ledger.MAX_EVENTS = 5000   -- beyond this the oldest are folded into a checkpoint (Ledger.Compact)
 Ledger.DROP_BATCH = 500
 Ledger.REFUND_WINDOW = 28 * 3600 -- longest auction (24 h) + mail delay + slack
 
 local function int(n) return type(n) == "number" and n == math.floor(n) and n > -2 ^ 53 and n < 2 ^ 53 end
 
+-- One total order for events and refunds: time, then kind, then record order (a missing n counts as 0), then
+-- id. Every key is total, so the order is the same however the list was built (and after a checkpoint).
+local RANK = { buy = 1, deposit = 2, sell = 3, refund = 4 }
+local function earlier(a, b)
+    if a.t ~= b.t then return a.t < b.t end
+    local ra, rb = RANK[a.kind] or 5, RANK[b.kind] or 5
+    if ra ~= rb then return ra < rb end
+    local na, nb = tonumber(a.n) or 0, tonumber(b.n) or 0
+    if na ~= nb then return na < nb end
+    return a.id < b.id
+end
+
 local function ordered(events)
     local list = {}
     for _, e in ipairs(events) do list[#list + 1] = e end
-    table.sort(list, function(a, b)
-        if a.t ~= b.t then return a.t < b.t end
-        -- same second: buys first; other kinds by insertion order (a consistent order for table.sort)
-        if (a.kind == "buy") ~= (b.kind == "buy") then return a.kind == "buy" end
-        if a.n and b.n and a.n ~= b.n then return a.n < b.n end
-        return a.id < b.id
-    end)
+    table.sort(list, earlier)
     return list
 end
 
@@ -57,12 +65,6 @@ local function consume(lots, qty)
     return matched, cost
 end
 
-local function copyLots(l)
-    local c = {}
-    for i, lot in ipairs(l) do c[i] = { qty = lot.qty, cost = lot.cost } end
-    return c
-end
-
 -- The key function over all events and the checkpoint; also idsOf[name] = { [itemID] = true }.
 local function identity(L)
     local idsOf = {}
@@ -71,7 +73,9 @@ local function identity(L)
         idsOf[name][id] = true
     end
     if type(L.base) == "table" and type(L.base.names) == "table" then
-        for name, set in pairs(L.base.names) do for id in pairs(set) do note(name, id) end end
+        for name, set in pairs(L.base.names) do
+            if type(set) == "table" then for id in pairs(set) do note(name, id) end end
+        end
     end
     for _, e in ipairs(L.events) do if e.itemID then note(e.item, e.itemID) end end
     return function(e)
@@ -84,35 +88,134 @@ local function identity(L)
     end, idsOf
 end
 
--- Replay events (up to toT) on the checkpoint state, keyed by key (default: identity(L)).
--- each(e, x) sees every counted event in time order; for a
--- sale x = { matched, cost, keyless } and for a refund (kind "refund", t = arrival + 1 h) x = { counted }.
--- Returns state { lots = { [key] = lots }, labels = { [key] = name }, deposits = { { t, left } } }.
-local function fold(L, toT, each, key)
-    key = key or identity(L)
-    local s = { lots = {}, labels = {}, deposits = {} }
-    local base = type(L.base) == "table" and L.base or {}
-    for k, l in pairs(base.lots or {}) do s.lots[k] = copyLots(l) end
-    for k, name in pairs(base.labels or {}) do s.labels[k] = name end
-    for i, d in ipairs(base.deposits or {}) do s.deposits[i] = { t = d.t, left = d.left } end
+-- A refund is cash received when the sale's invoice mail arrived: its arrival hour as observed from the mail's
+-- age (rounded to the hour, so approximate); old entries without one: the sale time plus the assumed mail delay.
+-- It is an item of its own in the time order.
+Ledger.MAIL_DELAY = 3600
+local function refundOf(e)
+    return { kind = "refund", t = e.arrived or (e.t + Ledger.MAIL_DELAY), id = e.id .. "~", n = e.n,
+        gross = e.deposit }
+end
+
+-- Inferred: worked out from indirect evidence, not an invoice. Vendor sales and deposits always are, including
+-- those saved before the flag existed.
+local function inferred(e)
+    return e.inferred or e.kind == "deposit" or (type(e.id) == "string" and e.id:match("^vendor") ~= nil)
+end
+Ledger.IsInferred = inferred
+
+-- The checkpoint as saved, checked field by field (every value replay reads, and that lots, deposits and refunds
+-- are on the right side of its time). Returns base, or nil and status: "damaged" (present but unusable: it is
+-- kept, never folded over, and results that depend on it are incomplete) or nil (none).
+local function pos(n) return int(n) and n > 0 end
+-- A list 1..n with no holes, every entry passing ok.
+local function array(t, ok)
+    if type(t) ~= "table" then return false end
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    if n ~= #t then return false end
+    for _, v in ipairs(t) do if not ok(v) then return false end end
+    return true
+end
+
+local function checkpoint(L)
+    local b = L.base
+    if b == nil then return nil end
+    if type(b) ~= "table" or not int(b.t) or type(b.lots) ~= "table" then return nil, "damaged" end
+    local function lotOK(lot)
+        return type(lot) == "table" and pos(lot.qty) and int(lot.cost) and lot.cost >= 0
+            and (lot.t == nil or (int(lot.t) and lot.t <= b.t)) and (lot.n == nil or int(lot.n))
+    end
+    for k, l in pairs(b.lots) do
+        if (type(k) ~= "number" and type(k) ~= "string") or not array(l, lotOK) then return nil, "damaged" end
+    end
+    if not array(b.deposits, function(d)
+        return type(d) == "table" and int(d.t) and d.t <= b.t and pos(d.left)
+    end) then return nil, "damaged" end
+    if b.pending ~= nil and not array(b.pending, function(r)
+        return type(r) == "table" and int(r.t) and r.t > b.t and pos(r.gross) and type(r.id) == "string"
+            and (r.n == nil or int(r.n))
+    end) then return nil, "damaged" end
+    for _, f in ipairs({ "labels", "names", "totals", "guessed" }) do
+        if b[f] ~= nil and type(b[f]) ~= "table" then return nil, "damaged" end
+    end
+    for _, v in pairs(b.totals or {}) do if not int(v) then return nil, "damaged" end end
+    for _, v in pairs(b.labels or {}) do if type(v) ~= "string" then return nil, "damaged" end end
+    for name, set in pairs(b.names or {}) do
+        if type(name) ~= "string" or type(set) ~= "table" then return nil, "damaged" end
+        for id in pairs(set) do if not pos(id) then return nil, "damaged" end end
+    end
+    for _, v in pairs(b.guessed or {}) do
+        if v ~= false and not pos(v) and type(v) ~= "string" then return nil, "damaged" end
+    end
+    if b.lost ~= nil and (not int(b.lost) or b.lost < 0) then return nil, "damaged" end
+    return b
+end
+
+-- Everything in time order: counted events, their refunds and refunds the checkpoint still owes. Late events
+-- (dated at or before the checkpoint) are kept apart in L.late and never replayed.
+local function stream(L)
     local list = {}
     for _, e in ipairs(L.events) do
         if not e.void then
             list[#list + 1] = e
-            if e.kind == "sell" and e.deposit then
-                list[#list + 1] = { kind = "refund", t = (e.arrived or e.t + 3600) + 3600, id = e.id .. "~",
-                    n = e.n, gross = e.deposit, sale = e }
-            end
+            if e.kind == "sell" and e.deposit then list[#list + 1] = refundOf(e) end
         end
     end
-    for _, e in ipairs(ordered(list)) do
+    local base = checkpoint(L) or {}
+    for _, r in ipairs(base.pending or {}) do
+        list[#list + 1] = { kind = "refund", t = r.t, id = r.id, n = r.n, gross = r.gross }
+    end
+    table.sort(list, earlier)
+    return list
+end
+
+-- Replay the stream (up to toT) on the checkpoint state. each(e, x) sees every item in time order: for a sale
+-- x = { matched, cost, keyless }, for a refund x = { counted }.
+-- Returns state { lots = { [key] = { { qty, cost, t, n } } }, labels, deposits = { { t, left } }, unsure }:
+-- unsure = the checkpoint's basis no longer fits what is known now (an identity changed since it was made).
+local function fold(L, toT, each, key, list)
+    key = key or identity(L)
+    local s = { lots = {}, labels = {}, deposits = {} }
+    local base = checkpoint(L) or {}
+    for k, l in pairs(base.lots or {}) do
+        local name = type(k) == "string" and k:match("^name:(.*)$")
+        local k2 = k
+        if name then -- name-only lots: join the itemID now known for the name; withheld if it became ambiguous
+            k2 = key({ item = name })
+            if k2 == nil then s.unsure = true end
+        end
+        if k2 ~= nil then
+            local dest = s.lots[k2] or {}
+            s.lots[k2] = dest
+            local merge = #dest > 0
+            for _, lot in ipairs(l) do
+                dest[#dest + 1] = { qty = lot.qty, cost = lot.cost, t = lot.t or base.t, n = lot.n or 0 }
+            end
+            if merge then
+                table.sort(dest, function(x, y)
+                    if x.t ~= y.t then return x.t < y.t end
+                    return x.n < y.n
+                end)
+            end
+            s.labels[k2] = (base.labels or {})[k] or name
+        end
+    end
+    -- Name-only events folded under a key: if the name is now ambiguous, or was matched to another itemID than it
+-- maps to now, the folded basis is unsure (a name first seen without any itemID may later learn one: fine).
+    for name, was in pairs(base.guessed or {}) do
+        local now = key({ item = name })
+        if now == nil or (type(was) == "number" and now ~= was) then s.unsure = true end
+    end
+    for _, d in ipairs(base.deposits or {}) do s.deposits[#s.deposits + 1] = { t = d.t, left = d.left } end
+    for _, e in ipairs(list or stream(L)) do
         if toT and e.t > toT then break end
         local x = {}
         if e.kind == "buy" then
             local k = key(e)
             if k ~= nil then
                 s.lots[k] = s.lots[k] or {}
-                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = e.gross }
+                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = e.gross, t = e.t, n = e.n or 0 }
                 s.labels[k] = e.item
             end
             x.keyless = k == nil
@@ -123,11 +226,11 @@ local function fold(L, toT, each, key)
             x.keyless = k == nil
         elseif e.kind == "deposit" then
             s.deposits[#s.deposits + 1] = { t = e.t, left = e.gross }
-        else -- refund: oldest outstanding deposits paid within the window first
+        else -- refund: oldest outstanding deposits paid within the window first (pooled cash, no identity)
             local want, i = e.gross, 1
             while want > 0 and s.deposits[i] do
                 local d = s.deposits[i]
-                if e.t - d.t <= Ledger.REFUND_WINDOW then
+                if e.t - d.t <= Ledger.REFUND_WINDOW and d.t <= e.t then
                     local take = math.min(want, d.left)
                     d.left, want = d.left - take, want - take
                 end
@@ -140,7 +243,54 @@ local function fold(L, toT, each, key)
     return s
 end
 
+local TOTALS = { "profit", "proceeds", "cogs", "fees", "sales", "units", "unknownUnits", "unknownProceeds",
+    "unresolvedSales", "inferredSales", "inferredProfit", "buys", "spent", "depositsPaid", "depositsRefunded",
+    "unmatchedRefunds", "inferredDeposits" }
+
+local function newTotals()
+    local r = { items = {} }
+    for _, k in ipairs(TOTALS) do r[k] = 0 end
+    return r
+end
+
+-- Add one item of the stream to the totals r (profit here is before deposits).
+local function accumulate(r, e, x)
+    if e.kind == "buy" then
+        r.buys, r.spent = r.buys + 1, r.spent + e.gross
+    elseif e.kind == "deposit" then
+        r.depositsPaid = r.depositsPaid + e.gross
+        r.inferredDeposits = r.inferredDeposits + e.gross
+    elseif e.kind == "refund" then
+        r.depositsRefunded = r.depositsRefunded + x.counted
+        r.unmatchedRefunds = r.unmatchedRefunds + e.gross - x.counted
+    else
+        r.sales = r.sales + 1
+        if e.fee == nil then -- AH cut unknown: proceeds unknown, the sale is unresolved
+            r.unresolvedSales, r.unknownUnits = r.unresolvedSales + 1, r.unknownUnits + e.qty
+            return
+        end
+        local proceeds = e.gross - e.fee
+        local m = x.matched
+        local known = (m == e.qty) and proceeds or math.floor(proceeds * m / e.qty)
+        r.fees = r.fees + e.fee
+        r.units, r.unknownUnits = r.units + m, r.unknownUnits + (e.qty - m)
+        r.unknownProceeds = r.unknownProceeds + (proceeds - known)
+        if m > 0 then
+            r.proceeds, r.cogs, r.profit = r.proceeds + known, r.cogs + x.cost, r.profit + known - x.cost
+            if inferred(e) then
+                r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + known - x.cost
+            end
+            local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
+            it.profit, it.units = it.profit + known - x.cost, it.units + m
+            r.items[e.item] = it
+        end
+    end
+end
+
 -- Append an event once. Returns true if added, false if already known, nil + reason if invalid.
+-- inferred = true marks an event worked out from indirect evidence: reported apart.
+-- An event dated at or before the checkpoint (a late invoice) cannot be replayed in order: it is kept in
+-- L.late, never counted, and reported as such; its id is known, so it is not imported again.
 function Ledger.Add(db, ev)
     local L = db.ledger
     if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
@@ -151,84 +301,117 @@ function Ledger.Add(db, ev)
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
     if ev.deposit ~= nil and (not int(ev.deposit) or ev.deposit < 0) then return nil, "bad deposit" end
     if ev.itemID ~= nil and (not int(ev.itemID) or ev.itemID < 1) then return nil, "bad item id" end
-    if ev.arrived ~= nil and not int(ev.arrived) then return nil, "bad arrival" end
+    if ev.arrived ~= nil and (not int(ev.arrived) or ev.arrived < ev.t) then return nil, "bad arrival" end
     L.n = (int(L.n) and L.n or #L.events) + 1
     local fee = ev.fee -- nil on a sale: AH cut unknown
     if ev.kind ~= "sell" then fee = 0 end
-    L.events[#L.events + 1] = { id = ev.id, t = ev.t, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
-        qty = ev.qty, gross = ev.gross, fee = fee, qtyFrom = ev.qtyFrom,
+    local e = { id = ev.id, t = ev.t, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
+        qty = ev.qty, gross = ev.gross, fee = fee, qtyFrom = ev.qtyFrom, inferred = ev.inferred and true or nil,
         deposit = ev.deposit and ev.deposit > 0 and ev.deposit or nil, arrived = ev.arrived }
     L.ids[ev.id] = true
-    local dropped = 0
-    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then
-        -- Fold the oldest into the checkpoint: open lots and outstanding deposits carry on, so later results
-        -- keep their cost basis; reports for periods before the checkpoint say they are incomplete.
-        local list = ordered(L.events)
-        local cut = #list - Ledger.MAX_EVENTS
-        local old, keep = {}, {}
-        for i, e in ipairs(list) do
-            if i <= cut then old[#old + 1] = e else keep[#keep + 1] = e end
-        end
-        local key, idsOf = identity(L)
-        local s = fold({ base = L.base, events = old }, nil, nil, key)
-        L.base = { t = old[#old].t, lots = s.lots, labels = s.labels, deposits = s.deposits, names = idsOf }
-        dropped, L.events = #old, keep
-        -- Ids of events older than the oldest kept one by more than a mail lifetime cannot come back
-        -- from the mailbox, so they are pruned; newer ids stay, so a folded event is never re-imported.
-        local limit = keep[1].t - 31 * 86400
-        for id in pairs(L.ids) do
-            local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
-            if hour and hour * 3600 < limit then L.ids[id] = nil end
-        end
+    Ledger.lastDropped = 0
+    local base = checkpoint(L)
+    -- Late: the trade, or the refund it brings, would land at or before the checkpoint.
+    if base and (e.t <= base.t or (e.kind == "sell" and e.deposit and refundOf(e).t <= base.t)) then
+        L.late = type(L.late) == "table" and L.late or {}
+        L.late[#L.late + 1] = e
+        return true, "late"
     end
-    Ledger.lastDropped = dropped -- the adapter logs it
+    L.events[#L.events + 1] = e
+    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then Ledger.Compact(db) end
     return true
 end
 
--- Results for events with fromT <= t <= toT (nil = unbounded), using all earlier purchases for cost basis.
--- now (default toT or the newest event) splits outstanding deposits into held (may still be listed) and lost.
--- Returns { profit, proceeds, cogs, fees, roi, sales, units, unknownUnits, unknownProceeds, unresolvedSales,
---   buys, spent, depositsPaid, depositsRefunded, netDeposits, unmatchedRefunds, depositsHeld, depositsLost,
---   incomplete, items = { [item] = { profit, units, itemID } } }
--- profit = matched proceeds - matched cost - (deposits paid - refunded in the period, cash basis).
--- roi is percent of matched cost, nil when no matched cost.
-function Ledger.Report(db, fromT, toT, now)
-    local r = { profit = 0, proceeds = 0, cogs = 0, fees = 0, sales = 0, units = 0, unknownUnits = 0,
-        unknownProceeds = 0, unresolvedSales = 0, buys = 0, spent = 0, items = {}, depositsPaid = 0,
-        depositsRefunded = 0, unmatchedRefunds = 0 }
-    local last = 0
-    local s = fold(db.ledger, toT, function(e, x)
-        last = math.max(last, e.t)
-        if fromT and e.t < fromT then return end
-        if e.kind == "buy" then
-            r.buys, r.spent = r.buys + 1, r.spent + e.gross
-        elseif e.kind == "deposit" then
-            r.depositsPaid = r.depositsPaid + e.gross
-        elseif e.kind == "refund" then
-            r.depositsRefunded = r.depositsRefunded + x.counted
-            r.unmatchedRefunds = r.unmatchedRefunds + e.gross - x.counted
-        else
-            r.sales = r.sales + 1
-            if e.fee == nil then -- AH cut unknown: proceeds unknown, the sale is unresolved
-                r.unresolvedSales, r.unknownUnits = r.unresolvedSales + 1, r.unknownUnits + e.qty
-                return
-            end
-            local proceeds = e.gross - e.fee
-            local m = x.matched
-            local known = (m == e.qty) and proceeds or math.floor(proceeds * m / e.qty)
-            r.fees = r.fees + e.fee
-            r.units, r.unknownUnits = r.units + m, r.unknownUnits + (e.qty - m)
-            r.unknownProceeds = r.unknownProceeds + (proceeds - known)
-            if m > 0 then
-                r.proceeds, r.cogs, r.profit = r.proceeds + known, r.cogs + x.cost, r.profit + known - x.cost
-                local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
-                it.profit, it.units = it.profit + known - x.cost, it.units + m
-                r.items[e.item] = it
+-- Fold the oldest events into the checkpoint. The cut is a time after the current checkpoint: every item of the
+-- stream before it (events and refunds alike) is folded, so the replay order is unchanged and results after
+-- the cut are the same as before. A folded sale's refund that arrives after the cut stays pending. The
+-- checkpoint keeps open lots (with their order), outstanding deposits (too old to be refunded: lost), the
+-- name-to-itemID map, the itemID each name-only event was matched under (guessed), and all-time totals; a
+-- checkpoint from 0.21/0.22 had no totals, so all-time results stay marked incomplete (historyIncomplete).
+-- A damaged checkpoint is never folded over. Returns how many events were folded.
+function Ledger.Compact(db, keep)
+    local L = db.ledger
+    keep = keep or Ledger.MAX_EVENTS
+    local base, status = checkpoint(L)
+    if status then return 0 end
+    base = base or {}
+    local events = ordered(L.events)
+    if #events <= keep then return 0 end
+    local cutT = events[#events - keep + 1].t
+    if base.t and cutT - 1 <= base.t then return 0 end -- the checkpoint only moves forward
+    local key, idsOf = identity(L)
+    local old, folded = {}, {}
+    for _, e in ipairs(stream(L)) do
+        if e.t < cutT then old[#old + 1] = e end
+    end
+    local pending, guessed = {}, {}
+    for name, was in pairs(base.guessed or {}) do guessed[name] = was end
+    for _, e in ipairs(L.events) do
+        if e.t < cutT then
+            folded[e] = true
+            if not e.void and not e.itemID and e.kind ~= "deposit" then guessed[e.item] = key(e) or false end
+            if not e.void and e.kind == "sell" and e.deposit then
+                local r = refundOf(e)
+                if r.t >= cutT then pending[#pending + 1] = { t = r.t, id = r.id, n = r.n, gross = r.gross } end
             end
         end
+    end
+    for _, r in ipairs(base.pending or {}) do
+        if r.t >= cutT then pending[#pending + 1] = r end
+    end
+    local totals = newTotals()
+    for _, k in ipairs(TOTALS) do totals[k] = tonumber((base.totals or {})[k]) or 0 end
+    local s = fold(L, nil, function(e, x) accumulate(totals, e, x) end, key, old)
+    totals.items = nil
+    local lost = tonumber(base.lost) or 0
+    local deposits = {}
+    for _, d in ipairs(s.deposits) do
+        if cutT - d.t > Ledger.REFUND_WINDOW then lost = lost + d.left else deposits[#deposits + 1] = d end
+    end
+    local kept = {}
+    for _, e in ipairs(L.events) do if not folded[e] then kept[#kept + 1] = e end end
+    local count = #L.events - #kept
+    L.base = { t = cutT - 1, lots = s.lots, labels = s.labels, deposits = deposits, names = idsOf,
+        pending = pending, totals = totals, lost = lost, guessed = guessed,
+        historyIncomplete = (base.t ~= nil and (base.totals == nil or base.historyIncomplete)) or nil }
+    L.events = kept
+    -- Ids of events older than the cut by more than a mail lifetime cannot come back from the mailbox, so they
+    -- are pruned; newer ids stay, so a folded event is never re-imported.
+    local limit = cutT - 31 * 86400
+    for id in pairs(L.ids) do
+        local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
+        if hour and hour * 3600 < limit then L.ids[id] = nil end
+    end
+    Ledger.lastDropped = count -- the adapter logs it
+    return count
+end
+
+-- Results for items with fromT <= t <= toT (nil = unbounded), using all earlier purchases for cost basis.
+-- now (default toT or the newest item) splits outstanding deposits into held (may still be listed) and lost.
+-- Returns { profit, proceeds, cogs, fees, roi, sales, units, unknownUnits, unknownProceeds, unresolvedSales,
+--   inferredSales, inferredProfit, buys, spent, depositsPaid, depositsRefunded, netDeposits, unmatchedRefunds,
+--   inferredDeposits, confirmedProfit, depositsHeld, depositsLost, late, incomplete,
+--   items = { [item] = { profit, units, itemID } } }
+-- profit = estimated trading result: matched proceeds - matched cost - (deposits paid - refunded in the period,
+-- cash basis), including inferred vendor sales and deposits. confirmedProfit = the part from AH invoices only
+-- (profit - inferred sales' profit + inferred deposits); refunds are pooled cash, not matched per auction.
+-- All time (no fromT) includes the checkpoint's totals. incomplete = a period reaching before the checkpoint, a
+-- checkpoint without totals (made by 0.21/0.22), a damaged checkpoint, an identity that changed since the
+-- checkpoint, or late events left out. roi is percent of matched cost, nil when no matched cost.
+function Ledger.Report(db, fromT, toT, now)
+    local r = newTotals()
+    local L = db.ledger
+    local base, status = checkpoint(L)
+    local last = 0
+    local s = fold(L, toT, function(e, x)
+        last = math.max(last, e.t)
+        if not fromT or e.t >= fromT then accumulate(r, e, x) end
     end)
+    if base and not fromT and not (toT and toT <= base.t) then
+        for _, k in ipairs(TOTALS) do r[k] = r[k] + (tonumber((base.totals or {})[k]) or 0) end
+    end
     now = now or toT or last
-    r.depositsHeld, r.depositsLost = 0, 0
+    r.depositsHeld, r.depositsLost = 0, base and (tonumber(base.lost) or 0) or 0
     for _, d in ipairs(s.deposits) do
         if now - d.t > Ledger.REFUND_WINDOW then
             r.depositsLost = r.depositsLost + d.left
@@ -238,8 +421,11 @@ function Ledger.Report(db, fromT, toT, now)
     end
     r.netDeposits = r.depositsPaid - r.depositsRefunded
     r.profit = r.profit - r.netDeposits
-    local base = db.ledger.base
-    r.incomplete = type(base) == "table" and type(base.t) == "number" and (not fromT or fromT <= base.t) or nil
+    r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
+    r.late = type(L.late) == "table" and #L.late or 0
+    local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
+        or (not fromT and (base.totals == nil or base.historyIncomplete)))
+    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0) or nil
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end

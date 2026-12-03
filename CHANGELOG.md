@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-02
+
+Ledger fixes from the independent review of #58 (it was merged with changes required). Saved data migrates
+additively; older entries keep counting.
+- Ledger: one total order for events and refunds; a refund counts when its invoice mail arrived (no added hour);
+  the checkpoint cuts by time over the whole stream, keeps refunds still owed, all-time totals and lost
+  deposits, and moves name-only lots to their itemID once known, so folding changes no result (tested); a
+  damaged checkpoint is reported, never folded over.
+- Mail: ids are scoped by character GUID, so a new character never hides another's identical sale; ids from
+  older versions are honoured once, for mail that arrived before the upgrade. A read is complete only when every
+  mail was read and no auction-house mail lacked its invoice; a rejected entry is never marked as seen.
+- Deposits: closing the AH no longer settles a burst early (a late purchase event can still rule it out); dated
+  when first seen; marked inferred.
+- Vendor sales: half changes in either direction wait 2 s and pair against the settled state or the previous
+  observation (money-first buybacks and repair-then-sale now pair); a buyback needs an entry with the same item,
+  quantity and price to leave the buyback list; sales are marked inferred; unreadable or unpaired changes are
+  counted and shown. Bag reads reject impossible ids and counts; money must be a whole copper amount.
+- Reports shows inferred vendor sales and deposits apart from confirmed invoices.
+- Re-review fixes: a late invoice dated at or before the checkpoint is kept apart (never replayed, reported);
+  the checkpoint only moves forward; checkpoints are validated field by field (damaged: kept, never folded over,
+  results incomplete); a 0.21/0.22 checkpoint without totals keeps all-time marked incomplete; tied lots keep
+  their order; a name that becomes ambiguous after folding marks the basis incomplete. Vendor sales and deposits
+  saved by older versions count as inferred. Headline is "Trading result (est.)" with the part from AH invoices
+  beside it. Mail: a known invoice that reads badly, a rejected entry or an impossible count makes the read
+  incomplete; legacy ids are claimed once, durably, and a possible second copy is recorded and counted. Merchant:
+  list-first buybacks pair; unpaired sale-like changes, changes pending at close and failed voids are counted;
+  impossible slot counts are unreadable. A deposit burst still pending at logout is counted as unresolved.
+- Final review fixes: a mail age outside 0..31 days (or not a number) never imports or claims an id; the
+  checkpoint check covers every value replay reads (lot and deposit times, lot order fields, holes, totals,
+  pending refunds after the cut, names), so a malformed one is reported, never sorted or replayed; an arrival
+  before its trade is rejected and a sale whose refund would land at or before the checkpoint is late. Overview
+  says when results are incomplete; Reports shows possible second copies of pre-0.23 mail.
+
 ## 0.22.1 - 2026-12-02
 
 - Craft plan respects limited merchant stock: each merchant visit records limited slots (units = packs x pack
