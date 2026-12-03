@@ -124,7 +124,8 @@ views.Overview = function(content)
 
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
-            foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales (%s%s from AH invoices, estimated basis)%s.",
+            foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales "
+                .. "(%s%s from AH invoices, estimated basis)%s.",
                 rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales, rep.confirmedProfit >= 0 and "+" or "",
                 money(rep.confirmedProfit), rep.incomplete and "; some data missing, see Profit" or ""))
             color(foot, rep.profit >= 0 and C.good or C.bad)
@@ -626,7 +627,8 @@ views.Reports = function(content)
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
         local fromT = period > 0 and (time() - period * 86400) or nil
         local r = ns.Ledger.Report(ns.db, fromT, nil)
-        lines[1]:SetText(string.format("Profit about %s%s  |  from AH invoices, estimated basis %s%s  |  return %s  |  %d sales",
+        lines[1]:SetText(string.format("Profit about %s%s  |  from AH invoices, estimated basis %s%s"
+            .. "  |  return %s  |  %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.confirmedProfit >= 0 and "+" or "",
             money(r.confirmedProfit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
