@@ -477,7 +477,9 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
    (3rd), max skill, ..., 333 (7th). If Enchanting is your second profession, `/dump GetProfessions()` and use
    the second number.
 2. `/dump C_Item.GetItemInfo(<a green item's ID>)`: the 4th value is its item level (e.g. 22).
-3. Disenchant 5 greens of one level and compare the materials with the tooltip of its Sell row; report the item
+3. (blues) A character with Enchanting at 1 disenchants a blue of item level 41-50: does it work? If the game
+   refuses ("requires Enchanting N"), report N: FIREForever then needs the skill gate on.
+4. Disenchant 5 greens of one level and compare the materials with the tooltip of its Sell row; report the item
    level and what you got. A green above your skill (e.g. item level 33 with skill under 75) never says Disenchant.
 
 ## 33. Account-wide (AH or bank alt)

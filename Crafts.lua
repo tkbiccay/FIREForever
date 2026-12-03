@@ -316,6 +316,18 @@ function Crafts.Analyze(id, today)
         local net = ns.Deals.Net(target * rec.qty)
         out.ah = { unit = math.floor(net / rec.qty), target = target, net = net, profit = net - cost }
     end
+    -- Disenchant outcome (an enchanter on the account): craft, disenchant, sell the materials. Blues give one shard
+    -- each, so the yield is near certain and the market is the shard's: likely, never sure.
+    local skill = ns.Disenchant and ns.Disenchant.skill
+    if skill then
+        local de, dwhy = ns.Disenchant.For(rec.outputID, skill)
+        if de then
+            local res = ns.Disenchant.Results(rec.outputID, ns.Prices.Class(rec.outputID))
+            out.de = { unit = de, total = de * rec.qty, profit = de * rec.qty - cost, material = res[1].itemID }
+        else
+            out.deWhy = dwhy
+        end
+    end
     return out
 end
 
@@ -373,9 +385,10 @@ local function build()
         do
             local r, why = Crafts.Analyze(id, today)
             local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
-            local market = r and r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
+            local market = r and (r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
+                or r.de and r.de.profit >= ns.Flips.MinFor("relist"))
             if r and not sure and not market then
-                why = (r.vendor or r.ah) and "not profitable" or r.vendorWhy
+                why = (r.vendor or r.ah or r.de) and "not profitable" or r.vendorWhy
             end
             if sure or market then
                 r.profession, r.rememberedAt = src.profession, src.at
@@ -392,7 +405,7 @@ local function build()
     local function best(r)
         local k = r.known and 2 or 0
         if r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then return k + 1, r.vendor.profit end
-        return k, r.ah.profit
+        return k, math.max(r.ah and r.ah.profit or 0, r.de and r.de.profit or 0)
     end
     table.sort(rows, function(a, b)
         local ka, pa = best(a)
@@ -477,7 +490,8 @@ Crafts.shopping = nil -- { recipeID, name, crafter, sig }
 -- Chat lines for a craft plan a = { qty, cost, profit, buys = { [itemID] = { units, cost, top } } }.
 function Crafts.ShoppingLines(name, crafter, a)
     local M = ns.Money.Format
-    local lines = { string.format("Shopping list for %d x %s (+%s sure%s):", a.qty, tostring(name), M(a.profit),
+    local lines = { string.format("Shopping list for %d x %s (%s%s%s%s):", a.qty, tostring(name),
+        a.likely and "likely +" or "+", M(a.profit), a.likely and ", then disenchant" or " sure",
         crafter and (", crafted by " .. crafter) or "") }
     local ids = {}
     for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
@@ -542,15 +556,31 @@ function Crafts.Plans()
     local now = time and time() or 0
     for _, r in ipairs((Crafts.Rows())) do
         local current = r.rememberedAt and now - r.rememberedAt <= Crafts.RECIPE_DAYS * 86400
-        if r.vendor and current then
+        local sure = r.vendor and r.vendor.profit >= minProfit
+        local de = not sure and r.de and r.de.profit >= ns.Flips.MinFor("relist")
+        if (sure or de) and current then
             local ok, need = true, {}
             for _, g in ipairs(r.reagents) do
                 if not ns.Depth.Book(g.itemID) then ok = false end
                 need[#need + 1] = { itemID = g.itemID, qty = g.qty }
             end
             if ok then
-                plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = true, reagents = need,
-                    revenue = r.vendor.revenue, minProfit = minProfit, maxCrafts = Crafts.MAX_CRAFTS }
+                if sure then
+                    plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = true, reagents = need,
+                        revenue = r.vendor.revenue, minProfit = minProfit, maxCrafts = Crafts.MAX_CRAFTS }
+                else
+                    -- Disenchant crafts: market risk. Revenue keeps the deal margin (DISCOUNT) as a buffer, and the
+                    -- number of crafts is what the material's market absorbs in a couple of days (Deals.RelistCap).
+                    local liq = ns.AtrDB.Liquidity(r.de.material, ns.Flips.Today() - 1)
+                    local cap = ns.Deals.RelistCap(liq and liq.sold, liq and liq.low)
+                    local crafts = cap and math.max(1, math.floor(cap / r.qty)) or 0
+                    if crafts > 0 then
+                        plans[#plans + 1] = { key = "craft:" .. r.recipeID, kind = "craft", sure = false,
+                            likely = true, reagents = need, minProfit = ns.Flips.MinFor("relist"),
+                            revenue = math.floor(r.de.total * (100 - ns.Deals.DISCOUNT) / 100),
+                            maxCrafts = math.min(Crafts.MAX_CRAFTS, crafts) }
+                    end
+                end
             end
         end
     end

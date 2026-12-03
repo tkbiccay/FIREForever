@@ -3,8 +3,8 @@
 -- This program is free software: you can redistribute it and/or modify it under the
 -- terms of the GNU General Public License v3 or later. See LICENSE for details.
 --
--- The uncommon (green) disenchant table and wand exclusions below are adapted from Disenchantry, used under
--- its MIT License:
+-- The uncommon (green) and rare (blue) disenchant tables and wand exclusions below are adapted from
+-- Disenchantry, used under its MIT License:
 --
 --   MIT License
 --
@@ -51,23 +51,40 @@ local UNCOMMON = {
     { 56, 60, 16204, 16203, 14344, 75, 20, 22, 75, 1, 2, 1, 2 },
     { 61, 65, 16204, 16203, 14344, 75, 20, 22, 75, 2, 5, 2, 3 },
 }
+-- Rare: min, max item level, shard ID, and a Nexus Crystal (0.5%) from 56 up. One item gives one shard.
+local RARE = { { 1, 25, 10978 }, { 26, 30, 11084 }, { 31, 35, 11138 }, { 36, 40, 11139 }, { 41, 45, 11177 },
+    { 46, 50, 11178 }, { 51, 55, 14343 }, { 56, 80, 14344, 20725 } }
 -- Enchanter-made wands cannot be disenchanted (Disenchantry's exclusion list, classic and Forever).
 local EXCLUDED = { [11287] = true, [11288] = true, [11289] = true, [11290] = true, [247789] = true,
     [249144] = true, [249234] = true, [249232] = true, [249237] = true, [249385] = true }
 -- Enchanting skill needed for an uncommon item, by its item level ([web] warcraft.wiki.gg Disenchanting, a seed:
--- check 32 confirms it in game).
+-- check 32 confirms it in game). Forever: a player guide (owner-relayed, 2026-12-03) disenchants item level 41-50
+-- blues without levelling Enchanting, so the skill is not required unless check 32 shows otherwise.
+Disenchant.SKILL_GATE = false
 local SKILL = { { 20, 1 }, { 25, 25 }, { 30, 50 }, { 35, 75 }, { 40, 100 }, { 45, 125 }, { 50, 150 },
     { 55, 175 }, { 60, 200 }, { 65, 225 } }
 Disenchant.ENCHANTING = 333 -- skill line
 
 -- Possible results of disenchanting one item: { { itemID, chance %, min, max }, ... }, or nil and a reason.
--- info: Prices.Class result (quality, classID, level). Uncommon weapons and armor only, for now.
+-- info: Prices.Class result (quality, classID, level). Uncommon and rare weapons and armor.
 function Disenchant.Results(itemID, info)
     if type(info) ~= "table" or not info.cached then return nil, "item not cached" end
     if EXCLUDED[itemID] then return nil, "cannot be disenchanted" end
     if info.classID ~= 2 and info.classID ~= 4 then return nil, "not gear" end
-    if info.quality ~= 2 then return nil, "not uncommon" end
     local level = info.level
+    if info.quality == 3 then
+        for _, row in ipairs(RARE) do
+            if type(level) == "number" and level >= row[1] and level <= row[2] then
+                if row[4] then
+                    return { { itemID = row[3], chance = 99.5, min = 1, max = 1 },
+                        { itemID = row[4], chance = 0.5, min = 1, max = 1 } }
+                end
+                return { { itemID = row[3], chance = 100, min = 1, max = 1 } }
+            end
+        end
+        return nil, "item level not in the table"
+    end
+    if info.quality ~= 2 then return nil, "not uncommon or rare" end
     for _, row in ipairs(UNCOMMON) do
         if type(level) == "number" and level >= row[1] and level <= row[2] then
             local weapon = info.classID == 2
@@ -106,19 +123,6 @@ function Disenchant.Value(results, value)
     return math.floor(total)
 end
 
--- This character's Enchanting skill, or nil when not an enchanter (or unreadable).
-function Disenchant.Skill()
-    local list, info = rawget(_G, "GetProfessions"), rawget(_G, "GetProfessionInfo")
-    if type(list) ~= "function" or type(info) ~= "function" then return nil end
-    local ok, a, b = pcall(list)
-    if not ok then return nil end
-    for _, idx in pairs({ a, b }) do
-        local okI, _, _, rank, _, _, _, line = pcall(info, idx)
-        if okI and line == Disenchant.ENCHANTING and type(rank) == "number" then return rank end
-    end
-    return nil
-end
-
 -- What a material sells for on the AH after the cut, only if it sells (the relist liquidity gate), else nil.
 function Disenchant.MaterialValue(itemID)
     local ah = ns.Prices.Auction(itemID)
@@ -133,8 +137,10 @@ function Disenchant.For(itemID, skill)
     local info = ns.Prices.Class(itemID)
     local results, why = Disenchant.Results(itemID, info)
     if not results then return nil, why end
-    local need = Disenchant.Required(info.level)
-    if not need or skill < need then return nil, "needs Enchanting " .. tostring(need) end
+    if Disenchant.SKILL_GATE and info.quality == 2 then
+        local need = Disenchant.Required(info.level)
+        if not need or skill < need then return nil, "needs Enchanting " .. tostring(need) end
+    end
     return Disenchant.Value(results, Disenchant.MaterialValue)
 end
 

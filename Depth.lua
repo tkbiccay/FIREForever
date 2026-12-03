@@ -272,6 +272,10 @@ function Depth.Plan(rows, gold)
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
     local alloc, tot = ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
+    -- Disenchant crafts are likely, not sure: flagged for every display.
+    for _, p in ipairs(plans) do
+        if p.likely and alloc[p.key] then alloc[p.key].likely = true end
+    end
     -- Relist profit is shown as expected value, not the target (Deals.Expected): every total reads from here.
     for key, a in pairs(alloc) do
         if key:match("^relist:") then

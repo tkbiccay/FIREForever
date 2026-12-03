@@ -4270,7 +4270,10 @@ def test_disenchant_tables_skill_and_likely_value():
     ns.AtrDB.Liquidity = lua.eval("function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     assert D.For(500, 60) == 760
     assert D.For(500, None) == (None, "not an enchanter")
+    assert D.For(502, 60) == D.For(502, 1)                         # Forever: no skill needed (check 32)
+    D.SKILL_GATE = True
     assert D.For(502, 60) == (None, "needs Enchanting 75")
+    D.SKILL_GATE = False
     ns.AtrDB.Liquidity = lua.eval("function() return nil end")     # a material that does not sell: no value
     assert D.For(500, 60) == (None, "a material has no price")
 
@@ -4413,6 +4416,41 @@ def test_fire_goal_progress_and_days_to_go():
     ns2.UI.Show("Overview")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
     assert "FIRE GOAL" in texts
+
+
+def test_craft_then_disenchant_is_a_likely_funded_plan_sized_by_shard_sales():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + """
+Auctionator.API.v1.GetVendorPriceByItemID = function() return nil end
+Auctionator.API.v1.MultiSearchExact = function() end
+local base = Auctionator.API.v1.GetAuctionPriceByItemID
+Auctionator.API.v1.GetAuctionPriceByItemID = function(c, id) if id == 11177 then return 5000 end return base(c, id) end
+local info = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id)   -- the craft makes a blue item level 42 boot (BoP) worth 1c to a vendor
+  if id == 100 then return "Prowler Shoes", nil, 3, 42, 30, nil, nil, 1, "INVTYPE_FEET", nil, 1, 4, 2, 1 end
+  if id == 11177 then return "Small Radiant Shard", nil, 1, 1, 1, nil, nil, 20, "", nil, 1, 7, 0, 0 end
+  return info(id)
+end""")
+    g = lua.globals()
+    ns.AtrDB.Liquidity = lua.eval("function() return { scans = 14, days = 14, median = 50, low = 100, sold = 40 } end")
+    ns.db.chars = lua.eval('{ E = { who = "Ench", profs = { [333] = 1 } } }')
+    g.STUB.FireEvent("SKILL_LINES_CHANGED")
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    stew = [r for r in ns.Crafts.Rows()[0].values() if r.recipeID == 1][0]
+    assert stew.vendor.profit < 100 and stew.ah is None                 # no vendor or AH exit (BoP)
+    assert (stew.de.unit, stew.de.material) == (4750, 11177)            # one shard each, after the cut
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    plan = [p for p in ns.Crafts.Plans().values() if p.key == "craft:1"][0]
+    assert (plan.sure, plan.revenue, plan.maxCrafts) == (False, 2 * 4750 * 80 // 100, 10)   # 20 shards / 2 a craft
+    alloc, tot = ns.Depth.Plan(lua.table(), 1000000)
+    a = alloc["craft:1"]
+    assert a.likely and a.qty == 5                                      # the book holds 15 reagents: 5 crafts
+    lines = list(ns.Crafts.ShoppingLines("Prowler Shoes", None, a).values())
+    assert "likely +" in lines[0] and "then disenchant" in lines[0], lines[0]
+    ns.UI.Show("Professions")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any(t.endswith(" DE") for t in texts) and any("Sure profit +0c, likely +" in t for t in texts), \
+        [t for t in texts if "Plan" in t or "DE" in t]
 
 
 def main():

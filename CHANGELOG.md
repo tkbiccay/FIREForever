@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Craft, then disenchant: with an enchanter on the account, every recipe also gets a disenchant value (blues give
+  one shard each, e.g. Leatherworking boots and shoulders into Radiant Shards). Crafting shows it as "~+X DE";
+  when it beats the other exits it is planned as a likely deal (80% of the shard value, as many crafts as the
+  shard market absorbs in two days) and the shopping list says "then disenchant". Rare (blue) disenchanting
+  added; no Enchanting skill is required on Forever (player guide; check 32).
 - FIRE goal: set "FIRE goal (gold)" in Settings; the Overview's gold card becomes FIRE GOAL with your account
   gold, the percentage reached, a progress bar and "N to go: about D days at this week's pace" (check 36).
 - Every recipe, and who makes it: Crafting now covers the whole recipe list of every profession someone on your

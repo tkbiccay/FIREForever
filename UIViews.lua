@@ -217,12 +217,13 @@ local function planText(alloc, tot)
     local planned, sure, spec = 0, 0, 0
     for key, a in pairs(alloc) do
         if a.qty > 0 then planned = planned + 1 end
-        if key:match("^vendor:") or key:match("^craft:") then sure = sure + a.profit else spec = spec + a.profit end
+        if (key:match("^vendor:") or key:match("^craft:")) and not a.likely then sure = sure + a.profit
+        else spec = spec + a.profit end
     end
     if planned == 0 then return nil end
     return string.format("Plan: spend %s on %d %s.  Sure profit +%s%s.  %s left%s.", money(tot.cost), planned,
         planned == 1 and "deal" or "deals", money(sure),
-        spec > 0 and string.format(", likely +%s more from AH resales", money(spec)) or "", money(tot.left),
+        spec > 0 and string.format(", likely +%s more (AH resales, disenchanting)", money(spec)) or "", money(tot.left),
         ns.Setting("reserveGold") > 0 and string.format(" (%dg kept back)", ns.Setting("reserveGold")) or "")
 end
 
@@ -397,9 +398,13 @@ views.Professions = function(content)
             else
                 r.cells[3]:SetText("")
             end
-            r.cells[4]:SetText(est and ("~" .. signed(c.ah.profit)) or "")
+            local deOK = c.de and c.de.profit >= ns.Flips.MinFor("relist")
+            local useDE = deOK and (not est or c.de.profit > c.ah.profit)
+            r.cells[4]:SetText(useDE and ("~" .. signed(c.de.profit) .. " DE") or est and ("~" .. signed(c.ah.profit))
+                or "")
             color(r.cells[4], C.warn)
-            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit))
+            r.cells[5]:SetText(a and string.format("%d for %s+%s", a.qty, a.likely and "~" or "",
+                ns.Money.Short(a.profit))
                 or c.known and "click to check" or "learn first")
             color(r.cells[5], a and C.good or C.dim)
             -- Who: the character to log into. Known (green, "You" here), can learn (amber), skill too low (grey).
@@ -428,7 +433,10 @@ views.Professions = function(content)
                 .. "on the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
                 or "", c.qty, sure and (" A vendor pays " .. money(c.vendor.revenue) .. " for it: sure.") or "",
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
-                    .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
+                    .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; ") .. (deOK and string.format(
+                    ". Disenchant: each makes %s, likely worth %s in %s after the AH cut (planned at 80%% of that)",
+                    ns.Prices.Item(c.outputID) or "it", money(c.de.unit), ns.Prices.Item(c.de.material) or "materials")
+                    or ""),
                 (recent and "" or " Recipes not read this week: open the profession window to plan it.")
                 .. (c.crafter and (" Crafted by " .. c.crafter .. ": buy here, mail the reagents to them.") or "")
                 .. (c.who == "learn" and string.format(" Nobody knows it yet: %s can learn it %s (%s).", c.whoNames,
