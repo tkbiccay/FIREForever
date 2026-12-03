@@ -22,6 +22,13 @@ ns.Crafts = Crafts
 
 local function api() return rawget(_G, "C_TradeSkillUI") end
 
+local function scope()
+    local a = rawget(_G, "Auctionator")
+    local state = type(a) == "table" and a.State
+    local realm = type(state) == "table" and state.CurrentRealm
+    return type(realm) == "string" and realm ~= "" and realm or nil
+end
+
 local function charKey()
     local ok, key = pcall(UnitGUID, "player")
     return ok and type(key) == "string" and key or nil
@@ -54,7 +61,8 @@ function Crafts.Remember()
     if not (key and skill and ids and ns.db) then return end -- an empty list is valid: nothing learned (any more)
     ns.db.recipes = type(ns.db.recipes) == "table" and ns.db.recipes or {}
     ns.db.recipes[key] = type(ns.db.recipes[key]) == "table" and ns.db.recipes[key] or {}
-    ns.db.recipes[key][skill] = { name = name, ids = ids, at = time and time() or 0 }
+    ns.db.recipes[key][skill] = { name = name, ids = ids, at = time and time() or 0,
+        who = type(UnitName) == "function" and UnitName("player") or nil, scope = scope() }
     Crafts.dirty = true
     ns.Log("crafts: remembered %d recipes of %s", #ids, tostring(name))
     ns.Changed("buy")
@@ -90,12 +98,14 @@ function Crafts.ReagentPrice(itemID)
     return nil
 end
 
-local schematics = {}
+local schematics, schematicOwner = {}, nil
 function Crafts.Forget() -- recipes or skills changed: read schematics again
     schematics, Crafts.dirty = {}, true
 end
 
 local function schematic(id)
+    local owner = charKey()
+    if schematicOwner ~= owner then schematics, schematicOwner = {}, owner end
     if schematics[id] then return schematics[id] end
     local t = api()
     local ok, s = false, nil
@@ -118,9 +128,25 @@ end
 
 -- What one craft needs and makes: { name, outputID, qty, reagents = { { itemID, qty } } } (repeated reagents
 -- summed), or nil and a reason. Fails closed on anything unknown.
-function Crafts.Recipe(id)
+local function storedRecipe(owner, id)
+    local all = ns.db and ns.db.recipeDataV2
+    local by = type(all) == "table" and all[owner]
+    local r = type(by) == "table" and by[id]
+    if type(r) ~= "table" or not whole(r.outputID) or not whole(r.qty)
+        or not dense(r.slots) or #r.slots == 0 then return nil end
+    for _, slot in ipairs(r.slots) do
+        if type(slot) ~= "table" or not whole(slot.qty) or not dense(slot.ids)
+            or #slot.ids == 0 then return nil end
+        for _, rid in ipairs(slot.ids) do if not whole(rid) then return nil end end
+    end
+    return { name = r.name, outputID = r.outputID, qty = r.qty, slots = r.slots }
+end
+
+function Crafts.Recipe(id, owner)
+    owner = owner or charKey()
+    if owner ~= charKey() then return storedRecipe(owner, id) end
     local s = schematic(id)
-    if not s then return nil, "no schematic" end
+    if not s then return storedRecipe(owner, id) or nil, "no schematic" end
     local out = whole(s.outputItemID)
     if not out then return nil, "no item output" end
     local qty = whole(s.quantityMin)
@@ -151,14 +177,21 @@ function Crafts.Recipe(id)
         end
     end
     if #order == 0 then return nil, "no reagents" end
-    return { name = s.name, outputID = out, qty = qty, slots = order }
+    local rec = { name = s.name, outputID = out, qty = qty, slots = order, live = true }
+    if ns.db and owner then
+        ns.db.recipeDataV2 = type(ns.db.recipeDataV2) == "table" and ns.db.recipeDataV2 or {}
+        local by = ns.db.recipeDataV2[owner]
+        if type(by) ~= "table" then by = {}; ns.db.recipeDataV2[owner] = by end
+        by[id] = { name = s.name, outputID = out, qty = qty, slots = order }
+    end
+    return rec
 end
 
 -- One recipe priced: { recipeID, name, outputID, qty, reagents = { { itemID, qty, price, source, merchant } },
 -- cost, vendor = Deals.Craft result or nil, vendorWhy, ah = { unit, profit, liquid } or nil, ahWhy } or nil and
 -- a reason. today: for the AH target.
-function Crafts.Analyze(id, today)
-    local rec, why = Crafts.Recipe(id)
+function Crafts.Analyze(id, today, owner)
+    local rec, why = Crafts.Recipe(id, owner)
     if not rec then return nil, why end
     local byID, reagents, candidates = {}, {}, {}
     for _, slot in ipairs(rec.slots) do
@@ -179,7 +212,7 @@ function Crafts.Analyze(id, today)
         end
     end
     local out = { recipeID = id, name = rec.name, outputID = rec.outputID, qty = rec.qty, reagents = reagents,
-        candidates = candidates }
+        candidates = candidates, live = rec.live }
     local sell = ns.Prices.Vendor(rec.outputID)
     if sell then
         out.vendor, out.vendorWhy = ns.Deals.Craft(reagents, sell * rec.qty, ns.Flips.MinFor("vendor"))
@@ -215,30 +248,51 @@ function Crafts.Analyze(id, today)
     return out
 end
 
-local function charRecipes()
-    local key = charKey()
-    local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
-    return type(mine) == "table" and mine or {}
+local function accountRecipes(now)
+    local key, market, selected = charKey(), scope(), {}
+    local all = ns.db and ns.db.recipes
+    for owner, profs in pairs(type(all) == "table" and all or {}) do
+        if type(owner) == "string" and type(profs) == "table" then
+            for _, prof in pairs(profs) do
+                local at = type(prof) == "table" and tonumber(prof.at)
+                local recent = at and at > 0 and at <= now and now - at <= Crafts.RECIPE_DAYS * 86400
+                local mine = owner == key
+                if recent and (mine or (market and prof.scope == market)) and dense(prof.ids) then
+                    for _, id in ipairs(prof.ids) do
+                        local prior = selected[id]
+                        if whole(id) and (not prior or (mine and not prior.mine)
+                            or (mine == prior.mine and (at > prior.at
+                                or (at == prior.at and owner < prior.owner)))) then
+                            selected[id] = { owner = owner, mine = mine, at = at, prof = prof }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return selected
 end
 
 -- Remembered recipes of this character with a profitable outcome: vendor-backed first (P0), then AH-only (P1),
 -- each by profit per craft. Also { [reason] = n } for recipes left out. Cached for a minute or
 -- until recipes or reagent listings change.
-local cache, skippedCache, cacheAt = nil, nil, -1
+local cache, skippedCache, cacheAt, cacheOwner, cacheScope = nil, nil, -1, nil, nil
 function Crafts.Rows()
     local now = time and time() or 0
-    if cache and not Crafts.dirty and now - cacheAt < 60 then return cache, skippedCache end
+    if cache and not Crafts.dirty and cacheOwner == charKey() and cacheScope == scope()
+        and now >= cacheAt and now - cacheAt < 60 then return cache, skippedCache end
     local rows, skipped, today = {}, {}, ns.Flips.Today()
-    for _, prof in pairs(charRecipes()) do
-        for _, id in ipairs(prof.ids or {}) do
-            local r, why = Crafts.Analyze(id, today)
+    for id, src in pairs(accountRecipes(now)) do
+        do
+            local r, why = Crafts.Analyze(id, today, src.owner)
             local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
             local market = r and r.ah and r.ah.profit >= ns.Flips.MinFor("relist")
             if r and not sure and not market then
                 why = (r.vendor or r.ah) and "not profitable" or r.vendorWhy
             end
             if sure or market then
-                r.profession, r.rememberedAt = prof.name, tonumber(prof.at)
+                r.profession, r.rememberedAt, r.owner = src.prof.name, src.at, src.owner
+                r.crafter = not src.mine and (src.prof.who or "another character") or nil
                 rows[#rows + 1] = r
             else
                 skipped[why or "?"] = (skipped[why or "?"] or 0) + 1
@@ -260,6 +314,7 @@ function Crafts.Rows()
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)
     ns.Log("crafts: %d profitable; left out %s", #rows, #parts > 0 and table.concat(parts, ", ") or "none")
+    cacheOwner, cacheScope = charKey(), scope()
     cache, skippedCache, cacheAt, Crafts.dirty = rows, skipped, now, false
     return rows, skipped
 end
@@ -292,7 +347,8 @@ function Crafts.Plans()
     local minProfit = ns.Flips.MinFor("vendor")
     local now = time and time() or 0
     for _, r in ipairs((Crafts.Rows())) do
-        local current = r.rememberedAt and now - r.rememberedAt <= Crafts.RECIPE_DAYS * 86400
+        local current = r.owner == charKey() and r.live and r.rememberedAt and now >= r.rememberedAt
+            and now - r.rememberedAt <= Crafts.RECIPE_DAYS * 86400
         if r.vendor and current then
             local ok, need = true, {}
             for _, g in ipairs(r.reagents) do
@@ -311,6 +367,9 @@ end
 -- Search every reagent candidate of a craft (merchant ones too: the AH may be cheaper or have stock) through
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
+    if r.crafter or r.owner ~= charKey() or not r.live then
+        return ns.Print("Recipe estimate only: verify on its crafter before buying reagents.")
+    end
     local names = {}
     for _, id in ipairs(r.candidates or {}) do
         local name = ns.Prices.Item(id)

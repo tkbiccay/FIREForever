@@ -4495,5 +4495,27 @@ def main():
     return 1 if failed else 0
 
 
+
+def test_account_recipe_estimates_do_not_fund_alt_transfers():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + "Auctionator.State = {CurrentRealm = 'PvE Horde'}")
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.Crafts.Rows()
+    assert ns.db.recipeDataV2["Player-1-ME"][1].outputID == 100
+    lua.execute("UnitGUID = function() return 'Player-1-ALT' end; C_TradeSkillUI = nil")
+    rows = list(ns.Crafts.Rows()[0].values())
+    assert rows and rows[0].crafter and not rows[0].live
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    assert not craft_keys(ns)
+    ns.Crafts.Search(rows[0])
+    assert "estimate only" in printed(lua)[-1]
+    lua.execute("Auctionator.State.CurrentRealm = 'PvP Alliance'")
+    assert not list(ns.Crafts.Rows()[0].values())
+    lua.execute("Auctionator.State.CurrentRealm = 'PvE Horde'")
+    ns.db.recipes["Player-1-ME"][185].at = lua.eval("time()") + 1
+    ns.Crafts.dirty = True
+    assert not list(ns.Crafts.Rows()[0].values())
+
 if __name__ == "__main__":
     sys.exit(main())

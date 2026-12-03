@@ -375,9 +375,10 @@ views.Professions = function(content)
             end
             r.cells[4]:SetText(est and ("~" .. signed(c.ah.profit)) or "")
             color(r.cells[4], C.warn)
-            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit)) or "click to check")
+            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit))
+                or (c.crafter or not c.live) and "Estimate only" or "click to check")
             color(r.cells[5], a and C.good or C.dim)
-            r.cells[6]:SetText(c.profession or "")
+            r.cells[6]:SetText((c.profession or "") .. (c.crafter and " (" .. c.crafter .. ")" or ""))
             local lines = {}
             for _, g in ipairs(c.reagents) do
                 local ce = c.vendor and c.vendor.ceilings[g.itemID]
@@ -399,7 +400,8 @@ views.Professions = function(content)
                 or "", c.qty, sure and (" A vendor pays " .. money(c.vendor.revenue) .. " for it: sure.") or "",
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
                     .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
-                recent and "" or " Recipes not read this week: open the profession window to plan it.")
+                (recent and "" or " Recipes not read this week: open the profession window to plan it.")
+                .. (c.crafter and " Alt recipe: verify on its crafter; no purchase or transfer advised." or ""))
         end, "No profitable crafts yet. Open each profession window once so FIREForever learns your recipes.")
     end
     return v
