@@ -300,6 +300,10 @@ end
 
 Flips.alerted = {} -- key -> price alerted this session: the same deal is not alerted again
 function Flips.Alert(deal)
+    if deal.kind == "relist" or deal.kind == "merchant" then
+        ns.Log("market lead: %d; not funded (deposit and resale costs unverified)", deal.itemID)
+        return
+    end
     if deal.key and Flips.alerted[deal.key] == deal.buy then return end
     if deal.key then Flips.alerted[deal.key] = deal.buy end
     local now = time and time() or 0

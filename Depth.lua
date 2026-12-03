@@ -251,13 +251,17 @@ end
 -- One allocation for Buy, Vendor and Professions. Every direct deal uses the latest shared snapshot;
 -- incomplete commodity reads are advice only. Crafts require complete commodity books. Never create private
 -- competing copies of one item's supply. Merchant quotes remain leads, never funded.
+-- Until actual deposits and sale economics are verified (checks 22/26), market trades are advice only.
+-- This developer gate is not a user setting. Do not enable without a verified cost and reserve model.
+Depth.RELIST_FUNDING = false
+
 function Depth.Plan(rows, gold)
     local plans, books = {}, {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
         local s = d and directSnapshot(d)
         local sold = d and d.kind == "relist" and ns.Prices.SoldPerDay(d.itemID)
-        if d and s and (d.kind ~= "relist" or (sold and sold >= ns.Deals.MIN_SOLD)) then
+        if d and s and (d.kind ~= "relist" or (Depth.RELIST_FUNDING and sold and sold >= ns.Deals.MIN_SOLD)) then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
             local minProfit = ns.Flips.MinFor(d.kind)

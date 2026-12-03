@@ -90,7 +90,9 @@ views.Overview = function(content)
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
-        cards.buy.title:SetText("BUY NOW  >")
+        local actionable = 0
+        for _, row in ipairs(buy) do if row.kind == "vendor" then actionable = actionable + 1 end end
+        cards.buy.title:SetText("OPPORTUNITIES  >")
         cards.buy.value:SetText(#buy == 0 and "Nothing yet" or (#buy .. " opportunities"))
         local alloc, plan = ns.Depth.Plan(buy, gold)
         -- Units of direct deals and crafts are counted apart: crafts are bought from Professions.
@@ -151,7 +153,7 @@ views.Overview = function(content)
         local stopped = S.last and not S.last.complete and S.last.why or nil
         local step = ns.Cycle.Next({ now = time(), lastScan = lastScan, scanning = S.Active(), scanPages = S.pages,
             stopped = stopped, ahOpen = ns.Handoff.ahOpen,
-            newMail = okMail and mail and true or false, reposts = reposts, deals = #buy, plan = plan,
+            newMail = okMail and mail and true or false, reposts = reposts, deals = actionable, plan = plan,
             post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed })
         if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end
         nextStep = step
@@ -236,7 +238,7 @@ local function buyView(content, kind)
             rows = only
         end
         local text = planText(alloc, tot)
-        plan:SetText(text or "Plan: no live depth yet. Click a Vendor or Relist row with the AH open.")
+        plan:SetText(text or "No funded plan. Check vendor deals with the AH open.")
         color(plan, text and C.good or C.dim)
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
@@ -245,6 +247,9 @@ local function buyView(content, kind)
             if a then
                 r.cells[6]:SetText(string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)))
                 color(r.cells[6], C.good)
+            elseif d.kind == "relist" or d.kind == "merchant" then
+                r.cells[6]:SetText("Estimate only")
+                color(r.cells[6], C.warn)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
                 r.cells[6]:SetText("no gold")
                 color(r.cells[6], C.bad)
@@ -257,8 +262,10 @@ local function buyView(content, kind)
             r.cells[3]:SetText(money(d.buy))
             if not d.affordable then color(r.cells[3], C.bad) end
             r.cells[4]:SetText(money(d.sellAt))
-            r.cells[5]:SetText("+" .. money(d.profit))
-            color(r.cells[5], C.good)
+            local market = d.kind == "relist" or d.kind == "merchant"
+            local scenario = market and ns.Deals.ScenarioProfit(d.profit)
+            r.cells[5]:SetText(market and ("~+" .. money(scenario or 0)) or ("+" .. money(d.profit)))
+            color(r.cells[5], market and C.warn or C.good)
             local dp = deal and deal.depth
             local from = d.source and (" Found in " .. d.source .. ": click to check the live listings.") or ""
             local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
@@ -271,6 +278,7 @@ local function buyView(content, kind)
                     .. "your faction's AH (as of %s); cancellations may be included.", money(d.sellAt),
                     d.days, d.sold and string.format("%g", d.sold) or "?",
                     ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?") .. depthTip
+                r.tip = r.tip .. " Illustrative 34% target-profit scenario, before deposits; not a buy plan."
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",

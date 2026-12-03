@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Market estimates use an illustrative historical asking-price scenario, not measured realised returns or a loss probability. Resale and merchant-to-AH purchases remain advisory only until deposit/fee and sale economics are verified. Vendor-backed allocation remains executable.
+
 - Resale position sizing: use current scoped estimated sales, assumed 25% share over two days, less stock held. No funding from unknown or non-finite sales.
 
 - Resale demand gate: fresh, scoped estimated sales data only. Confirm the faction AH each session with /fireforever market eu normal faction until automatic AH-type detection is verified. Neutral/unknown scope fails closed; vendor exits are unaffected.

@@ -76,6 +76,8 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 
 ## Stage 3: learning and optimisation
 
+- Asking-price replay is exploratory, not executed-trade validation. The 34% scenario haircut is illustrative only. Market-dependent purchase funding stays disabled until checks 22/26 establish deposit and fee costs and the risk model is validated.
+
 - [v] Relist quantity cap uses scoped estimated sales and current held stock; 25% market share is an assumption, not a measured fill rate.
 
 - [v] Own market feed from Blizzard's AH data, hourly, refreshed daily by pull request (tools/market.py, check 30).

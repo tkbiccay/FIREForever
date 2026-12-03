@@ -722,7 +722,7 @@ def test_relist_flips_come_from_recorded_history():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(10000).values())
     assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 10)]   # today's own listing is not market history
-    assert any("relist on AH 10s (median of 10 days)" in l for l in printed(lua)), printed(lua)
+    assert any("market lead: 300" in l for l in log_lines(ns))
 
 
 def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
@@ -807,7 +807,7 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
     flips = [l for l in printed(lua) if "FLIP " in l]
     assert len(flips) == 3, flips                                                  # 1 from the scan + 2
     ns.Flips.FlushAlerts()
-    assert "and 4 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
+    assert "and 3 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
 
 
 def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
@@ -881,7 +881,7 @@ def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     rows = list(ns.Flips.BuyRows(100000).values())
     assert [(r.kind, r.itemID, r.buy, r.sellAt, r.profit, r.where) for r in rows] == [
         ("merchant", 100, 100, 1234, 1073, "Bob")]
-    assert any("MERCHANT" in l and "buy from merchant, list on AH" in l for l in printed(lua))
+    assert any("market lead: 100" in l for l in log_lines(ns))
     assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
 
 
@@ -1763,9 +1763,9 @@ def test_buy_click_without_auctionator_search_api_explains():
     lua, ns, g = handoff_client()
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     row = lua.eval("{ kind = 'relist', itemID = 100, buy = 100, sellAt = 250, profit = 137 }")
-    assert ns.Handoff.Buy(row).startswith('Search "Thing" in the AH')
+    assert "market estimate only" in ns.Handoff.Buy(row)
     merchant = lua.eval("{ kind = 'merchant', itemID = 100, buy = 100, sellAt = 1234, where = 'Bob' }")
-    assert "buy it from Bob" in ns.Handoff.Buy(merchant)
+    assert "no purchase advised" in ns.Handoff.Buy(merchant)
 
 
 def test_sell_click_on_hold_row_never_picks_up():
@@ -4344,6 +4344,9 @@ def test_relist_quantity_follows_sales_not_listings():
     ns.Depth.snap[300] = lua.eval("""{ at=1000, source="commodity", complete=true, bad=0, own=0,
         ownUnknown=false, listings={{unitPrice=100, quantity=50}} }""")
     rows = lua.eval('{{ key="relist:300",kind="relist",itemID=300 }}')
+    assert ns.Depth.Plan(rows, 10000000)[1].qty == 0   # production gate: deposits unverified
+    assert D.ScenarioProfit(1000) == 340 and D.ScenarioProfit(0) is None
+    ns.Depth.RELIST_FUNDING = True   # exercise sizing capability in isolation, not the shipped setting
     alloc, tot = ns.Depth.Plan(rows, 10000000)
     assert alloc["relist:300"].qty == 3
     ns.Prices.SoldPerDay = lua.eval("function() return nil end")

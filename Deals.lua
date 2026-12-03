@@ -100,6 +100,14 @@ function Deals.QuestPick(choices)
     return { pick = pick, sure = sure, best = best, est = best and est or nil }
 end
 
+-- Illustrative historical asking-price scenario, not a fitted probability or realised sale.
+-- Excludes unverified deposits; never use this haircut as a funding decision.
+Deals.RELIST_SCENARIO_PCT = 34
+function Deals.ScenarioProfit(targetProfit)
+    if not positive(targetProfit) then return nil end
+    return math.floor(targetProfit * Deals.RELIST_SCENARIO_PCT / 100)
+end
+
 -- Estimated position limit, not a measured fill rate: two days at 25% market share.
 Deals.SELL_DAYS, Deals.SHARE = 2, 25
 function Deals.RelistCap(sold, listedLow)
