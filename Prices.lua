@@ -176,14 +176,17 @@ ns.RegisterEvent("AUCTION_HOUSE_SHOW", clearMarket)
 ns.RegisterEvent("AUCTION_HOUSE_CLOSED", clearMarket)
 ns.AddCommand("market", "<region> <ruleset> faction - confirm this faction AH session", function(args)
     local ok, why = Prices.ConfirmMarket(args[1], args[2], args[3])
-    ns.Print(ok and "Faction market confirmed; scan to refresh deals." or ("Market estimates paused: " .. tostring(why)))
+    ns.Print(ok and "Faction market confirmed; scan to refresh deals."
+        or ("Market estimates paused: " .. tostring(why)))
 end)
 
 function Prices.SoldPerDay(itemID)
     if not validItemID(itemID) then return nil, "bad item id" end
     local key, side = marketScope()
     if not key then return nil, side end
-    if key ~= confirmed or not ns.Handoff or not ns.Handoff.ahOpen then return nil, "faction AH not confirmed" end
+    if key ~= confirmed or not ns.Handoff or not ns.Handoff.ahOpen then
+        return nil, "faction AH not confirmed"
+    end
     local data = ns.salesData
     if soldKey ~= key then
         sold, soldKey = {}, key
