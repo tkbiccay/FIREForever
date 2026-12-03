@@ -133,7 +133,19 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetProfessions()` returns the character's profession indices; `GetProfessionInfo(i)` 7th value is the skill line (the profession id `C_TradeSkillUI.GetBaseProfessionInfo` reports). Used to forget unlearned professions; nothing is forgotten if unreadable. | Unverified | 2026-12-03 | 25 |
 | `C_MerchantFrame.GetItemInfo(i)` `price` is for `stackCount` items, `numAvailable` is -1 when unlimited, `isPurchasable` and `hasExtendedCost` are booleans; recorded as a merchant quote (a lead) on each visit and merchant update. | Unverified | 2026-12-03 | 25 |
 | `GetRecipeSchematic` reagent slots without `reagentType` are basic reagents. | [addon] KorwinEconomy reads Forever schematics this way | 2026-12-03 | 25 |
+
+## Quest, auction-house scope and market feed
+
+| Fact | Evidence | Date | Check |
+|---|---|---|---|
+| Quest reward panel: `QUEST_COMPLETE` fires when it opens, `QUEST_FINISHED` when it closes; `GetNumQuestChoices()`, `GetQuestItemLink("choice", i)` and `GetQuestItemInfo("choice", i)` (name, texture, count, quality, usable, itemID on retail) read the choices. Quests.lua relies on these (classic and retail layout). | Unverified | 2026-12-03 | 27 |
+| AH cut: 5% at the faction AH, 15% at the neutral AH (Booty Bay, Gadgetzan, Everlook). Deals use 5%. | [addon] Goonberg Terminal | 2026-12-03 | 26 |
+| Blizzard's Game Data API serves Forever auction snapshots (hourly) per region, ruleset and faction. | [addon] Goonberg Data | 2026-12-03 | - |
+| Blizzard Game Data API serves Forever auctions: namespace `dynamic-forever-<region>`, `GET /data/wow/ruleset/<ruleset id>/auctions/<house id>` (+ `/commodities`), ruleset ids PvP 1, Normal 2, Roleplay 3, Roleplay PvP 15; house ids Normal A 111, H 114, neutral 117 (PvP 110/113/116, RP 119/120/121, RPPvP 123/124/125), the same in every region; auctions carry `id`, `item.id`, `quantity`, `time_left`. tools/market.py relies on these and checks each house's name. | [addon] Goonberg Terminal tools/prices.py, 2026-12-03 | 2026-12-03 | 30 |
+
 | ForeverDB.net's market data (addon `Data/Market.lua`, from foreverdb.net/api/ah/prices) gives per region and house (`normal|A`, `normal|H`, `normal|N`...) the market price, lowest price, units sold per day and units listed for about 2,500 items each; the owner's Auctionator data is EU `PvE Horde`. SalesData.lua and the relist gate rely on these. | [web] ForeverDB.net 0.81.1 data, 2026-12-02 | 2026-12-03 | 28 |
 | `UnitFactionGroup("player")` returns "Alliance" or "Horde". | Unverified | 2026-12-03 | 28 |
-| `MAIL_CLOSED`, `MERCHANT_CLOSED`, `TRADE_SKILL_CLOSE` fire when those windows close (with `*_SHOW`); `GetTime()` is seconds, monotonic. Effort.lua relies on these. | Unverified | 2026-12-03 | 31 |
-| `GetProfessionInfo(i)` 3rd value is the skill rank; Enchanting's skill line is 333. `C_Item.GetItemInfo` 4th value is the item level. Disenchant.lua relies on these; uncommon disenchant results and skill by item level follow the classic tables (Disenchantry, warcraft.wiki.gg). | Unverified | 2026-12-03 | 32 |
+
+| `GetTime()` and `time()` supply monotonic and epoch seconds; trading windows emit SHOW/CLOSED events. | Unverified | 2026-12-03 | 31 |
+
+| Disenchant skill thresholds and yield table are unverified Forever seed values from Disenchantry. | [addon] / Unverified | 2026-12-03 | 32 |
