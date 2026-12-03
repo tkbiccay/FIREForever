@@ -4,6 +4,8 @@
 
 ## 0.24.0 - 2026-12-03
 
+- Shared allocation safety: incomplete commodity reads are advice only; all funded direct deals draw from the same latest snapshot. Price-tier changes, new searches and AH closure invalidate stale recommendations. Merchant quotes remain unfunded.
+
 Professions fixes from the independent reviews of #59 and #63. Executable vendor-backed crafting from AH supply.
 - One allocator, one supply: each item's latest fresh, complete listings form one book that its direct deals
   (vendor and relist) and every craft using it draw from, so no unit is counted twice. Deterministic greedy:

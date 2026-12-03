@@ -2561,6 +2561,33 @@ def test_plan_never_builds_a_craft_on_a_partial_snapshot():
     assert ns.Depth.Book(100) is None
 
 
+def test_partial_commodity_never_funds_a_direct_or_craft_plan():
+    lua, ns, g = shared_client("false")
+    # Both direct strategies and a craft see one incomplete commodity snapshot.
+    ns.Flips.found["relist:100"] = lua.eval("""{ kind = "relist", itemID = 100, buy = 90,
+        sellAt = 1000, perDayLow = 100 }""")
+    rows = lua.eval('{{key="vendor:100",kind="vendor"},{key="relist:100",kind="relist"}}')
+    alloc, tot = ns.Depth.Plan(rows, 10 ** 7)
+    assert tot.qty == 0 and alloc["craft:9"] is None
+
+
+def test_depth_price_tier_changes_with_same_total_and_close_invalidate():
+    lua, ns, g = shared_client()
+    lua.execute("GetTime = function() return 5 end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    old = ns.Flips.found["vendor:100"].depth.cost
+    lua.execute("""C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i)
+      return ({ { unitPrice = 90, quantity = 10, numOwnerItems = 4 },
+                { unitPrice = 145, quantity = 5, numOwnerItems = 0 },
+                { unitPrice = 200, quantity = 99, numOwnerItems = 0 } })[i] end""")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Flips.found["vendor:100"].depth.cost == old + 25
+    assert ns.Depth.Book(100)[2].unitPrice == 145
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert ns.Depth.Book(100) is None
+    assert ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)[1].qty == 0
+
+
 def test_depth_rereads_a_changed_list_and_ignores_own_only_rows():
     lua, ns, g = shared_client()
     first = ns.Flips.found["vendor:100"].depth.qty
