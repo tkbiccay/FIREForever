@@ -20,6 +20,7 @@ ns.DEFAULTS = {
     staleDays = 2,       -- Auctionator prices older than this are marked stale
     openWithAH = true,   -- open the FIREForever window beside the auction house
     reserveGold = 0,     -- gold the buy plan never spends
+    goalGold = 0,        -- recorded account gold target; 0 disables
     relistCapPct = 25,   -- most of the spendable gold one relist item may take
 }
 

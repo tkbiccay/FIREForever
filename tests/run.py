@@ -2775,7 +2775,7 @@ def test_settings_view_saves_numbers():
     g = lua.globals()
     ns.UI.Show("Settings")
     boxes = [w for w in g.STUB.frames.values() if w.template == "InputBoxTemplate"]
-    assert len(boxes) == 5
+    assert len(boxes) == 6
     box = boxes[0]
     box.SetText(box, "3")
     box.scripts["OnEnterPressed"](box)
@@ -4560,6 +4560,21 @@ def test_catalogue_discovery_is_separate_from_funded_crafts():
     assert not craft_keys(ns)
     ns.Crafts.Search(rows[0])
     assert "Catalogue estimate" in printed(lua)[-1]
+
+
+def test_fire_goal_validates_inputs_and_labels_recorded_gold():
+    lua, ns = ui_client()
+    H = ns.History
+    assert H.Goal(5000000, 0, 0, 7) is None
+    assert H.Goal(2500000, 10000000, 700000, 7) == (25, 7500000, 75)
+    assert H.Goal(2500000, 10000000, -5, 7) == (25, 7500000, None)
+    assert H.Goal(12000000, 10000000, 1, 7) == (100, 0, 0)
+    assert H.Goal(float("nan"), 10000000, 1, 7) is None
+    assert H.Goal(0, float("inf"), 1, 7) is None
+    ns.db.settings.goalGold = 1000
+    ns.UI.Show("Overview")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    assert "FIRE GOAL (RECORDED GOLD)" in texts
 
 if __name__ == "__main__":
     sys.exit(main())
