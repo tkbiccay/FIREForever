@@ -444,6 +444,32 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 5. Report any recipe whose profit looks wrong (compare with KorwinEconomy's "Profit if sold to vendor"), and any
    `needs a special reagent` or `output quantity unknown` for a recipe that has neither.
 
-Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then
-`/dump FIREForeverDB.merchantStock` lists it with `units` = packs x pack size.
-With the AH open, a craft using it plans no more merchant units than that.
+0.24.0 supersedes the old merchant-stock funding rule: merchant quotes are leads only. Incomplete commodity
+reads must not fund direct or craft plans. After a price-tier change, AH close or new search, verify the old
+allocation is replaced or cleared.
+
+## 26. Neutral auction house cut
+
+Sell one cheap item at a neutral AH (Booty Bay, Gadgetzan or Everlook) and one at your faction's AH. When the
+sale mails arrive, the debug log shows `mail raw invoice: seller | <item> | ... cut=<N>`. Expected: about 5% of
+the price at your faction's AH and about 15% at the neutral one. Report both lines. Until confirmed, deals and
+estimates assume 5%: do not use FIREForever's prices at a neutral AH.
+
+## 27. Quest reward pick
+
+1. `/dump GetNumQuestChoices(), GetQuestItemLink("choice", 1), GetQuestItemInfo("choice", 1)` on a quest reward
+   panel with a choice. Expected: a number of choices, an item link, then name, texture, count, quality, usable
+   (and maybe an itemID).
+2. Complete a quest with two or more reward choices. Chat: `Quest reward: take #N <item>, vendor X (sure).` Check
+   the vendor value on the item tooltip times the count. For a BoE reward with a busy AH market, a second sentence
+   `may fetch X on the AH after the cut (est.)` may follow. The debug log lists every choice (`quest: choice ...`).
+
+## 30. Market feed (GitHub, not in game)
+
+1. Create a client at https://develop.battle.net/access/clients, then add the repository secrets
+   `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (Settings > Secrets and variables > Actions).
+2. Actions > market > Run workflow. Expected log: `Normal A: N auctions at <date>, 0 hours observed`, the same
+   for H and N, and no "expected ..." error (that would mean a wrong house id). If your realm is not EU Normal,
+   set the variables `MARKET_REGION` / `MARKET_RULESET` (e.g. `us`, `PvP`).
+3. After 3 days: a pull request "Data: sales per day (Blizzard AH)" appears; its SalesData.lua says
+   `source = "blizzard"`. Merge it after the sales-gate PR; in game the debug log shows the new date.

@@ -121,12 +121,14 @@ end
 -- The latest commodity listings read per item, whatever the reason for the read: one canonical snapshot that
 -- every strategy (direct deals, crafts) uses. complete = the whole list, every row readable, own auctions known.
 Depth.snap = {}
-local function remember(itemID, listings, full, own, ownUnknown, bad, source)
+local function remember(itemID, listings, full, own, ownUnknown, bad, source, key)
     local list = {}
     for _, l in ipairs(listings) do list[#list + 1] = { unitPrice = l.unitPrice, quantity = l.quantity } end
     table.sort(list, function(x, y) return x.unitPrice < y.unitPrice end)
     Depth.snap[itemID] = { listings = list, at = time and time() or 0, source = source,
         own = own, ownUnknown = ownUnknown, bad = bad or 0,
+        itemLevel = key and (key.itemLevel or 0), itemSuffix = key and (key.itemSuffix or 0),
+        pet = key and (key.battlePetSpeciesID or 0),
         complete = full and (bad or 0) == 0 and not ownUnknown and true or false }
 end
 
@@ -144,9 +146,14 @@ end
 
 -- Direct deals share the same observed supply. Partial commodities are advice only; single
 -- non-commodity listings can be used when readable, even when stacks elsewhere were skipped.
-local function directSnapshot(itemID)
-    local s = freshSnapshot(itemID)
-    if s and not s.ownUnknown and s.bad == 0 and (s.complete or s.source == "item") then return s end
+local function directSnapshot(d)
+    local s = freshSnapshot(d.itemID)
+    if not s or s.ownUnknown or s.bad ~= 0 then return nil end
+    if s.source == "commodity" then return s.complete and s or nil end
+    local k = d.itemKey
+    if s.source == "item" and type(k) == "table" and k.itemID == d.itemID
+        and (k.itemLevel or 0) == s.itemLevel and (k.itemSuffix or 0) == s.itemSuffix
+        and (k.battlePetSpeciesID or 0) == s.pet then return s end
 end
 
 -- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
@@ -212,7 +219,7 @@ function Depth.OnItemResults(_, itemKey)
         local okF, f = pcall(ah.HasFullItemSearchResults, itemKey)
         full = okF and f and true or false
     end
-    remember(itemID, listings, full, own, ownUnknown, bad, "item")
+    remember(itemID, listings, full, own, ownUnknown, bad, "item", itemKey)
     apply(itemID, listings, full, own, ownUnknown, multi > 0 and (multi .. " stacked listings skipped") or "item", bad)
 end
 
@@ -248,7 +255,7 @@ function Depth.Plan(rows, gold)
     local plans, books = {}, {}
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
-        local s = d and directSnapshot(d.itemID)
+        local s = d and directSnapshot(d)
         if d and s then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Quest rewards: when a quest offers a choice, chat names the reward a vendor pays most for (sure) and, only when
+  better, a tradable reward worth more on the AH after the cut (estimate: fresh price, liquid market). Never picks
+  for you (check 27).
+
+- Market feed (`tools/market.py`, `.github/workflows/market.yml`): hourly snapshots of your Forever auction houses
+  from Blizzard's Game Data API; once a day a pull request refreshes `SalesData.lua` with units sold per day
+  estimated for your own houses (auctions that vanished and could not have expired), after 72 observed hours.
+  Needs the repository secrets `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (check 30). Raw data stays in
+  the Actions cache (21 days, inside Blizzard's 30-day limit), never in the repository.
+- Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
+  (check 26); Goonberg Data noted as an offline replay source.
+
 ## 0.24.0 - 2026-12-03
 
 - Shared allocation safety: incomplete commodity reads are advice only; all funded direct deals draw from the same latest snapshot. Price-tier changes, new searches and AH closure invalidate stale recommendations. Merchant quotes remain unfunded.
@@ -16,10 +28,10 @@ Professions fixes from the independent reviews of #59 and #63. Executable vendor
   7 days. Merchant prices are leads, never funded: quotes recorded on your visits (pack price and size, stock,
   merchant, age; refreshed on every merchant update; unknown or impossible fields make no quote; stale or future
   quotes are ignored) and Auctionator's cached merchant price ("merchant price est., visit to confirm").
-- One canonical snapshot per item (Depth.Book) from every listing read; a direct deal with only partly known
-  listings keeps its own lots and never feeds a craft. Rows of only your own units are not supply. A re-read with
-  changed quantities, own-auction knowledge or unreadable rows replaces the old one. A purchase clears all
-  listings and always redraws.
+- One canonical snapshot per item from every listing read. Incomplete commodity reads are advice only.
+  Known single-item listings share one book; they never feed crafts. Own-only rows are not supply. Any changed
+  price tier, quantity, own-auction knowledge or unreadable row replaces the old observation. Purchase, AH
+  closure and new searches clear plans.
 - Professions: the Vendor column shows the plan's margin when planned, otherwise the cached estimate marked
   "est."; the tooltip shows the plan's AH purchases per reagent, total spend and profit, and merchant leads with
   pack, stock, merchant and age. Overview shows units (Buy) and crafts (Professions) with their own totals and

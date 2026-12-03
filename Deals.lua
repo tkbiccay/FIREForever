@@ -77,6 +77,29 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
 end
 
+-- Quest reward choice. choices: dense array of { count, vendor, ah, ageDays, bindType, liquid }.
+-- The pick is the most vendor gold (sure). An AH value counts only for a tradable reward (bindType 0, 2, 3;
+-- unknown counts as bound) with a fresh price (<= QUEST_STALE days) in a liquid market, after the cut and
+-- before the deposit, and is shown as an estimate only when it beats the sure pick.
+-- Returns { pick, sure, best, est } (pick or best may be nil), or nil and a reason.
+Deals.QUEST_STALE = 2
+local TRADABLE = { [0] = true, [2] = true, [3] = true }
+function Deals.QuestPick(choices)
+    local pick, sure, best, est = nil, 0, nil, 0
+    for i = 1, #choices do
+        local c = choices[i]
+        local n = positive(c.count) and c.count or 1
+        if positive(c.vendor) and c.vendor * n > sure then pick, sure = i, c.vendor * n end
+        if TRADABLE[c.bindType] and c.liquid == true and positive(c.ah) and type(c.ageDays) == "number"
+            and c.ageDays >= 0 and c.ageDays <= Deals.QUEST_STALE and Deals.Net(c.ah) * n > est then
+            best, est = i, Deals.Net(c.ah) * n
+        end
+    end
+    if best and est <= sure then best, est = nil, 0 end
+    if not pick and not best then return nil, "no price" end
+    return { pick = pick, sure = sure, best = best, est = best and est or nil }
+end
+
 -- Buy on the AH below its recent market and relist near the median.
 -- stats: History.Stats result. Needs minDays of history and a buy at least DISCOUNT % under
 -- the median, so one cheap day or a thin history does not look like a deal.
