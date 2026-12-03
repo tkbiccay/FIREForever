@@ -4329,6 +4329,27 @@ Auctionator = { State = { CurrentRealm = "PvE Horde" } }
     assert (ROOT / "SalesData.lua").read_text(encoding="ascii").startswith("-- Data: ForeverDB.net (https://foreverdb.net)")
 
 
+def test_relist_quantity_follows_sales_not_listings():
+    lua, ns = new_client()
+    D = ns.Deals
+    assert D.RelistCap(40, 100) == 20
+    assert D.RelistCap(40, 8) == 8
+    assert D.RelistCap(1, 10) == 1 and D.RelistCap(3, None) == 1
+    assert D.RelistCap(0.5, 10) is None and D.RelistCap(None, 10) is None
+    assert D.RelistCap(float("nan"), 10) is None and D.RelistCap(float("inf"), 10) is None
+    lua.execute("time = function() return 1000 end")
+    ns.Prices.SoldPerDay = lua.eval("function() return 6 end")
+    ns.Flips.found["relist:300"] = lua.eval("""{ key = "relist:300", kind = "relist", itemID = 300,
+        buy = 100, sellAt = 10000, profit = 9000, days = 10, perDayLow = 30, sold = 999 }""")
+    ns.Depth.snap[300] = lua.eval("""{ at=1000, source="commodity", complete=true, bad=0, own=0,
+        ownUnknown=false, listings={{unitPrice=100, quantity=50}} }""")
+    rows = lua.eval('{{ key="relist:300",kind="relist",itemID=300 }}')
+    alloc, tot = ns.Depth.Plan(rows, 10000000)
+    assert alloc["relist:300"].qty == 3
+    ns.Prices.SoldPerDay = lua.eval("function() return nil end")
+    assert ns.Depth.Plan(rows, 10000000)[1].qty == 0
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

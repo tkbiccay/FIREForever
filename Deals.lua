@@ -100,6 +100,15 @@ function Deals.QuestPick(choices)
     return { pick = pick, sure = sure, best = best, est = best and est or nil }
 end
 
+-- Estimated position limit, not a measured fill rate: two days at 25% market share.
+Deals.SELL_DAYS, Deals.SHARE = 2, 25
+function Deals.RelistCap(sold, listedLow)
+    if not positive(sold) or sold < Deals.MIN_SOLD then return nil end
+    local cap = math.max(1, math.floor(sold * Deals.SELL_DAYS * Deals.SHARE / 100))
+    if positive(listedLow) then cap = math.min(cap, math.max(1, math.floor(listedLow))) end
+    return cap
+end
+
 -- Buy on the AH below its recent market and relist near the median.
 -- stats: History.Stats result. Needs minDays of history and a buy at least DISCOUNT % under
 -- the median, so one cheap day or a thin history does not look like a deal.

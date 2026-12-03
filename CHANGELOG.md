@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resale position sizing: use current scoped estimated sales, assumed 25% share over two days, less stock held. No funding from unknown or non-finite sales.
+
 - Resale demand gate: fresh, scoped estimated sales data only. Confirm the faction AH each session with /fireforever market eu normal faction until automatic AH-type detection is verified. Neutral/unknown scope fails closed; vendor exits are unaffected.
 
 - Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
