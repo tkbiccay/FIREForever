@@ -15,6 +15,21 @@ local ago, itemCell, color = UI.Ago, UI.ItemCell, UI.Color
 
 local function money(c) return ns.Money.Format(c) end
 
+-- "2h 10m" / "25m".
+local function duration(sec)
+    local m = math.floor((sec or 0) / 60 + 0.5)
+    return m >= 60 and string.format("%dh %02dm", math.floor(m / 60), m % 60) or (m .. "m")
+end
+
+-- Profit per hour of active trading time over the last `days` days (0 = all kept): text, or "" when too little time.
+local function perHourText(profit, days)
+    local today = ns.Flips.Today()
+    local sec = ns.Effort.Total(ns.db, days > 0 and (today - days + 1) or nil, today)
+    local rate = ns.Effort.PerHour(profit, sec)
+    return rate and string.format("about %s%s an hour over %s of trading", rate >= 0 and "+" or "", money(rate),
+        duration(sec)) or ""
+end
+
 local function note(parent, text)
     local fs = UI.Text(parent, "GameFontDisableSmall", C.dim)
     fs:SetPoint("TOPLEFT", 0, 0)
@@ -123,9 +138,11 @@ views.Overview = function(content)
 
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
-            foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales (%s%s confirmed by AH mail)%s.",
+            local rate = perHourText(rep.profit, 7)
+            foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales (%s%s confirmed by AH mail)%s%s.",
                 rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales, rep.confirmedProfit >= 0 and "+" or "",
-                money(rep.confirmedProfit), rep.incomplete and "; some data missing, see Profit" or ""))
+                money(rep.confirmedProfit), rate ~= "" and (", " .. rate) or "",
+                rep.incomplete and "; some data missing, see Profit" or ""))
             color(foot, rep.profit >= 0 and C.good or C.bad)
         else
             foot:SetText("No sales recorded yet. After buying or selling on the AH, open your mailbox: the Profit "
@@ -608,15 +625,15 @@ views.Reports = function(content)
         buttons[p[1]] = b
     end
     local lines = {}
-    for i = 1, 3 do
+    for i = 1, 4 do
         lines[i] = UI.Text(v, i == 1 and "GameFontNormal" or "GameFontHighlightSmall", i == 1 and C.text or C.dim)
         lines[i]:SetPoint("TOPLEFT", 0, -24 - (i - 1) * 18)
         lines[i]:SetPoint("RIGHT", v, "RIGHT")
     end
     local tbl = UI.Table(v, { { "Item", 170 }, { "Type", 52 }, { "Qty", 40, "RIGHT" },
         { "Amount", 80, "RIGHT" }, { "When", 90, "RIGHT" } })
-    lines[3]:SetWordWrap(true)
-    tbl:SetPoint("TOPLEFT", 0, -96)
+    lines[4]:SetWordWrap(true)
+    tbl:SetPoint("TOPLEFT", 0, -114)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
@@ -626,6 +643,14 @@ views.Reports = function(content)
             r.profit >= 0 and "+" or "", money(r.profit), r.confirmedProfit >= 0 and "+" or "",
             money(r.confirmedProfit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
+        local today = ns.Flips.Today()
+        local sec, by = ns.Effort.Total(ns.db, period > 0 and (today - period + 1) or nil, today)
+        local rate = perHourText(r.profit, period)
+        lines[3]:SetText(sec > 0 and string.format("Time trading: %s (auction house %s, mail %s, vendors %s, "
+            .. "crafting %s)%s.", duration(sec), duration(by.ah), duration(by.mail), duration(by.vendor),
+            duration(by.craft), rate ~= "" and ("  Profit " .. rate) or "  Gold per hour shows after 10 minutes")
+            or "Time trading: counted from now (auction house, mail, vendor and profession windows).")
+        color(lines[3], rate ~= "" and C.text or C.dim)
         lines[2]:SetText(string.format("Sales %s minus what the items cost %s.  AH cut %s.  Deposits paid %s, "
             .. "refunded %s.  %d purchases for %s.", money(r.proceeds), money(r.cogs), money(r.fees),
             money(r.depositsPaid), money(r.depositsRefunded), r.buys, money(r.spent)))
@@ -669,7 +694,7 @@ views.Reports = function(content)
         end
         notes[#notes + 1] = "Each sale is matched to your earliest AH purchase of the same item, on any character; "
             .. "farmed or crafted copies count against those purchases too."
-        lines[3]:SetText(table.concat(notes, " "))
+        lines[4]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
             row.cells[2]:SetText(e.void and "Cancelled" or e.kind == "buy" and "Bought" or e.kind == "deposit"

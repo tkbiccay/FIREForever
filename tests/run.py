@@ -4199,6 +4199,45 @@ def test_relist_quantity_follows_sales_not_listings():
     assert ns.Deals.Expected(1000) == 340
 
 
+def test_effort_counts_trading_windows_caps_idle_spans_and_gives_gold_per_hour():
+    lua, ns = new_client()
+    g = lua.globals()
+    E, db = ns.Effort, lua.eval("{}")
+    E.Add(db, 100, "ah", 600)
+    E.Add(db, 100, "ah", 7200)                                   # left open while away: capped at 30 min
+    E.Add(db, 101, "mail", 120.4)
+    E.Add(db, 100, "vendor", -5)                                 # ignored
+    total, by = E.Total(db, None, None)
+    assert (total, by.ah, by.mail) == (600 + 1800 + 120, 2400, 120)
+    assert E.Total(db, 101, 101)[0] == 120
+    E.Add(db, 200, "craft", 60)                                  # a new day prunes days 90+ old
+    assert db.effort[100] is None and db.effort[200].craft == 60
+    assert E.PerHour(10000, 1800) == 20000 and E.PerHour(10000, 300) is None   # under 10 min: no rate
+    # adapter: AH open 15 minutes, then the Profit tab shows the rate
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    lua.execute("CLOCK = 1000 GetTime = function() return CLOCK end")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    lua.execute("CLOCK = 1000 + 900")
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert E.Total(ns.db, None, None)[0] == 900
+    g.STUB.FireEvent("MAIL_SHOW")
+    lua.execute("CLOCK = CLOCK + 60")
+    g.STUB.FireEvent("PLAYER_LOGOUT")                             # an open window is closed at logout
+    assert E.Total(ns.db, None, None)[1].mail == 60
+
+
+def test_profit_tab_shows_time_trading_and_gold_per_hour():
+    lua, ns = ui_client()
+    g = lua.globals()
+    ns.Effort.Add(ns.db, ns.Flips.Today(), "ah", 1500)
+    ns.Effort.Add(ns.db, ns.Flips.Today(), "mail", 300)
+    ns.UI.Show("Reports")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    line = [t for t in texts if t.startswith("Time trading:")]
+    assert line and "30m (auction house 25m, mail 5m, vendors 0m, crafting 0m)" in line[0], line
+    assert g.FIREForeverFrame.heading._text == "Profit"
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

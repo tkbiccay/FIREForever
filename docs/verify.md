@@ -463,3 +463,10 @@ Tabs were renamed (older checks use the old names): Vendor -> Vendor deals, Prof
 Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit.
 1. Open every tab once. Report any text that is cut off, overlaps a column, or that you had to think about.
 2. Buy tab: a planned row reads `N for +X` (vendor) or `N for ~+X` (resell), the plan line `Sure profit +X`.
+
+## 31. Time trading and gold per hour
+
+1. Open the AH for a minute, then the mailbox, a merchant and a profession window, closing each.
+2. Profit tab: `Time trading: Xm (auction house ..., mail ..., vendors ..., crafting ...)` grows by about those
+   minutes. If crafting stays at 0m, `TRADE_SKILL_CLOSE` does not exist on Forever: report it.
+3. After 10 minutes in total, the same line ends with `Profit about +X an hour`.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Gold per hour: time with the auction house, mailbox, a merchant or a profession window open is counted per day
+  (a window left open while away counts at most 30 minutes). Profit shows "Time trading: 1h 10m (auction house
+  ..., mail ..., vendors ..., crafting ...). Profit about +X an hour"; the Overview adds the 7-day rate (check 31).
 - Plain-English labels across the window and chat. Tabs: Vendor deals, Crafting, My auctions, Prices, Stock,
   Profit. Buy columns: Then (To vendor / Resell), Price, Sell for, Profit, Plan ("11 for +15s"), Sells (a day, or
   "sure"). The plan line reads "Sure profit +X, likely +Y more from AH resales". No "est.", "median", "FIFO",

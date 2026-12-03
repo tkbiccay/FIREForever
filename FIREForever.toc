@@ -28,5 +28,6 @@ Depth.lua
 AtrDB.lua
 Crafts.lua
 Owned.lua
+Effort.lua
 UI.lua
 UIViews.lua
