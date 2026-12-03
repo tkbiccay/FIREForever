@@ -448,6 +448,15 @@ sale mails arrive, the debug log shows `mail raw invoice: seller | <item> | ... 
 the price at your faction's AH and about 15% at the neutral one. Report both lines. Until confirmed, deals and
 estimates assume 5%: do not use FIREForever's prices at a neutral AH.
 
+## 27. Quest reward pick
+
+1. `/dump GetNumQuestChoices(), GetQuestItemLink("choice", 1), GetQuestItemInfo("choice", 1)` on a quest reward
+   panel with a choice. Expected: a number of choices, an item link, then name, texture, count, quality, usable
+   (and maybe an itemID).
+2. Complete a quest with two or more reward choices. Chat: `Quest reward: take #N <item>, vendor X (sure).` Check
+   the vendor value on the item tooltip times the count. For a BoE reward with a busy AH market, a second sentence
+   `may fetch X on the AH after the cut (est.)` may follow. The debug log lists every choice (`quest: choice ...`).
+
 ## 30. Market feed (GitHub, not in game)
 
 1. Create a client at https://develop.battle.net/access/clients, then add the repository secrets
