@@ -11,6 +11,7 @@
 
 Core.lua
 Money.lua
+SalesData.lua
 Prices.lua
 Deals.lua
 Cycle.lua

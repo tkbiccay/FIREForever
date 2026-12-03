@@ -76,7 +76,8 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 ## Stage 3: learning and optimisation
 
 - Learn from the ledger: time to sell and hit rate per item tune the relist target and the risk discount.
-- Market depth from ForeverDB.net's daily Blizzard market data (sales per day per house) for the liquidity gate.
+- [v] Sales per day per house (ForeverDB.net's Blizzard AH data, SalesData.lua) in the liquidity gate (check 28).
+  Next: refresh the snapshot with each ForeverDB release; size relist quantities from sales.
 - Offline modelling in tools/ (Python): replay Auctionator history and ForeverDB data, fit risk discounts and
   per-zone farm values, ship the results as a small data file. The game only looks up numbers.
 - Capital allocation across all sources by expected gold per active minute under a risk budget.

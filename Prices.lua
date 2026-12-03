@@ -128,6 +128,30 @@ function Prices.HasVariants(itemID)
     return type(loc) == "string" and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" and loc ~= "INVTYPE_BAG"
 end
 
+-- Units of an item sold per day on this character's faction auction house (SalesData.lua, ForeverDB.net's
+-- Blizzard AH data for one region and ruleset). Returns the number, or nil and a reason: an item missing from the
+-- house's list (about 2,500 items each) is unknown, not zero. Parsed once per side.
+local sold, soldSide = nil, nil
+function Prices.SoldPerDay(itemID)
+    local data = ns.salesData
+    if type(data) ~= "table" then return nil, "no sales data" end
+    if not validItemID(itemID) then return nil, "bad item id" end
+    local faction = type(UnitFactionGroup) == "function" and UnitFactionGroup("player")
+    local side = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
+    if not side then return nil, "faction unknown" end
+    if soldSide ~= side then
+        sold, soldSide = {}, side
+        for id, n in string.gmatch(type(data[side]) == "string" and data[side] or "", ";(%d+),([%d%.]+)") do
+            sold[tonumber(id)] = tonumber(n)
+        end
+        ns.Log("sales data: %s %s %s, %d items, as of %s", tostring(data.region), tostring(data.ruleset), side,
+            (function() local c = 0 for _ in pairs(sold) do c = c + 1 end return c end)(), tostring(data.at))
+    end
+    local n = sold[itemID]
+    if n == nil then return nil, "not in sales data" end
+    return n
+end
+
 -- Display info for an item: name, link, icon texture. Any may be nil until cached.
 function Prices.Item(itemID)
     local getInfo = C_Item and C_Item.GetItemInfo

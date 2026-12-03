@@ -447,3 +447,12 @@ reagents. Report a craft whose numbers look wrong (compare with KorwinEconomy's 
 Addendum to 25 (0.22.1): visit a merchant that sells a limited-stock reagent, then
 `/dump FIREForeverDB.merchantStock` lists it with `units` = packs x pack size.
 With the AH open, a craft using it plans no more merchant units than that.
+
+## 28. Sales per day (relist gate)
+
+1. `/dump UnitFactionGroup("player")`. Expected: `"Alliance"` or `"Horde"`.
+2. Open the Buy tab after a scan, then `/fireforever debug log`. Expected: `sales data: eu normal H, 2500 items, as
+   of 2026-12-02...` (A for Alliance). If your realm is not an EU Normal (PvE) realm, say so: the data file must be
+   rebuilt for your region and ruleset.
+3. Relist rows show `N/day` in Info. Compare one with ForeverDB.net's item page for your house: same order of
+   magnitude. No relist row has fewer than 1/day.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Relist only what sells: a relist deal (and a craft's AH estimate) now needs at least 1 unit sold a day on your
+  faction's AH, from ForeverDB.net's Blizzard AH data (`SalesData.lua`, eu normal houses, rebuilt with
+  `tools/build_sales.py`). Replay on Auctionator's real history: items without sales were 54% of relist signals
+  and 7% of the profit; the rest earn about twice as much per signal. Buy shows "N/day" sold (check 28).
 - Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
   reasons for left-out recipes (thin market, not enough scans...) are gone from the window; the reasons stay in
   `/fireforever debug log`. The last-search line is one short sentence.

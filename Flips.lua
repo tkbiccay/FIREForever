@@ -166,7 +166,7 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     if rProfit then
         if Flips.Add({ kind = "relist", itemID = itemID, buy = minPrice, sellAt = rInfo,
             profit = rProfit, listed = listed, days = stats.days, itemKey = itemKey, source = source,
-            perDay = liq and liq.median, perDayLow = liq and liq.low }, seenAt) then
+            perDay = liq and liq.median, perDayLow = liq and liq.low, sold = liq and liq.sold }, seenAt) then
             deals[#deals + 1] = Flips.found["relist:" .. itemID]
         end
     else
@@ -462,7 +462,7 @@ function Flips.BuyRows(gold)
         if d.profit >= Flips.MinFor(d.kind) then
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
-                source = d.source, perDay = d.perDay, perDayLow = d.perDayLow,
+                source = d.source, perDay = d.perDay, perDayLow = d.perDayLow, sold = d.sold,
                 affordable = type(gold) == "number" and gold >= d.buy }
         end
     end

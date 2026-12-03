@@ -147,7 +147,8 @@ function AtrDB.LiquidityUncached(itemID, today)
     end
     table.sort(vals)
     local function at(f) return #vals == 0 and 0 or vals[math.max(1, math.floor(f * (#vals - 1) + 1.5))] end
-    return { scans = math.max(scans, #vals), days = #vals, median = at(0.5), low = at(0.25) }
+    return { scans = math.max(scans, #vals), days = #vals, median = at(0.5), low = at(0.25),
+        sold = ns.Prices.SoldPerDay(itemID) }
 end
 
 -- Read every plain-item entry in chunks and evaluate it as a deal: Auctionator's current lowest
