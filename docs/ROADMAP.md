@@ -36,8 +36,8 @@ Open in stage 1:
    packs and stock as funded supply once the merchant API is verified in game (check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
-5. [v] Measure the player's time: active minutes per cycle step (trading windows open, 30-minute cap per
-   span), shown as gold per hour in Profit and the Overview (check 31).
+5. Neutral AH cut (check 26): verify fees and market scope before advising neutral-market trades.
+6. [v] Trading-window time proxy, union intervals and matching completed-day profit rate (check 31).
 
 ## Stage 2: the opportunity model (after stage 1)
 
@@ -52,13 +52,13 @@ C = client API, L = our ledger.
 | AH -> vendor | sure | A, C | [x] |
 | Craft -> vendor | sure | A, C | [v] |
 | Merchant -> vendor reagents for crafts | sure once merchant packs are verified | A, C | [v] leads only |
-| Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [ ] next, cheap |
+| Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [v] chat pick (check 27) |
 | Junk and bag value: vendor what no plan needs | sure | C | [v] Sell tab |
 | Repeatable turn-ins and quest money per minute | sure (money), time measured | F (`qrw`, `qwk`), C | [ ] |
 | AH -> AH relist | market | A, L | [v] |
 | Merchant -> AH, limited-stock merchant items | market | A, C, F (`vend`) | [v] / [ ] stock |
 | Craft -> AH | market | A | [v] estimate |
-| Disenchanting and material conversions (DE, smelting, cloth to bolts) | random yield / market | A, Disenchantry table (MIT), in-game check | [v] uncommon and rare DE, craft-then-disenchant (check 32) / [ ] conversions |
+| Disenchanting and material conversions | random yield / market | Disenchantry (MIT), check 32 | [v] uncommon estimates only / [ ] funded, conversions |
 | Profession cooldowns and services (transmutes, Mooncloth-type cooldowns) | market | A, C | [ ] |
 | Gathering: herb, ore, skinning, fishing | random yield + market | F (`odrop`, `skin`, spots), A, client waypoint | [ ] |
 | Mob farming: gold per kill plus drops | random yield | F (`gold`, `drop`), A, L (own kill rate) | [ ] |
@@ -75,10 +75,13 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 
 ## Stage 3: learning and optimisation
 
+- Asking-price replay is exploratory, not executed-trade validation. The 34% scenario haircut is illustrative only. Market-dependent purchase funding stays disabled until checks 22/26 establish deposit and fee costs and the risk model is validated.
+
+- [v] Relist quantity cap uses scoped estimated sales and current held stock; 25% market share is an assumption, not a measured fill rate.
+
+- [v] Own market feed from Blizzard's AH data, hourly, refreshed daily by pull request (tools/market.py, check 30).
 - Learn from the ledger: time to sell and hit rate per item tune the relist target and the risk discount.
-- [v] Sales per day per house (ForeverDB.net's Blizzard AH data, SalesData.lua) in the liquidity gate (check 28).
-  [v] Relist quantities sized from sales (Deals.RelistCap). Next: refresh the snapshot with each ForeverDB
-  release; learn our real share of sales from the ledger (stage 3) to replace the fixed 25%.
+- [v] Scoped, fresh estimated sales/day gate (check 28); use the merged market feed for refreshes. Confirm faction AH until automatic detection is verified.
 - Offline modelling in tools/ (Python): replay Auctionator history and ForeverDB data, fit risk discounts and
   per-zone farm values, ship the results as a small data file. The game only looks up numbers.
 - Capital allocation across all sources by expected gold per active minute under a risk budget.
@@ -88,8 +91,6 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 - Evidence first: every client fact is tagged in docs/forever-api.md; unverified behaviour has a verify.md check.
 - Engine (Deals, History, Ledger, Crafts maths) is pure and tested; adapters stay thin; no libraries.
 - Rules change only with a test, and relist rules only with a replay on real history.
-- Owner direction (2026-12-03): use advanced techniques where they pay (market microstructure, sales velocity,
-  position sizing, expected value under uncertainty, learning from outcomes), each backed by data and a replay.
 - Performance is a requirement: event-driven, cached, time-sliced (4 ms per frame), measured before and after.
 - Third-party data is read-only and optional (docs/ADDONS.md); a missing addon turns a feature off with a reason.
 

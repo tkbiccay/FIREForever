@@ -125,7 +125,10 @@ end
 AtrDB.LIQ_WINDOW = 14
 function AtrDB.Liquidity(itemID, today)
     local c = liqCache[itemID]
-    if c and c.today == today then return c.v end
+    if c and c.today == today then
+        if c.v then c.v.sold = ns.Prices.SoldPerDay(itemID) end
+        return c.v
+    end
     local v = AtrDB.LiquidityUncached(itemID, today)
     liqCache[itemID] = { today = today, v = v }
     return v
