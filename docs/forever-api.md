@@ -130,3 +130,5 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `MAIL_SHOW` / `MAIL_CLOSED` fire on opening and closing the mailbox. | Unverified | 2026-12-02 | 24 |
 | `C_TradeSkillUI.GetRecipeSchematic(id, false)` gives `outputItemID`, `quantityMin`, and `reagentSlotSchematics` with `quantityRequired`, `reagentType` (Basic for normal reagents), `required` and `reagents[].itemID`. Missing values make a recipe unpriced. | Unverified | 2026-12-02 | 25 |
 | AH deposit for 2 hours = 20% of the vendor sell price per unit (36 of 41 items in the owner's Blackthornes Tradeskills recordings; 5 differ, cause unknown). 8 and 24 hour factors unknown. | Unverified | 2026-12-02 | 22 |
+| AH cut: 5% at the faction AH, 15% at the neutral AH (Booty Bay, Gadgetzan, Everlook). Deals use 5%. | [addon] Goonberg Terminal | 2026-12-03 | 26 |
+| Blizzard's Game Data API serves Forever auction snapshots (hourly) per region, ruleset and faction. | [addon] Goonberg Data | 2026-12-03 | - |

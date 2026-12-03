@@ -22,6 +22,22 @@ another addon.
 | UltimateGatherTool, GatherLite, Polestar, OneForAll, ShortestPathForever | Gathering, travel and quest code for reference | GPL-3 |
 | Owner's own saved data (Blackthornes Tradeskills, Blackthornes Farmer, The Fishing Log, skinning log) | Evidence for game rules, analysed offline only: e.g. 41 recorded 2-hour deposits (formula lead, check 22), merchant stock and pack sizes, 85 mobs with corpse value, 445 fishing spots | The addons are ARR or unlicensed: their code and formats are never used in FIREForever; only game facts derived from the owner's own recordings |
 
+## Goonberg Terminal (reviewed 2026-12-03, source only)
+
+A Forever AH terminal (github.com/gusnino123/goonberg, v0.59): full scans every 15 minutes, candle charts, deals,
+crafting margins, P&L, guild price sharing, and **Goonberg Data**, a daily price pack for every Forever AH built
+from Blizzard's Game Data API (hourly snapshots, daily median price and quantity per item, US and EU, per
+ruleset, faction and neutral AH).
+- Licence: **GPL-2.0 only** (no "or later"): its code cannot be copied into FIREForever (GPL-3). Ideas and game
+  facts only. Goonberg Data is Blizzard's data, "as is", for personal use; it is not covered by the GPL.
+- Facts to verify for us: the neutral AH (Booty Bay, Gadgetzan, Everlook) takes a **15%** cut, not 5%
+  (FIREForever's deal maths assume 5%; the ledger reads the real cut from invoices). Check 26.
+- Ideas worth testing offline (replay first): market price = average of the cheapest 15% of units, stopped at a
+  1.5x price jump, rises over 25% confirmed by two scans; "est. sold" from units vanishing between close scans
+  (an upper bound); a 25-good trade index.
+- Not installed in game. Goonberg Data's public release can feed tools/ replays (liquidity, sales estimates)
+  for your own market, like the Auctionator history today.
+
 ## Not used
 
 | Addon | Why not |

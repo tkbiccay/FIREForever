@@ -35,7 +35,8 @@ Open in stage 1:
 3. [v] Merchant stock limits in reagent sourcing (0.22.1: last count seen caps the craft plan; check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
-5. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
+5. Neutral AH cut (15%, check 26): deals and estimates use the cut of the AH you post at.
+6. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
    active minute.
 
 ## Stage 2: the opportunity model (after stage 1)
