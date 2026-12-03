@@ -29,6 +29,12 @@ MAX_GAP = 3 * 3600      # a longer gap between snapshots is not used for sales (
 
 # ---------------------------------------------------------------- pure logic (tested in tests/run.py)
 
+
+def utc_day(t):
+    """UTC date of a Unix time; works for any value on every OS (Windows rejects negative timestamps)."""
+    epoch = datetime.datetime(1970, 1, 1)
+    return (epoch + datetime.timedelta(seconds=t)).strftime("%Y-%m-%d")
+
 def listings(data):
     """Blizzard auctions JSON -> {auction id: (item id, quantity, time_left)}."""
     out = {}
@@ -64,13 +70,13 @@ def add_interval(house, t, cur):
         gap = t - pt
         sold = sold_between({int(k): tuple(v) for k, v in prev.items()}, cur, gap)
         if sold is not None:
-            day = datetime.datetime.utcfromtimestamp(t).strftime("%Y-%m-%d")
+            day = utc_day(t)
             d = house.setdefault("days", {}).setdefault(day, {"hours": 0.0, "sold": {}})
             d["hours"] += gap / 3600.0
             for item, n in sold.items():
                 d["sold"][str(item)] = d["sold"].get(str(item), 0) + n
     house["t"], house["auctions"] = t, {str(k): list(v) for k, v in cur.items()}
-    cutoff = datetime.datetime.utcfromtimestamp(t - KEEP_DAYS * 86400).strftime("%Y-%m-%d")
+    cutoff = utc_day(t - KEEP_DAYS * 86400)
     house["days"] = {k: v for k, v in (house.get("days") or {}).items() if k > cutoff}
     return house
 
