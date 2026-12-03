@@ -27,6 +27,7 @@ Handoff.lua
 Depth.lua
 AtrDB.lua
 Crafts.lua
+Quests.lua
 Owned.lua
 Effort.lua
 UI.lua

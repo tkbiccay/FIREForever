@@ -300,6 +300,10 @@ end
 
 Flips.alerted = {} -- key -> price alerted this session: the same deal is not alerted again
 function Flips.Alert(deal)
+    if deal.kind == "relist" or deal.kind == "merchant" then
+        ns.Log("market lead: %d; not funded (deposit and resale costs unverified)", deal.itemID)
+        return
+    end
     if deal.key and Flips.alerted[deal.key] == deal.buy then return end
     if deal.key then Flips.alerted[deal.key] = deal.buy end
     local now = time and time() or 0
@@ -459,7 +463,10 @@ function Flips.BuyRows(gold)
     local rows = {}
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
-        if d.profit >= Flips.MinFor(d.kind) then
+        local market = d.kind == "relist" or d.kind == "merchant"
+        local sold = market and ns.Prices.SoldPerDay(d.itemID)
+        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD)) then
+            if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
                 source = d.source, perDay = d.perDay, perDayLow = d.perDayLow, sold = d.sold,
@@ -485,7 +492,9 @@ ns.AddCommand("flips", "- list buy opportunities found this session", function()
     end
     ns.Print(string.format("%d deals this session:", #rows))
     for _, d in ipairs(rows) do
-        print(string.format("  %s: %s, buy %s, sell %s, +%s each", itemText(d.itemID), d.kind,
-            money(d.buy), money(d.sellAt), money(d.profit)))
+        local market = d.kind == "relist" or d.kind == "merchant"
+        print(string.format("  %s: %s, price %s, target %s, %s%s each", itemText(d.itemID), d.kind,
+            money(d.buy), money(d.sellAt), market and "estimate only ~+" or "+",
+            money(market and ns.Deals.ScenarioProfit(d.profit) or d.profit)))
     end
 end)
