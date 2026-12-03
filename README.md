@@ -35,6 +35,9 @@ what, how many and at what price, protects your stock and keeps the books. See [
 - **Auctionator**: read through its public API and, read-only, its price table (owner decision). No Auctionator
   code is included.
 
+- **Data from ForeverDB.net (https://foreverdb.net)** (GPL-3.0 with an attribution term): `SalesData.lua`, units
+  sold per day per item on your auction house, built by `tools/build_sales.py` from ForeverDB.net's Blizzard AH data.
+
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE).

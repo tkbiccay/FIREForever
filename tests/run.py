@@ -38,6 +38,8 @@ def new_client(saved=None):
         if isinstance(chunk, tuple):  # loadstring returned nil, err
             raise AssertionError(f"{name} failed to compile: {chunk[1]}")
         chunk("FIREForever", ns)
+    lua.globals().TEST_REAL_SOLD = ns.Prices.SoldPerDay
+    ns.Prices.SoldPerDay = lua.eval("function() return 5 end")   # tests assume a selling market by default
     ns.DEFAULTS.minFlipProfit = 100   # tests were written for a 1s relist minimum (the shipped default is 50s)
     return lua, ns
 
@@ -685,7 +687,7 @@ def test_deals_ah_flip_needs_history_and_a_real_discount():
     lua.eval("loadstring")((ROOT / "Deals.lua").read_text(encoding="ascii"), "@Deals.lua")("FIREForever", ns)
     D = ns.Deals
     stats = lambda days, med: lua.eval("{ days = %d, median = %d }" % (days, med))
-    liq = lua.eval("{ scans = 14, days = 14, median = 10, low = 10 }")
+    liq = lua.eval("{ scans = 14, days = 14, median = 10, low = 10, sold = 5 }")
     assert D.AHFlip(700, stats(10, 1000), 100, 5, liq) == (250, 1000)   # 950 after cut - 700
     assert D.AHFlip(700, stats(4, 1000), 100, 5, liq) == (None, "not enough history")
     assert D.AHFlip(850, stats(10, 1000), 1, 5, liq) == (None, "not below market")
@@ -711,7 +713,7 @@ def test_deals_sell_advice_holds_in_a_depressed_market():
 
 def test_relist_flips_come_from_recorded_history():
     lua, ns = flips_client("{}")
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     g = lua.globals()
     for day in range(10):
         ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - 10 + day, 1000)
@@ -745,7 +747,7 @@ def test_guard_treats_non_equip_ignore_as_not_equipment():
 def test_relist_targets_the_25th_percentile_of_daily_lows():
     lua, D = deals_rt()
     s = lambda **k: lua.table_from(k)
-    liq = s(scans=14, days=14, median=10, low=10)
+    liq = s(scans=14, days=14, median=10, low=10, sold=5)
     stats = s(days=9, median=1000, min=700, max=3000, recent=1100, p25=900, p75=1200)   # one spike: no veto
     profit, target = D.AHFlip(700, stats, 100, 5, liq)
     assert target == 900 and profit == 900 - 45 - 700
@@ -760,8 +762,8 @@ def test_relist_needs_a_liquid_steady_market():
     assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=4, median=20)) == (None, "thin market")   # 4 of 14 scans
     assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=12, median=1)) == (None, "thin market")   # 1 unit a day
     assert D.AHFlip(700, steady, 100, 5, s(scans=3, days=3, median=20)) == (None, "not enough scans")
-    assert D.AHFlip(700, steady, 100, 5, s(scans=6, days=5, median=8, low=4))[0] == 950 - 47 - 700   # 5 of 6 scans
-    assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=14, median=10, low=10))[0] == 950 - 47 - 700
+    assert D.AHFlip(700, steady, 100, 5, s(scans=6, days=5, median=8, low=4, sold=5))[0] == 950 - 47 - 700   # 5 of 6 scans
+    assert D.AHFlip(700, steady, 100, 5, s(scans=14, days=14, median=10, low=10, sold=5))[0] == 950 - 47 - 700
 
 
 def test_plan_buys_at_most_one_day_of_supply_for_a_relist():
@@ -790,7 +792,7 @@ AUCTIONATOR_PRICE_DATABASE = { R = { ["100"] = { m = 1, h = {}, a = { ["10"] = 5
 
 def test_gear_never_gets_relist_and_alerts_are_throttled():
     lua, ns = flips_client("{}")
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     g = lua.globals()
     for day in range(10):
         for item in (300, 301):
@@ -810,7 +812,7 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
 
 def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
     lua, ns = flips_client("{}")
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     for day in range(1, 10):
         ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - day, 1000 + day)      # stable around 10s
     lua.execute("C_Item.GetItemInfo = function() return 'Ore', nil, nil, nil, nil, nil, nil, 20, '', nil, 5 end")
@@ -822,7 +824,7 @@ def test_one_cheap_listing_in_a_stable_market_is_a_relist_not_volatility():
 
 def test_big_pages_check_relists_in_the_background():
     lua, ns = flips_client("{}")
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     for day in range(1, 10):
         ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - day, 1000)
     lua.execute("C_Item.GetItemInfo = function(id) return 'I'..id, nil, nil, nil, nil, nil, nil, 20, '', nil, 1 end")
@@ -872,7 +874,7 @@ end
 
 def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     lua, ns = ui_client()
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     ns.db.settings.staleDays = 5                          # stub Auctionator ages are 3 days
     lua.execute(MERCHANT)
     lua.globals().STUB.FireEvent("MERCHANT_SHOW")
@@ -892,7 +894,7 @@ def test_merchant_ignores_stale_auctionator_prices():
 
 def test_merchant_uses_c_merchantframe_and_clears_old_deals():
     lua, ns = ui_client()
-    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10 } end")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
     ns.db.settings.staleDays = 5
     lua.execute(MERCHANT + """
 GetMerchantItemInfo = nil
@@ -2693,7 +2695,7 @@ def test_craft_ah_outcome_is_an_estimate_shown_never_funded():
     g.STUB.FireEvent("TRADE_SKILL_SHOW")
     for day in range(1, 10):
         ns.History.RecordPrice(ns.db, 100, ns.Flips.Today() - day, 2000)
-    lua.execute("FIRE_LIQ = { scans = 10, days = 10, median = 50, low = 20 }")
+    lua.execute("FIRE_LIQ = { scans = 10, days = 10, median = 50, low = 20, sold = 5 }")
     ns.AtrDB.Liquidity = lua.eval("function() return FIRE_LIQ end")
     ns.Crafts.dirty = True
     rows = {r.recipeID: r for r in ns.Crafts.Rows()[0].values()}
@@ -4290,6 +4292,41 @@ def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     ns.UI.Show("Vendor")
     assert keys[0] not in [i.key for i in shown_items(g) if i.key]                     # nothing at a profit now
     assert not any(w._text == "none at price" for w in g.STUB.frames.values())
+
+
+def test_relist_needs_items_that_sell_on_this_house():
+    lua, ns = new_client()
+    D, g = ns.Deals, lua.globals()
+    liq = "{ scans = 14, days = 14, median = 10, low = 10%s }"
+    assert D.Liquid(lua.eval(liq % ", sold = 1")) is True
+    for sold in ("0.5", "0/0", "math.huge", "nil"):
+        assert D.Liquid(lua.eval(liq % (", sold = " + sold))) == (False, "not selling")
+    ns.Prices.SoldPerDay = g.TEST_REAL_SOLD
+    lua.execute("""
+UnitFactionGroup = function() return "Horde" end
+GetCurrentRegion = function() return 3 end
+Auctionator = { State = { CurrentRealm = "PvE Horde" } }
+""")
+    ns.salesData = lua.eval('{ region="eu", ruleset="normal", day=math.floor(time()/86400), at="today", H=";100,40;7,0;" }')
+    assert ns.Prices.SoldPerDay(100) == (None, "faction AH not confirmed")
+    ns.Handoff.ahOpen = True
+    assert ns.Prices.ConfirmMarket("eu", "normal", "neutral")[0] is False
+    assert ns.Prices.ConfirmMarket("us", "normal", "faction")[0] is False
+    assert ns.Prices.ConfirmMarket("eu", "normal", "faction") is True
+    assert ns.Prices.SoldPerDay(100) == 40 and ns.Prices.SoldPerDay(7) == 0
+    assert ns.Prices.SoldPerDay(8) == (None, "not in sales data")
+    lua.execute('GetCurrentRegion = function() return 1 end')
+    assert ns.Prices.SoldPerDay(100) == (None, "region mismatch")
+    lua.execute('GetCurrentRegion = function() return 3 end; Auctionator.State.CurrentRealm = "PvP Horde"')
+    assert ns.Prices.SoldPerDay(100) == (None, "ruleset or market unknown")
+    lua.execute('Auctionator.State.CurrentRealm = "PvE Horde"')
+    ns.salesData.day = ns.salesData.day - 4
+    assert ns.Prices.SoldPerDay(100) == (None, "sales data stale")
+    ns.salesData.day = ns.salesData.day + 4
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert ns.Prices.SoldPerDay(100) == (None, "faction AH not confirmed")
+    assert D.VendorFlip(100, 200, 1) == 100
+    assert (ROOT / "SalesData.lua").read_text(encoding="ascii").startswith("-- Data: ForeverDB.net (https://foreverdb.net)")
 
 
 def main():

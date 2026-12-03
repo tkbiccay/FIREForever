@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resale demand gate: fresh, scoped estimated sales data only. Confirm the faction AH each session with /fireforever market eu normal faction until automatic AH-type detection is verified. Neutral/unknown scope fails closed; vendor exits are unaffected.
+
 - Less noise: Buy, Vendor and Professions show profitable rows only. Losses, dashes, "none at price" rows and
   reasons for left-out recipes (thin market, not enough scans...) are gone from the window; the reasons stay in
   `/fireforever debug log`. The last-search line is one short sentence.

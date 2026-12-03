@@ -78,7 +78,7 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 
 - [v] Own market feed from Blizzard's AH data, hourly, refreshed daily by pull request (tools/market.py, check 30).
 - Learn from the ledger: time to sell and hit rate per item tune the relist target and the risk discount.
-- Market depth from ForeverDB.net's daily Blizzard market data (sales per day per house) for the liquidity gate.
+- [v] Scoped, fresh estimated sales/day gate (check 28); use the merged market feed for refreshes. Confirm faction AH until automatic detection is verified.
 - Offline modelling in tools/ (Python): replay Auctionator history and ForeverDB data, fit risk discounts and
   per-zone farm values, ship the results as a small data file. The game only looks up numbers.
 - Capital allocation across all sources by expected gold per active minute under a risk budget.

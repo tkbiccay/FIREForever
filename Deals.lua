@@ -109,12 +109,17 @@ Deals.VOLATILE = 3
 Deals.SPREAD = 50     -- % of the median the middle half of daily lows may span
 Deals.LIQ_SCANS = 5   -- Auctionator must have scanned at least this many of the last 14 days
 Deals.LIQ_SHARE = 50  -- and the item been listed on at least this % of those scans
+Deals.MIN_SOLD = 1    -- units sold per day on this house (ForeverDB.net's Blizzard AH data)
 Deals.LIQ_UNITS = 3   -- with at least this many units listed on a typical day (listings, not sales)
 -- Is the market deep and steady enough to resell into? liq: AtrDB.Liquidity (nil = unknown).
 function Deals.Liquid(liq)
     if type(liq) ~= "table" then return false, "liquidity unknown" end
     if (liq.scans or 0) < Deals.LIQ_SCANS then return false, "not enough scans" end
     if liq.days * 100 < liq.scans * Deals.LIQ_SHARE or liq.median < Deals.LIQ_UNITS then return false, "thin market" end
+    -- Selling, not just listed: liq.sold = units sold per day on this house (Prices.SoldPerDay). Replayed on
+    -- Auctionator's real history (tools/replay.py, 2026-12-03): relist signals for items missing from the house's
+    -- sales list were 54% of signals but earned 8s each, 7% of the profit; with sales >= 1 a day: +135s each.
+    if not positive(liq.sold) or liq.sold < Deals.MIN_SOLD then return false, "not selling" end
     return true
 end
 

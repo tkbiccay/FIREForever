@@ -128,6 +128,83 @@ function Prices.HasVariants(itemID)
     return type(loc) == "string" and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" and loc ~= "INVTYPE_BAG"
 end
 
+-- Sales estimates belong to a particular region, ruleset and house. Neutral fees are unverified.
+-- Until automatic AH-type detection is verified, require explicit faction-AH confirmation per session.
+Prices.SALES_MAX_AGE_DAYS = 3
+local sold, soldKey, confirmed = nil, nil, nil
+local function marketScope()
+    local data = ns.salesData
+    if type(data) ~= "table" then return nil, "no sales data" end
+    local day = time and math.floor(time() / 86400)
+    if type(data.day) ~= "number" or data.day ~= math.floor(data.day) or not day
+        or day < data.day or day - data.day > Prices.SALES_MAX_AGE_DAYS then return nil, "sales data stale" end
+    local faction = type(UnitFactionGroup) == "function" and UnitFactionGroup("player")
+    local side = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
+    if not side then return nil, "faction unknown" end
+    local atr = rawget(_G, "Auctionator")
+    local state = type(atr) == "table" and atr.State
+    local realm = type(state) == "table" and state.CurrentRealm
+    if data.ruleset ~= "normal" or realm ~= "PvE " .. faction then return nil, "ruleset or market unknown" end
+    if type(data.region) ~= "string" or data.region == "" then return nil, "region unknown" end
+    local regionFn = rawget(_G, "GetCurrentRegion")
+    if type(regionFn) == "function" then
+        local ok, n = pcall(regionFn)
+        local region = ok and ({ [1] = "us", [2] = "kr", [3] = "eu", [4] = "tw", [5] = "cn" })[n]
+        if region ~= data.region then return nil, "region mismatch" end
+    end
+    return table.concat({data.region, data.ruleset, realm, side, data.day, tostring(data.at)}, ":"), side
+end
+
+local function clearMarket()
+    confirmed = nil
+    if ns.AtrDB then ns.AtrDB.ClearCaches() end
+    if ns.Crafts then ns.Crafts.dirty = true end
+end
+
+function Prices.ConfirmMarket(region, ruleset, house)
+    clearMarket()
+    local key, why = marketScope()
+    local data = ns.salesData
+    if house ~= "faction" or not ns.Handoff or not ns.Handoff.ahOpen then return false, "faction AH not confirmed" end
+    if not key then return false, why end
+    if region ~= data.region or ruleset ~= data.ruleset then return false, "sales data scope mismatch" end
+    confirmed = key
+    ns.Changed("buy")
+    return true
+end
+ns.RegisterEvent("AUCTION_HOUSE_SHOW", clearMarket)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", clearMarket)
+ns.AddCommand("market", "<region> <ruleset> faction - confirm this faction AH session", function(args)
+    local ok, why = Prices.ConfirmMarket(args[1], args[2], args[3])
+    ns.Print(ok and "Faction market confirmed; scan to refresh deals."
+        or ("Market estimates paused: " .. tostring(why)))
+end)
+
+function Prices.SoldPerDay(itemID)
+    if not validItemID(itemID) then return nil, "bad item id" end
+    local key, side = marketScope()
+    if not key then return nil, side end
+    if key ~= confirmed or not ns.Handoff or not ns.Handoff.ahOpen then
+        return nil, "faction AH not confirmed"
+    end
+    local data = ns.salesData
+    if soldKey ~= key then
+        sold, soldKey = {}, key
+        local count = 0
+        for id, n in string.gmatch(type(data[side]) == "string" and data[side] or "", ";(%d+),([%d%.]+)") do
+            local num = tonumber(n)
+            if num and num >= 0 and num < math.huge then
+                sold[tonumber(id)] = num
+                count = count + 1
+            end
+        end
+        log("sales data: %s %s %s, %d items, as of %s", data.region, data.ruleset, side, count, tostring(data.at))
+    end
+    local n = sold[itemID]
+    if n == nil then return nil, "not in sales data" end
+    return n
+end
+
 -- Display info for an item: name, link, icon texture. Any may be nil until cached.
 function Prices.Item(itemID)
     local getInfo = C_Item and C_Item.GetItemInfo

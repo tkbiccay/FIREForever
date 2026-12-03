@@ -473,3 +473,7 @@ estimates assume 5%: do not use FIREForever's prices at a neutral AH.
    set the variables `MARKET_REGION` / `MARKET_RULESET` (e.g. `us`, `PvP`).
 3. After 3 days: a pull request "Data: sales per day (Blizzard AH)" appears; its SalesData.lua says
    `source = "blizzard"`. Merge it after the sales-gate PR; in game the debug log shows the new date.
+
+## 28. Estimated sales scope
+
+Open your faction AH. Check `/dump UnitFactionGroup("player"), Auctionator.State.CurrentRealm` and `/dump GetCurrentRegion and GetCurrentRegion()`. For EU Normal, confirm `/fireforever market eu normal faction`. Unknown region/ruleset, neutral or unconfirmed AH, stale data and missing sales must suppress resale recommendations. Closing the AH clears confirmation. Until automatic AH-type detection is verified, explicit confirmation is required. Vendor exits remain available. Inferred sales may include cancellations.

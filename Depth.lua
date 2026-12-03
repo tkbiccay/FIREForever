@@ -256,7 +256,8 @@ function Depth.Plan(rows, gold)
     for _, r in ipairs(rows) do
         local d = ns.Flips.found[r.key]
         local s = d and directSnapshot(d)
-        if d and s then
+        local sold = d and d.kind == "relist" and ns.Prices.SoldPerDay(d.itemID)
+        if d and s and (d.kind ~= "relist" or (sold and sold >= ns.Deals.MIN_SOLD)) then
             -- Recompute from the raw listings with the current minimum profit and resale basis.
             local net = Depth.NetSell(d)
             local minProfit = ns.Flips.MinFor(d.kind)
