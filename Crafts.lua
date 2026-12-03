@@ -100,6 +100,7 @@ end
 
 local schematics, schematicOwner = {}, nil
 function Crafts.Forget() -- recipes or skills changed: read schematics again
+    if Crafts.ClearShopping then Crafts.ClearShopping("recipe changed") end
     schematics, Crafts.dirty = {}, true
 end
 
@@ -333,7 +334,58 @@ function Crafts.OnListings(itemID, listings, full, ownUnknown, bad)
     ns.Log("crafts: reagent %d listings read: %d units%s", itemID, n, (full and (bad or 0) == 0 and not ownUnknown)
         and "" or " (incomplete or own auctions unknown: not planned)")
     ns.Changed("buy")
+    if Crafts.shopping then Crafts.Shopping() end
 end
+
+-- A shopping list is a transient allocation snapshot, never a persistent Auctionator buy instruction.
+function Crafts.ClearShopping(reason)
+    local s = Crafts.shopping
+    Crafts.shopping = nil
+    if s and s.sig then ns.Print("Shopping list invalidated: " .. reason .. ". Recheck before buying.") end
+end
+
+function Crafts.ShoppingLines(name, a)
+    local M, ids = ns.Money.Format, {}
+    for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local lines = { string.format("Shopping list: %d x %s", a.qty, tostring(name)) }
+    for _, id in ipairs(ids) do
+        local b = a.buys[id]
+        lines[#lines + 1] = string.format("  %d x %s, total at most %s", b.units,
+            ns.Prices.Item(id) or ("item " .. id), M(b.cost))
+    end
+    lines[#lines + 1] = string.format("Total at most %s; margin %s. Buy cheapest first; recheck after a purchase.",
+        M(a.cost), M(a.profit))
+    return lines
+end
+
+function Crafts.Shopping(force)
+    local s, now = Crafts.shopping, time and time() or 0
+    if not s then return false end
+    if not ns.Handoff.ahOpen or s.owner ~= charKey() or now < s.at
+        or now - s.at > ns.Depth.FRESH_SECONDS then
+        Crafts.ClearShopping("session expired")
+        return false
+    end
+    local gold = GetMoney and GetMoney()
+    local alloc = ns.Depth.Plan(ns.Flips.BuyRows(gold), gold)
+    local a = alloc["craft:" .. s.recipeID]
+    if not a or a.likely then
+        if s.sig then Crafts.ClearShopping("no funded plan") end
+        return false
+    end
+    local lines = Crafts.ShoppingLines(s.name, a)
+    local sig = table.concat(lines, "\n")
+    if force or sig ~= s.sig then
+        s.sig = sig
+        for _, line in ipairs(lines) do ns.Print(line) end
+    end
+    return true
+end
+
+ns.AddCommand("list", "- recheck the selected craft's live shopping allocation", function()
+    if not Crafts.Shopping(true) then ns.Print("No current shopping plan. Check a craft with the AH open.") end
+end)
 
 -- Plans for the shared allocation (Deals.Allocate). A vendor-backed craft is planned only when every reagent has
 -- fresh, complete AH listings (Depth.Book) and the recipe was read from the profession window within
@@ -367,6 +419,7 @@ end
 -- Search every reagent candidate of a craft (merchant ones too: the AH may be cheaper or have stock) through
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
+    Crafts.ClearShopping("new craft selected")
     if r.crafter or r.owner ~= charKey() or not r.live then
         return ns.Print("Recipe estimate only: verify on its crafter before buying reagents.")
     end
@@ -378,6 +431,7 @@ function Crafts.Search(r)
     end
     local status = ns.Handoff.SearchNames(names)
     if status == "ok" then
+        Crafts.shopping = { recipeID = r.recipeID, name = r.name, owner = charKey(), at = time and time() or 0 }
         ns.Print(string.format("Searching the reagents for %s: FIREForever reads the listings and plans how many "
             .. "to craft. You buy and craft.", tostring(r.name)))
     elseif status == "closed" then

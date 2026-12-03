@@ -4517,5 +4517,28 @@ def test_account_recipe_estimates_do_not_fund_alt_transfers():
     ns.Crafts.dirty = True
     assert not list(ns.Crafts.Rows()[0].values())
 
+
+def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + LISTINGS_501 + "Auctionator.API.v1.GetVendorPriceByItemID = function() end; "
+                "Auctionator.API.v1.MultiSearchExact = function() end")
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    ns.Handoff.ahOpen = True
+    stew = ns.Crafts.Rows()[0][1]
+    ns.Crafts.Search(stew)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
+    assert ns.Crafts.shopping.sig and "total at most" in ns.Crafts.shopping.sig
+    assert "Total at most" in ns.Crafts.shopping.sig
+    assert "each" not in ns.Crafts.shopping.sig
+    before = len(printed(lua))
+    ns.Crafts.Shopping()
+    assert len(printed(lua)) == before
+    g.STUB.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    assert ns.Crafts.shopping is None
+    assert "invalidated" in printed(lua)[-1]
+    ns.HandleSlash("list")
+    assert "No current shopping plan" in printed(lua)[-1]
+
 if __name__ == "__main__":
     sys.exit(main())

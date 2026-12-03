@@ -225,6 +225,7 @@ end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
 function Depth.Invalidate(reason)
+    if ns.Crafts and ns.Crafts.ClearShopping then ns.Crafts.ClearShopping(reason) end
     lastApply = {} -- the listings changed: the next read is processed even if it looks the same
     Depth.snap = {}
     local n = 0
