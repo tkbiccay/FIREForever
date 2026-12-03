@@ -187,7 +187,7 @@ views.Overview = function(content)
     return v
 end
 
-local KIND = { vendor = "To vendor", relist = "Resell", merchant = "Merchant" }
+local KIND = { vendor = "To vendor", relist = "Resell", merchant = "Merchant", disenchant = "Disenchant" }
 
 -- Plan summary shared by Buy, Vendor and Professions (one allocation, so gold is never counted twice).
 local function planText(alloc, tot)
@@ -272,11 +272,11 @@ local function buyView(content, kind)
                 color(r.cells[6], C.dim)
             end
             r.cells[2]:SetText(KIND[d.kind] or d.kind)
-            color(r.cells[2], d.kind == "relist" and C.warn or C.dim)
+            color(r.cells[2], (d.kind == "relist" or d.kind == "disenchant") and C.warn or C.dim)
             r.cells[3]:SetText(money(d.buy))
             if not d.affordable then color(r.cells[3], C.bad) end
             r.cells[4]:SetText(money(d.sellAt))
-            r.cells[5]:SetText("+" .. money(d.profit))
+            r.cells[5]:SetText((d.kind == "disenchant" and "~+" or "+") .. money(d.profit))
             color(r.cells[5], C.good)
             local dp = deal and deal.depth
             local from = d.source and (" Found in " .. d.source .. ": click to check the live prices.") or ""
@@ -293,6 +293,11 @@ local function buyView(content, kind)
                     d.days, d.sold and string.format("%g", d.sold) or "?",
                     ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?",
                     money(ns.Deals.Expected(d.profit)), money(d.profit)) .. depthTip
+            elseif d.kind == "disenchant" then
+                r.cells[7]:SetText("likely")
+                r.tip = string.format("Disenchant it: the materials are likely worth about %s after the AH cut "
+                    .. "(average of the possible results; each one is random). Only materials that sell are counted.",
+                    money(d.sellAt))
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
                 r.tip = string.format("A merchant (%s) sells it for %s each. AH price from %s.", d.where or "?",
@@ -414,18 +419,23 @@ views.Sell = function(content)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
-    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Wait", review = "Check" }
+    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Wait", review = "Check", disenchant = "Disenchant" }
     function v.Refresh()
         local rows, unpriced, kept = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
             r.cells[2]:SetText(d.count)
             r.cells[3]:SetText(WHERE[d.where])
-            color(r.cells[3], d.where == "ah" and C.accent or (d.where == "hold" or d.where == "review") and C.warn
-                or C.dim)
+            color(r.cells[3], d.where == "ah" and C.accent or (d.where == "hold" or d.where == "review"
+                or d.where == "disenchant") and C.warn or C.dim)
             r.cells[4]:SetText(d.unit and money(d.unit) or "")
             if d.stale then color(r.cells[4], C.warn) end
             r.cells[5]:SetText(d.where == "review" and "-" or money(d.total))
+            if d.where == "disenchant" then
+                r.cells[5]:SetText("~" .. money(d.total))
+                r.tip = "Disenchant it: the materials are likely worth this after the AH cut (an average; each "
+                    .. "result is random). Not counted in the totals."
+            end
             if d.where == "review" then
                 color(r.cells[5], C.dim)
                 r.tip = "Not suggested for sale: " .. d.why .. ". Sell it yourself if you are sure, or type "

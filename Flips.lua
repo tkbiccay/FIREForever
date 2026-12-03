@@ -143,6 +143,19 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     elseif venWhy ~= "item not cached" then
         Flips.Remove("vendor:" .. itemID) -- evaluated and no longer a vendor flip
     end
+    -- Disenchant (enchanters only): an uncommon weapon or armor listed well under its likely material value.
+    -- Random yield, market materials: shown as likely, never funded by the plan.
+    local skill = not noVendor and ns.Disenchant and ns.Disenchant.skill
+    local de = skill and ns.Disenchant.For(itemID, skill)
+    if de and minPrice * 100 <= de * (100 - ns.Deals.DISCOUNT) and de - minPrice >= Flips.MinFor("disenchant") then
+        if Flips.Add({ kind = "disenchant", itemID = itemID, buy = minPrice, sellAt = de, profit = de - minPrice,
+            listed = listed, itemKey = itemKey, source = source }, seenAt) then
+            deals[#deals + 1] = Flips.found["disenchant:" .. itemID]
+        end
+        profit = profit or (de - minPrice)
+    elseif skill then
+        Flips.Remove("disenchant:" .. itemID)
+    end
     -- Relist only for stackable goods: gear variants (suffix, item level) share an itemID but not a price,
     -- so a median over all of them is no resale price for the cheap variant (seen in game, 2026-12-01).
     local variants = ns.Prices.HasVariants(itemID)
@@ -283,7 +296,8 @@ function Flips.OnItemInfo(_, itemID, success)
     if ns.Changed then ns.Changed("scan") end
 end
 
-local LABEL = { vendor = "sell to a vendor for", relist = "resell on the AH at", merchant = "post on the AH at" }
+local LABEL = { vendor = "sell to a vendor for", relist = "resell on the AH at", merchant = "post on the AH at",
+    disenchant = "disenchant, materials worth about" }
 
 -- Chat alerts: at most ALERT_MAX detailed lines per ALERT_WINDOW seconds; the rest are counted and
 -- summed up in one line (a full scan finds dozens of deals; Buy lists them all).

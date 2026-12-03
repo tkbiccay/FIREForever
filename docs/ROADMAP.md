@@ -58,7 +58,7 @@ C = client API, L = our ledger.
 | AH -> AH relist | market | A, L | [v] |
 | Merchant -> AH, limited-stock merchant items | market | A, C, F (`vend`) | [v] / [ ] stock |
 | Craft -> AH | market | A | [v] estimate |
-| Disenchanting and material conversions (DE, smelting, cloth to bolts) | random yield / market | A, KorwinEconomy table (MIT), in-game check | [ ] |
+| Disenchanting and material conversions (DE, smelting, cloth to bolts) | random yield / market | A, Disenchantry table (MIT), in-game check | [v] uncommon DE (check 32) / [ ] rares, conversions |
 | Profession cooldowns and services (transmutes, Mooncloth-type cooldowns) | market | A, C | [ ] |
 | Gathering: herb, ore, skinning, fishing | random yield + market | F (`odrop`, `skin`, spots), A, client waypoint | [ ] |
 | Mob farming: gold per kill plus drops | random yield | F (`gold`, `drop`), A, L (own kill rate) | [ ] |

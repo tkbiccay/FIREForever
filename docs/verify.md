@@ -470,3 +470,12 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
 2. Profit tab: `Time trading: Xm (auction house ..., mail ..., vendors ..., crafting ...)` grows by about those
    minutes. If crafting stays at 0m, `TRADE_SKILL_CLOSE` does not exist on Forever: report it.
 3. After 10 minutes in total, the same line ends with `Profit about +X an hour`.
+
+## 32. Disenchanting (enchanters)
+
+1. On an enchanter: `/dump GetProfessionInfo((GetProfessions()))`. Expected: "Enchanting", icon, your skill
+   (3rd), max skill, ..., 333 (7th). If Enchanting is your second profession, `/dump GetProfessions()` and use
+   the second number.
+2. `/dump C_Item.GetItemInfo(<a green item's ID>)`: the 4th value is its item level (e.g. 22).
+3. Disenchant 5 greens of one level and compare the materials with the tooltip of its Sell row; report the item
+   level and what you got. A green above your skill (e.g. item level 33 with skill under 75) never says Disenchant.

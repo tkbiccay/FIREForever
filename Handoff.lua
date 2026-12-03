@@ -159,7 +159,8 @@ function Handoff.Buy(row)
     end
     if res == "failed" then return say("Auctionator search failed; search \"%s\" in the AH by hand.", name) end
     return say("Searching %s in Auctionator. Buy only listings at or under %s each (worth %s to %s).", name,
-        money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or "relist")
+        money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or row.kind == "disenchant"
+        and "disenchanted, likely" or "relist")
 end
 
 -- One bag slot that still holds this item, tradeable and not locked. Fails closed: if binding or
@@ -238,6 +239,10 @@ function Handoff.Sell(row)
         return say("%s: not offered for sale (%s).", name, guard and guardWhy or row.why or "?")
     end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
+    if row.where == "disenchant" then
+        return say("%s: disenchant it. The materials are likely worth about %s each after the AH cut.", name,
+            money(row.unit))
+    end
     if row.where == "hold" then
         return say("%s: wait. It is %s on the AH now, usually %s.", name, money(row.now), money(row.unit))
     end

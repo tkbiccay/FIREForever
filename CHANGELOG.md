@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Disenchanting (enchanters): uncommon weapons and armor listed at least 20% under the likely value of their
+  materials show in Buy as "Disenchant" with "~+X" (likely, never funded by the plan); in Sell, gear you hold says
+  "Disenchant" when its materials are likely worth 25% more than the best sure sale. Only materials that sell on
+  your AH are counted, after the 5% cut. Table and wand exclusions adapted from Disenchantry (MIT) (check 32).
 - Gold per hour: time with the auction house, mailbox, a merchant or a profession window open is counted per day
   (a window left open while away counts at most 30 minutes). Profit shows "Time trading: 1h 10m (auction house
   ..., mail ..., vendors ..., crafting ...). Profit about +X an hour"; the Overview adds the 7-day rate (check 31).

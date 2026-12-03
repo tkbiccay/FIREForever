@@ -38,6 +38,9 @@ what, how many and at what price, protects your stock and keeps the books. See [
 - **Data from ForeverDB.net (https://foreverdb.net)** (GPL-3.0 with an attribution term): `SalesData.lua`, units
   sold per day per item on your auction house, built by `tools/build_sales.py` from ForeverDB.net's Blizzard AH data.
 
+- **[Disenchantry](https://www.curseforge.com/wow/addons/disenchantry)** (MIT licence, Copyright (c) 2026 x_Raven_x
+  and Rakuga): the uncommon disenchant table and wand exclusions in `Disenchant.lua` (licence text kept there).
+
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE).
