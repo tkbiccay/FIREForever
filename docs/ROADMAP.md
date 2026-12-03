@@ -88,6 +88,8 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 - Evidence first: every client fact is tagged in docs/forever-api.md; unverified behaviour has a verify.md check.
 - Engine (Deals, History, Ledger, Crafts maths) is pure and tested; adapters stay thin; no libraries.
 - Rules change only with a test, and relist rules only with a replay on real history.
+- Owner direction (2026-12-03): use advanced techniques where they pay (market microstructure, sales velocity,
+  position sizing, expected value under uncertainty, learning from outcomes), each backed by data and a replay.
 - Performance is a requirement: event-driven, cached, time-sliced (4 ms per frame), measured before and after.
 - Third-party data is read-only and optional (docs/ADDONS.md); a missing addon turns a feature off with a reason.
 
