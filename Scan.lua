@@ -87,10 +87,10 @@ function Scan.Stop(why)
     if complete then Scan.completeAt = Scan.last.at end
     ns.Log("scan: stopped (%s) after %d pages, %d items, %d deals, %d awaiting item data", why, Scan.pages,
         s.items, s.deals, Scan.last.pending)
-    ns.Print(complete and string.format("Scan done: %d of %d items evaluated, %d deals%s. See Buy.", s.evaluated,
+    ns.Print(complete and string.format("Scan done: %d of %d items checked, %d deals%s. See Buy.", s.evaluated,
             s.items, s.deals, Scan.last.pending > 0 and string.format(", %d still loading item data",
             Scan.last.pending) or "")
-        or string.format("Scan stopped (%s): incomplete, %d items checked so far. Click Scan to try again.",
+        or string.format("Scan stopped (%s) after %d items, so some deals may be missing. Click Scan to try again.",
             why, s.items))
     ns.Changed("buy")
 end

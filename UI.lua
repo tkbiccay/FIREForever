@@ -213,6 +213,10 @@ UI.W, UI.SIDEBAR, UI.ItemCell, UI.Color = W, SIDEBAR, itemCell, color
 local views, order = {}, { "Overview", "Buy", "Vendor", "Professions", "Sell", "Auctions", "Market", "Portfolio",
     "Reports", "Settings" }
 UI.views, UI.order = views, order
+-- What the player reads: plain names for the sidebar and heading (view keys stay stable for code and tests).
+UI.LABEL = { Vendor = "Vendor deals", Professions = "Crafting", Auctions = "My auctions", Market = "Prices",
+    Portfolio = "Stock", Reports = "Profit" }
+local function label(name) return UI.LABEL[name] or name end
 
 ---------------------------------------------------------------------------
 -- Window
@@ -251,7 +255,7 @@ local function refresh()
     pending = {}
     local v = built[current]
     if v then v.Refresh() end
-    frame.footer:SetText(string.format("v%s   |   AH results %s   |   bags %s   |   prices: Auctionator",
+    frame.footer:SetText(string.format("v%s   |   last AH search %s   |   bags read %s   |   prices from Auctionator",
         tostring(ns.version), ago(ns.Flips.lastResultsAt), ago(ns.Bags.scannedAt)))
 end
 
@@ -268,7 +272,7 @@ function UI.Select(name)
         built[name] = views[name](frame.content)
     end
     built[name]:Show()
-    frame.heading:SetText(name)
+    frame.heading:SetText(label(name))
     refresh()
 end
 
@@ -314,7 +318,7 @@ local function build()
         b.bar:SetWidth(3)
         b.label = UI.Text(b, "GameFontHighlight", C.text)
         b.label:SetPoint("LEFT", 14, 0)
-        b.label:SetText(name)
+        b.label:SetText(label(name))
         b:SetScript("OnEnter", function() b.wash:Show() end)
         b:SetScript("OnLeave", function() b.wash:Hide() end)
         b:SetScript("OnClick", function() UI.Select(name) end)

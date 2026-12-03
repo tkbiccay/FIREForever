@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Plain-English labels across the window and chat. Tabs: Vendor deals, Crafting, My auctions, Prices, Stock,
+  Profit. Buy columns: Then (To vendor / Resell), Price, Sell for, Profit, Plan ("11 for +15s"), Sells (a day, or
+  "sure"). The plan line reads "Sure profit +X, likely +Y more from AH resales". No "est.", "median", "FIFO",
+  "relist" or "depth" on screen; "~" marks a likely (not sure) amount. Chat alerts say DEAL.
 - Honest relist profit: plans, Overview and the next-step line show a relist's expected profit (34% of its target
   profit), not the target. Replay on Auctionator's real history: a third of the target profit was realised
   (90% range 20-49%) and 1 relist in 4 lost money. Vendor profit stays guaranteed.

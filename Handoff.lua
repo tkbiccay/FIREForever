@@ -121,25 +121,27 @@ function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
         tostring(complete), r and r.action or "no advice", r and money(r.unit) or tostring(why))
     if complete then Handoff.posting = nil else p.provisional = true end
     if not r then return say("%s: no price to post at (%s).", name, why) end
-    local paid = cost and "" or " Cost unknown."
+    local paid = cost and "" or " What you paid is unknown."
     if r.action == "vendor" then
-        return say("%s: do not post. A vendor pays at least what listing at %s nets; sell it to a vendor.", name,
+        return say("%s: do not post. A vendor pays at least as much as posting at %s would; sell it to a vendor.", name,
             money(r.unit))
     end
     if r.action == "estimate" then
-        return say("%s: PROVISIONAL %s each (%s). Listings not fully loaded: check the list before posting.", name,
+        return say("%s: PROVISIONAL %s each (%s). Not all listings have loaded: check the list before posting.", name,
             money(r.unit), r.basis == "undercut" and "1c under the cheapest seller seen so far"
                 or "no other seller seen yet")
     end
     local where = r.basis == "undercut" and " (1c under the cheapest other seller)" or " (nobody else lists it)"
     if r.action == "review" then
-        return say("%s: REVIEW. %s each%s nets at least %s each after the cut, before the deposit.%s%s Your "
-            .. "decision: post, hold or vendor.", name, money(r.unit), where, money(r.net),
-            r.loss and string.format(" Below your estimated cost by up to %s each.", money(r.loss)) or "",
-            r.belowTarget and string.format(" Below the deal's target %s.", money(r.belowTarget)) or "")
+        return say("%s: YOUR CALL. %s each%s gets you at least %s each after the AH cut, minus the "
+            .. "deposit.%s%s "
+            .. "Post, wait or sell to a vendor.", name, money(r.unit), where, money(r.net),
+            r.loss and string.format(" That is up to %s each below what you paid.", money(r.loss)) or "",
+            r.belowTarget and string.format(" Below the price you bought it to sell at (%s).",
+                money(r.belowTarget)) or "")
     end
-    return say("%s: POST at %s each%s, %dh (provisional). Nets at least %s each after the cut, before the "
-        .. "deposit.%s", name, money(r.unit), where, ns.Deals.POST_HOURS, money(r.net), paid)
+    return say("%s: POST at %s each%s, for %dh (check the list first). You get at least %s each after the AH "
+        .. "cut, minus the deposit.%s", name, money(r.unit), where, ns.Deals.POST_HOURS, money(r.net), paid)
 end
 
 -- Buy row clicked. Returns the message shown (for tests).
@@ -237,7 +239,7 @@ function Handoff.Sell(row)
     end
     if row.where == "vendor" then return say("%s: sell it to any vendor (%s each).", name, money(row.unit)) end
     if row.where == "hold" then
-        return say("%s: hold. Recent low %s is far under its median %s.", name, money(row.now), money(row.unit))
+        return say("%s: wait. It is %s on the AH now, usually %s.", name, money(row.now), money(row.unit))
     end
     if row.where ~= "ah" then return say("%s: no AH advice for it.", name) end
     if not Handoff.ahOpen then return say("Open the auction house first, then click %s again.", name) end

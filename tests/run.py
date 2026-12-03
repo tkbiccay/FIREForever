@@ -408,9 +408,9 @@ def test_flips_alert_only_on_profitable_vendor_flips():
     lua, ns = flips_client(BROWSE)
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     out = printed(lua)
-    flips = [l for l in out if "FLIP " in l]
+    flips = [l for l in out if "DEAL " in l]
     assert len(flips) == 1, out                       # 101 makes 50c, below the 1s minimum
-    assert "buy 1s, sell to vendor 2s 50c, +1s 50c each" in flips[0], flips
+    assert "buy 1s, sell to a vendor for 2s 50c, +1s 50c each" in flips[0], flips
     log = log_lines(ns)[-1]
     assert "5 results, 1 new deals" in log, log
     for why in ("below minimum profit=1", "item not cached=1", "no vendor price=1", "no item id or price=1"):
@@ -422,10 +422,10 @@ def test_flips_do_not_repeat_until_the_price_changes():
     g = lua.globals()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
-    assert sum("FLIP " in l for l in printed(lua)) == 1
+    assert sum("DEAL " in l for l in printed(lua)) == 1
     lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 90 }} end")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    assert sum("FLIP " in l for l in printed(lua)) == 2
+    assert sum("DEAL " in l for l in printed(lua)) == 2
 
 
 def test_flips_survive_missing_or_broken_ah_api():
@@ -442,10 +442,10 @@ def test_flips_command_lists_session_deals():
     lua, ns = flips_client(BROWSE)
     g = lua.globals()
     g.STUB.Slash("/fireforever", "flips")
-    assert any("no buy opportunities yet" in l for l in printed(lua))
+    assert any("No deals yet" in l for l in printed(lua))
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.Slash("/fireforever", "flips")
-    assert any("1 buy opportunities this session" in l for l in printed(lua))
+    assert any("1 deals this session" in l for l in printed(lua))
 
 
 def test_deals_sell_advice():
@@ -722,7 +722,7 @@ def test_relist_flips_come_from_recorded_history():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     rows = list(ns.Flips.BuyRows(10000).values())
     assert [(r.kind, r.buy, r.sellAt, r.profit, r.days) for r in rows] == [("relist", 600, 1000, 350, 10)]   # today's own listing is not market history
-    assert any("relist on AH 10s (median of 10 days)" in l for l in printed(lua)), printed(lua)
+    assert any("resell on the AH at 10s (its usual price, likely not sure)" in l for l in printed(lua)), printed(lua)
 
 
 def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
@@ -732,7 +732,7 @@ def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # vendor pays 250: +5c each
     assert [(r.kind, r.profit) for r in ns.Flips.BuyRows(1000).values()] == [("vendor", 5)]
-    assert not any("FLIP " in l for l in printed(lua))                   # below the 1s alert minimum
+    assert not any("DEAL " in l for l in printed(lua))                   # below the 1s alert minimum
 
 
 def test_guard_treats_non_equip_ignore_as_not_equipment():
@@ -804,7 +804,7 @@ def test_gear_never_gets_relist_and_alerts_are_throttled():
     assert [r.itemID for r in ns.Flips.BuyRows(10000).values()] == [301]      # 300 is gear (stack 1)
     for i in range(6):
         ns.Flips.Alert(lua.eval("{ kind = 'vendor', itemID = 301, buy = 1, sellAt = 2, profit = %d }" % (i + 1)))
-    flips = [l for l in printed(lua) if "FLIP " in l]
+    flips = [l for l in printed(lua) if "DEAL " in l]
     assert len(flips) == 3, flips                                                  # 1 from the scan + 2
     ns.Flips.FlushAlerts()
     assert "and 4 more deals, best Item301 +6c each" in printed(lua)[-1], printed(lua)[-1]
@@ -848,7 +848,7 @@ def test_the_same_deal_is_alerted_once_per_session():
     g = lua.globals()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # a new scan, same deal and price
-    assert sum("FLIP " in l for l in printed(lua)) == 1
+    assert sum("DEAL " in l for l in printed(lua)) == 1
 
 
 def test_browse_results_are_recorded_as_history():
@@ -881,7 +881,7 @@ def test_merchant_deals_value_items_and_skip_currency_and_sold_out():
     rows = list(ns.Flips.BuyRows(100000).values())
     assert [(r.kind, r.itemID, r.buy, r.sellAt, r.profit, r.where) for r in rows] == [
         ("merchant", 100, 100, 1234, 1073, "Bob")]
-    assert any("MERCHANT" in l and "buy from merchant, list on AH" in l for l in printed(lua))
+    assert any("MERCHANT" in l and "post on the AH at" in l for l in printed(lua))
     assert "merchant: Bob, 4 items, 1 deals, 2 skipped" in " ".join(log_lines(ns))
 
 
@@ -1678,11 +1678,11 @@ def test_reports_and_portfolio_show_ledger_results():
     ns.UI.Show("Reports")
     f = g.FIREForeverFrame
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any(s.startswith("Trading result +1s 42c (est.)") for s in texts), [s for s in texts if "Trading" in s]
+    assert any(s.startswith("Profit about +1s 42c") for s in texts), [s for s in texts if "Profit" in s]
     ns.UI.Select("Portfolio")
     ns.UI.Select("Overview")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any("Trading result, 7 days (estimate): +1s 42c from 1 sales, +1s 42c from AH invoices" in s for s in texts)
+    assert any("Last 7 days: profit about +1s 42c from 1 sales (+1s 42c confirmed by AH mail)" in s for s in texts)
 
 
 COLD = """
@@ -1714,7 +1714,7 @@ def test_uncached_results_are_evaluated_when_item_data_arrives():
     rows = list(ns.Flips.BuyRows(1000).values())
     assert [(r.itemID, r.profit) for r in rows] == [(1, 150)]  # 2 only makes 10c
     assert (s.recovered, s.unresolved, s.evaluated, s.deals, ns.Flips.pendingCount) == (2, 1, 2, 1, 0)
-    assert any("FLIP Thing1" in l for l in printed(lua))
+    assert any("DEAL Thing1" in l for l in printed(lua))
     assert "item data done: 2 recovered, 1 unresolved; 2 of 3 results evaluated, 1 deals" in log_lines(ns)[-1]
 
 
@@ -1772,7 +1772,7 @@ def test_sell_click_on_hold_row_never_picks_up():
     lua, ns, g = handoff_client("C_Container.PickupContainerItem = function() PICKED = true end")
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     hold = lua.eval("{ where = 'hold', itemID = 100, unit = 1000, now = 500, slots = {{0, 1}} }")
-    assert "hold" in ns.Handoff.Sell(hold) and g.PICKED is None
+    assert "wait" in ns.Handoff.Sell(hold) and g.PICKED is None
 
 
 def test_uncached_item_with_history_still_waits_for_its_vendor_price():
@@ -2336,7 +2336,7 @@ def test_vendor_tab_lists_only_vendor_flips():
     ns.UI.Show("Vendor")
     shown = [w.item for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w._shown is not False]
     assert shown and all(i.kind == "vendor" for i in shown), [i.kind for i in shown]
-    assert g.FIREForeverFrame.heading._text == "Vendor"
+    assert g.FIREForeverFrame.heading._text == "Vendor deals"
 
 
 CRAFT = """
@@ -2379,7 +2379,7 @@ def test_crafts_find_vendor_backed_profit_from_remembered_recipes():
     ns.UI.Show("Professions")
     assert any(i.recipeID == 1 for i in shown_items(g))
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert "+3s 50c est." in texts                                          # indicative until listings are read
+    assert "~+3s 50c" in texts                                          # indicative until listings are read
 
 
 def test_craft_maths_break_even_and_buy_below():
@@ -2680,9 +2680,9 @@ def test_buy_view_shows_the_plan():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
     ns.UI.Show("Buy")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any(s.startswith("Plan: spend 12s 40c on 1 deals: +15s 10c guaranteed (vendor)") for s in texts), \
+    assert any(s.startswith("Plan: spend 12s 40c on 1 deal.  Sure profit +15s 10c.") for s in texts), \
         [s for s in texts if s.startswith("Plan")]
-    assert any(s == "11 = +15s" for s in texts)
+    assert any(s == "11 for +15s" for s in texts)
 
 
 def test_ui_opens_every_view_without_errors():
@@ -2695,7 +2695,7 @@ def test_ui_opens_every_view_without_errors():
         ns.UI.Select(tab)
     assert g.FIREForeverFrame.heading._text == "Settings"
     footer = g.FIREForeverFrame.footer._text
-    assert footer.startswith("v0.0.1-test") and "bags just now" in footer, footer
+    assert footer.startswith("v0.0.1-test") and "bags read just now" in footer, footer
     g.STUB.Slash("/fireforever", "")
     assert not g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
 
@@ -3056,7 +3056,7 @@ def test_owned_cost_only_when_every_listed_unit_is_recorded():
     add(id="b2", t=2, kind="buy", item="Thing", itemID=100, qty=9, gross=2800)   # 2900 for 10
     r = owned_rows(ns)[100]
     assert r.cost == 2900 and (r.advice.action, r.advice.loss) == ("loss", 2900 - 2651)
-    assert "Repost at 2s 79c (loss)" in view_texts(lua, ns)
+    assert "Repost at 2s 79c (at a loss)" in view_texts(lua, ns)
 
 
 def test_owned_cost_shared_pro_rata_across_auctions_of_one_item():
@@ -3101,7 +3101,7 @@ def test_owned_failed_read_is_not_an_empty_list():
     lua.execute("C_AuctionHouse.GetOwnedAuctions = function() error('x') end")
     lua.globals().STUB.FireEvent("OWNED_AUCTIONS_UPDATED")
     assert ns.Owned.failed and ns.Owned.readAt is None and len(ns.Owned.list) == 0
-    assert "Reading your auctions failed: reopen the AH Auctions tab." in view_texts(lua, ns)
+    assert "Could not read your auctions: reopen the AH's Auctions tab." in view_texts(lua, ns)
 
 
 def test_owned_time_band_when_no_seconds():
@@ -3128,11 +3128,11 @@ def test_auctions_view_redraws_on_ledger_change_and_ageing():
     ns.UI.MarkDirty("ledger")                                     # what Mail does after a new ledger event
     tick(f, 1)
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert "Repost at 2s 79c (loss)" in texts                     # redrawn with the new cost
+    assert "Repost at 2s 79c (at a loss)" in texts                     # redrawn with the new cost
     lua.execute("time = function() return 1000000 + 301 end")
     tick(f, 31)                                                   # 30 s ageing pass, no other change
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert "click to check other sellers" in texts and "Repost at 2s 79c (loss)" not in texts
+    assert "click to check other sellers" in texts and "Repost at 2s 79c (at a loss)" not in texts
     assert not any("LUA ERROR" in l for l in log_lines(ns))
 
 
@@ -3242,10 +3242,10 @@ def test_sell_rows_keep_quest_and_listed_items_and_review_the_rest():
     ns.UI.Show("Overview")
     texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
     total = sum(r.total for r in rows.values() if r.where in ("ah", "vendor"))
-    assert ns.Money.Format(total) + " est." in texts                              # review rows not counted
+    assert "about " + ns.Money.Format(total) in texts                              # review rows not counted
     ns.UI.Select("Sell")
     texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
-    assert any("Kept: 1 on your keep list, 1 quest item." in t for t in texts)
+    assert any("Kept, never sold: 1 on your keep list, 1 quest item." in t for t in texts)
     assert not any("LUA ERROR" in l for l in log_lines(ns))
 
 
@@ -3430,7 +3430,7 @@ def test_cycle_next_step_order():
     assert (r.step, r.view) == ("post", "Sell") and "12g 34s 56c" in r.detail
     assert N(**fresh, vendor=dict(n=2, total=500)).step == "vendor"
     r = N(**fresh, listed=7)
-    assert r.step == "done" and r.view is None and "7 auctions are working" in r.detail
+    assert r.step == "done" and r.view is None and "7 auctions are up" in r.detail
     assert C.Next(None).step == "scan"
 
 
@@ -3643,7 +3643,7 @@ def test_cycle_waits_for_a_complete_scan():
     ns.Scan.Start()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # page 1 only: still scanning
     texts = overview_texts(lua, ns)
-    assert "Scanning... 1 pages" in texts and not any(t.startswith("Buy ") for t in texts)
+    assert "Scanning... page 1" in texts and not any(t.startswith("Buy ") for t in texts)
     g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
     texts = overview_texts(lua, ns)
     assert "Scan incomplete: AH closed" in texts
@@ -3880,8 +3880,8 @@ def posted(lua, ns, g, ah):
 def test_post_price_follows_live_listings_after_handoff():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     msg = posted(lua, ns, g, ah)
-    assert "POST at 9s 99c each (1c under the cheapest other seller), 24h (provisional)" in msg, msg
-    assert "before the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
+    assert "POST at 9s 99c each (1c under the cheapest other seller), for 24h (check the list first)" in msg, msg
+    assert "minus the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
     assert printed(lua)[-1] == msg                                 # said once
 
@@ -3893,8 +3893,8 @@ def test_post_price_review_for_loss_or_below_target():
     ns.Ledger.Add(ns.db, lua.table_from(dict(id="b", t=1, kind="buy", item="Thing", itemID=ah.itemID, qty=1,
                                              gross=2000)))
     msg = posted(lua, ns, g, ah)
-    assert msg.startswith("FIREForever: Thing: REVIEW") or "REVIEW" in msg
-    assert "Below your estimated cost by" in msg and "POST at" not in msg
+    assert "YOUR CALL" in msg
+    assert "below what you paid" in msg and "POST at" not in msg
 
 
 def test_post_advice_is_dropped_when_context_changes():
@@ -3955,7 +3955,7 @@ def test_post_price_incomplete_and_unknown_listings_are_not_confident():
     lua.execute("FULL = true")
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
     msg = printed(lua)[-1]
-    assert "POST at 9s 99c each (1c under the cheapest other seller)" in msg and "Cost unknown." in msg
+    assert "POST at 9s 99c each (1c under the cheapest other seller)" in msg and "What you paid is unknown." in msg
     assert not ns.Handoff.Posting(ah.itemID)
     lua, ns, g, ah = post_client("{}", "false")
     assert "PROVISIONAL" in posted(lua, ns, g, ah)

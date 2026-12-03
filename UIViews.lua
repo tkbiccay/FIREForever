@@ -90,8 +90,8 @@ views.Overview = function(content)
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
-        cards.buy.title:SetText("BUY NOW  >")
-        cards.buy.value:SetText(#buy == 0 and "Nothing yet" or (#buy .. " opportunities"))
+        cards.buy.title:SetText("DEALS TO BUY  >")
+        cards.buy.value:SetText(#buy == 0 and "None yet" or (#buy == 1 and "1 deal" or (#buy .. " deals")))
         local alloc, plan = ns.Depth.Plan(buy, gold)
         -- Units of direct deals and crafts are counted apart: crafts are bought from Professions.
         plan.crafts, plan.craftCost, plan.craftProfit = 0, 0, 0
@@ -101,12 +101,13 @@ views.Overview = function(content)
                 plan.craftCost, plan.craftProfit = plan.craftCost + a.cost, plan.craftProfit + a.profit
             end
         end
-        cards.buy.sub:SetText(#buy == 0 and "Search the AH or open a merchant: deals appear here."
-            or (plan.qty > 0 or plan.crafts > 0) and string.format("Plan: %d units (Buy) for %s, +%s; %d crafts "
-                .. "(Professions) for %s, +%s. Live listings.", plan.qty, money(plan.cost - plan.craftCost),
-                money(plan.profit - plan.craftProfit), plan.crafts, money(plan.craftCost), money(plan.craftProfit))
-            or string.format("Best +%s per item: %s. Click it in Buy for live depth.", money(buy[1].profit),
-                ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID)))
+        cards.buy.sub:SetText(#buy == 0 and "Scan the AH or open a merchant: deals appear here."
+            or (plan.qty > 0 or plan.crafts > 0) and string.format("Plan: buy %d items for %s, +%s.  Craft %d for "
+                .. "%s, +%s.",
+                plan.qty, money(plan.cost - plan.craftCost), money(plan.profit - plan.craftProfit), plan.crafts,
+                money(plan.craftCost), money(plan.craftProfit))
+            or string.format("Best: %s, +%s each. Click it in Buy (AH open) to see how many.",
+                ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID), money(buy[1].profit)))
 
         local sell, unpriced = ns.Bags.SellRows()
         local ah, vendor, hold = 0, 0, 0
@@ -116,20 +117,19 @@ views.Overview = function(content)
             elseif r.where == "vendor" then vendor = vendor + r.total end
         end
         cards.sell.title:SetText("SELL FROM BAGS  >")
-        cards.sell.value:SetText(money(ah + vendor) .. " est.")
-        cards.sell.sub:SetText(string.format("AH %s, vendor %s.  %d to hold, %d without a price.",
+        cards.sell.value:SetText("about " .. money(ah + vendor))
+        cards.sell.sub:SetText(string.format("On the AH %s, to a vendor %s.  Wait on %d, no price for %d.",
             money(ah), money(vendor), hold, unpriced.count))
 
         local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
-            foot:SetText(string.format("Trading result, 7 days (estimate): %s%s from %d sales, %s%s from AH "
-                .. "invoices%s. est. = estimate from current prices.", rep.profit >= 0 and "+" or "",
-                money(rep.profit), rep.sales, rep.confirmedProfit >= 0 and "+" or "", money(rep.confirmedProfit),
-                rep.incomplete and " (incomplete: see Reports)" or ""))
+            foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales (%s%s confirmed by AH mail)%s.",
+                rep.profit >= 0 and "+" or "", money(rep.profit), rep.sales, rep.confirmedProfit >= 0 and "+" or "",
+                money(rep.confirmedProfit), rep.incomplete and "; some data missing, see Profit" or ""))
             color(foot, rep.profit >= 0 and C.good or C.bad)
         else
-            foot:SetText("No AH sales recorded yet: open your mailbox after AH activity and Reports fills in. "
-                .. "est. = estimate from current prices, not a result.")
+            foot:SetText("No sales recorded yet. After buying or selling on the AH, open your mailbox: the Profit "
+                .. "tab fills in.")
             color(foot, C.dim)
         end
 
@@ -161,15 +161,16 @@ views.Overview = function(content)
         color(cards.next.value, step.step == "done" and C.good or C.accent)
 
         local tracked = ns.db and ns.db.prices and ns.db.prices.count or 0
-        cards.data.title:SetText("MARKET DATA  >")
+        cards.data.title:SetText("PRICES  >")
         cards.data.value:SetText(tracked .. " items tracked")
-        cards.data.sub:SetText(string.format("Auctionator %s.  AH results %s.  Bags %s.",
-            rawget(_G, "Auctionator") and "on" or "off", ago(ns.Flips.lastResultsAt), ago(ns.Bags.scannedAt)))
+        cards.data.sub:SetText(string.format("Auctionator %s.  Last AH search %s.  Bags read %s.",
+            rawget(_G, "Auctionator") and "on" or "OFF (install it)", ago(ns.Flips.lastResultsAt),
+            ago(ns.Bags.scannedAt)))
     end
     return v
 end
 
-local KIND = { vendor = "Vendor", relist = "Relist", merchant = "Merchant" }
+local KIND = { vendor = "To vendor", relist = "Resell", merchant = "Merchant" }
 
 -- Plan summary shared by Buy, Vendor and Professions (one allocation, so gold is never counted twice).
 local function planText(alloc, tot)
@@ -179,10 +180,10 @@ local function planText(alloc, tot)
         if key:match("^vendor:") or key:match("^craft:") then sure = sure + a.profit else spec = spec + a.profit end
     end
     if planned == 0 then return nil end
-    return string.format("Plan: spend %s on %d deals: +%s guaranteed (vendor), +%s expected from relists "
-        .. "(listings from the last %d min). %s left%s.", money(tot.cost), planned, money(sure), money(spec),
-        math.floor(ns.Depth.FRESH_SECONDS / 60), money(tot.left),
-        ns.Setting("reserveGold") > 0 and string.format(", %dg kept in reserve", ns.Setting("reserveGold")) or "")
+    return string.format("Plan: spend %s on %d %s.  Sure profit +%s%s.  %s left%s.", money(tot.cost), planned,
+        planned == 1 and "deal" or "deals", money(sure),
+        spec > 0 and string.format(", likely +%s more from AH resales", money(spec)) or "", money(tot.left),
+        ns.Setting("reserveGold") > 0 and string.format(" (%dg kept back)", ns.Setting("reserveGold")) or "")
 end
 
 -- Buy and Vendor flips share one view; kind filters the rows. The plan is always allocated across every deal,
@@ -191,15 +192,15 @@ local function buyView(content, kind)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
     note(v, kind == "vendor"
-        and ("AH listings under what a vendor pays: buy, then sell to any vendor. Sure exit, any margin. Click a row "
-            .. "(AH open) for the live listings and how many to buy; biggest planned total first.")
-        or ("Best profit per item first. Click a row (AH open): Auctionator searches it, FIREForever reads the "
-            .. "live listings and plans how many to buy with your gold. You buy."))
+        and ("AH items cheaper than a vendor pays. Buy them, then sell them to any vendor: sure profit. Click a row "
+            .. "with the AH open to see how many to buy.")
+        or ("Deals to buy, best first. Click a row with the AH open: FIREForever checks the live prices and tells you "
+            .. "how many to buy. To vendor = sure profit. Resell = post on the AH, likely but not certain."))
     local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
-    local tbl = UI.Table(v, { { "Item", 130 }, { "Type", 56 }, { "Buy", 62, "RIGHT" },
-        { "Sell at", 62, "RIGHT" }, { "Each", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 56, "RIGHT" } })
+    local tbl = UI.Table(v, { { "Item", 130 }, { "Then", 56 }, { "Price", 62, "RIGHT" },
+        { "Sell for", 62, "RIGHT" }, { "Profit", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Sells", 56, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Handoff.Buy(d) end
@@ -209,8 +210,8 @@ local function buyView(content, kind)
     function v.Refresh()
         ns.Flips.SweepPending()
         local s = ns.Flips.scan
-        cover:SetText(s.results == 0 and "No AH search this session yet." or string.format(
-            "Last search: %d items checked%s. Profitable deals only.", s.evaluated,
+        cover:SetText(s.results == 0 and "No AH search yet this session." or string.format(
+            "Last search: %d items checked%s. Only profitable deals are listed.", s.evaluated,
             ns.Flips.pendingCount > 0 and string.format(", %d still loading", ns.Flips.pendingCount) or ""))
         local gold = GetMoney and GetMoney()
         local rows = ns.Flips.BuyRows(gold)
@@ -236,7 +237,7 @@ local function buyView(content, kind)
             rows = only
         end
         local text = planText(alloc, tot)
-        plan:SetText(text or "Plan: no live depth yet. Click a Vendor or Relist row with the AH open.")
+        plan:SetText(text or "Plan: click a deal with the AH open to see how many to buy.")
         color(plan, text and C.good or C.dim)
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)
@@ -244,13 +245,13 @@ local function buyView(content, kind)
             local a = alloc[d.key]
             if a then
                 local approx = a.target and "~" or ""
-                r.cells[6]:SetText(string.format("%d = %s+%s", a.qty, approx, ns.Money.Short(a.profit)))
+                r.cells[6]:SetText(string.format("%d for %s+%s", a.qty, approx, ns.Money.Short(a.profit)))
                 color(r.cells[6], C.good)
             elseif deal and deal.depth and ns.Depth.Fresh(deal) and deal.depth.qty > 0 then
-                r.cells[6]:SetText("no gold")
+                r.cells[6]:SetText("not enough gold")
                 color(r.cells[6], C.bad)
             elseif d.kind ~= "merchant" then
-                r.cells[6]:SetText(deal and deal.depth and "stale: click" or "click")
+                r.cells[6]:SetText(deal and deal.depth and "click to recheck" or "click to check")
                 color(r.cells[6], C.dim)
             end
             r.cells[2]:SetText(KIND[d.kind] or d.kind)
@@ -261,30 +262,32 @@ local function buyView(content, kind)
             r.cells[5]:SetText("+" .. money(d.profit))
             color(r.cells[5], C.good)
             local dp = deal and deal.depth
-            local from = d.source and (" Found in " .. d.source .. ": click to check the live listings.") or ""
-            local depthTip = dp and string.format(" Live: %d units at or under %s cost %s (+%s)%s%s, read %s.",
+            local from = d.source and (" Found in " .. d.source .. ": click to check the live prices.") or ""
+            local depthTip = dp and string.format(" On the AH now: %d units at or under %s, costing %s (+%s)%s%s, "
+                .. "checked %s.",
                 dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinFor(d.kind)) or 0), money(dp.cost), money(dp.profit),
-                dp.partial and ", list incomplete" or "", dp.ownUnknown and ", your own auctions may be included"
+                dp.partial and ", not all listings seen" or "", dp.ownUnknown and ", may include your own auctions"
                 or "", ago(dp.at)) or ""
             if d.kind == "relist" then
-                r.cells[7]:SetText(d.sold and string.format("%g/day", d.sold) or (d.days .. "d data"))
-                r.tip = string.format("Relist target %s (a price reached often over %d days). About %s sold a day on "
-                    .. "your faction's AH (ForeverDB.net data, as of %s). Expected about +%s each, not +%s: on past "
-                    .. "data a third of the target profit was realised and 1 relist in 4 lost money.", money(d.sellAt),
+                r.cells[7]:SetText(d.sold and string.format("%g a day", d.sold) or "?")
+                r.tip = string.format("Post at %s (a price it reached often over %d days). About %s sell a day on "
+                    .. "your faction's AH (ForeverDB.net data, %s). Likely about +%s each, not +%s: in past data "
+                    .. "resales made a third of their target profit and 1 in 4 lost money.", money(d.sellAt),
                     d.days, d.sold and string.format("%g", d.sold) or "?",
                     ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?",
                     money(ns.Deals.Expected(d.profit)), money(d.profit)) .. depthTip
             elseif d.kind == "merchant" then
                 r.cells[7]:SetText(d.where or "")
-                r.tip = string.format("Sold by %s for %s each. AH value from %s.", d.where or "?",
+                r.tip = string.format("A merchant (%s) sells it for %s each. AH price from %s.", d.where or "?",
                     money(d.buy), d.source or "?")
             else
-                r.cells[7]:SetText(d.listed and (d.listed .. " listed") or ago(d.seenAt))
-                r.tip = "Seen " .. ago(d.seenAt) .. ". Listing count covers all prices, not only the cheapest."
+                r.cells[7]:SetText("sure")
+                r.tip = "Seen on the AH " .. ago(d.seenAt) .. (d.listed and (", " .. d.listed
+                    .. " listed at all prices") or "") .. ". A vendor always buys it, so the profit is sure."
                     .. depthTip
             end
             if d.kind ~= "merchant" then r.tip = r.tip .. from end
-        end, "Nothing yet. Search the AH (any search) or open a merchant: deals land here.")
+        end, "No deals yet. Scan the AH (Overview) or open a merchant: deals appear here.")
     end
     return v
 end
@@ -295,12 +298,12 @@ views.Vendor = function(content) return buyView(content, "vendor") end
 -- Professions: remembered recipes, priced at the cheaper of AH and merchant (merchant prices are leads). Vendor
 -- column: the vendor exit (P0) at those prices, an estimate until planned. AH column: market risk (P1), shown,
 -- never funded. Plan: crafts funded by the shared allocation from live AH listings (click with the AH open).
-local SOURCE = { AH = "AH", ["merchant?"] = "merchant price est., visit to confirm" }
+local SOURCE = { AH = "AH", ["merchant?"] = "merchant, price not confirmed: visit to check" }
 
 local function reagentSource(g)
     local q = g.quote
     if g.source == "merchant" and q then
-        return string.format("merchant%s: %s for a pack of %d%s, seen %d days ago; visit to confirm",
+        return string.format("merchant%s: %s for a pack of %d%s, seen %d days ago; visit to check",
             q.where and (" " .. q.where) or "", money(q.price), q.pack, q.units and (", " .. q.units .. " in stock")
             or "", math.floor(q.age / 86400))
     end
@@ -310,13 +313,13 @@ end
 views.Professions = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Recipes you know, reagents at the cheaper of AH and merchant (merchant: a lead). Vendor = sure exit; AH = "
-        .. "estimate. Click (AH open): the reagents are searched and the live listings plan how many to craft.")
+    note(v, "Profitable crafts from your recipes. Vendor = sure profit (sell the craft to a vendor). AH = likely "
+        .. "profit (post it). Click a craft with the AH open: FIREForever checks reagent prices and how many to make.")
     local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
-    local tbl = UI.Table(v, { { "Craft", 150 }, { "Cost", 62, "RIGHT" }, { "Vendor", 66, "RIGHT" },
-        { "AH est.", 66, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Info", 76, "RIGHT" } })
+    local tbl = UI.Table(v, { { "Craft", 150 }, { "Reagents", 62, "RIGHT" }, { "Vendor", 66, "RIGHT" },
+        { "AH", 66, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Profession", 76, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(r) ns.Crafts.Search(r) end
@@ -328,11 +331,11 @@ views.Professions = function(content)
         local gold = GetMoney and GetMoney()
         local alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(gold), gold)
         local text = planText(alloc, tot)
-        plan:SetText(text or "Plan: click a craft with the AH open to read its reagent listings.")
+        plan:SetText(text or "Plan: click a craft with the AH open to check its reagent prices.")
         color(plan, text and C.good or C.dim)
         local rows = ns.Crafts.Rows()
-        foot:SetText("Profitable crafts only (the rest: /fireforever debug log). Open each profession once so its "
-            .. "recipes are remembered. Crafting is not in Reports yet.")
+        foot:SetText("Open each profession window once so its recipes are remembered. Crafting profit is not in the "
+            .. "Profit tab yet.")
         tbl:SetData(rows, function(r, c)
             itemCell(r, c.outputID)
             r.cells[2]:SetText(money(c.cost))
@@ -344,14 +347,14 @@ views.Professions = function(content)
                 r.cells[3]:SetText(signed(math.floor(a.profit / a.qty)))
                 color(r.cells[3], C.good)
             elseif sure then -- indicative: at cached prices, until the reagents' listings are read
-                r.cells[3]:SetText(signed(c.vendor.profit) .. " est.")
+                r.cells[3]:SetText("~" .. signed(c.vendor.profit))
                 color(r.cells[3], C.warn)
             else
                 r.cells[3]:SetText("")
             end
-            r.cells[4]:SetText(est and signed(c.ah.profit) or "")
+            r.cells[4]:SetText(est and ("~" .. signed(c.ah.profit)) or "")
             color(r.cells[4], C.warn)
-            r.cells[5]:SetText(a and string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)) or "click")
+            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit)) or "click to check")
             color(r.cells[5], a and C.good or C.dim)
             r.cells[6]:SetText(c.profession or "")
             local lines = {}
@@ -369,14 +372,14 @@ views.Professions = function(content)
             end
             table.sort(buys)
             local recent = c.rememberedAt and (time() - c.rememberedAt) <= ns.Crafts.RECIPE_DAYS * 86400
-            r.tip = string.format("%sMakes %d.%s%s Reagents: %s. Buy-below prices assume the other "
-                .. "reagents at the price shown.%s", a and string.format("Plan: %d crafts, spend %s for +%s. Buy on "
-                .. "the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
-                or "", c.qty, sure and (" Vendor: " .. money(c.vendor.revenue) .. " for the output, guaranteed.") or "",
-                est and string.format(" AH: about %s each after the cut, deposit not included (estimate).",
-                    money(c.ah.unit)) or "", table.concat(lines, "; "),
-                recent and "" or " Recipe list not read this week: open the profession window to plan it.")
-        end, "No profitable crafts known yet. Open each profession window once; recipes are remembered.")
+            r.tip = string.format("%sOne craft makes %d.%s%s Reagents: %s. (Each \"buy below\" price assumes the "
+                .. "other reagents cost what is shown.)%s", a and string.format("Plan: make %d, spend %s for +%s. Buy "
+                .. "on the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
+                or "", c.qty, sure and (" A vendor pays " .. money(c.vendor.revenue) .. " for it: sure.") or "",
+                est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
+                    .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
+                recent and "" or " Recipes not read this week: open the profession window to plan it.")
+        end, "No profitable crafts yet. Open each profession window once so FIREForever learns your recipes.")
     end
     return v
 end
@@ -384,17 +387,17 @@ end
 views.Sell = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Best place to sell, after the 5% cut, before deposit. Click an AH row (AH open) to put it on your "
-        .. "cursor for the sell slot. Hold: price far under its median. Amber: price age unknown or stale.")
-    local tbl = UI.Table(v, { { "Item", 170 }, { "Have", 44, "RIGHT" }, { "Sell at", 60, "CENTER" },
-        { "Price each", 80, "RIGHT" }, { "Total est.", 90, "RIGHT" } })
+    note(v, "Where to sell what is in your bags, after the AH's 5% cut. Click an AH row with the AH open to pick it "
+        .. "up for posting. Wait = the AH price is unusually low today. Amber price = old data.")
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Have", 44, "RIGHT" }, { "Sell to", 60, "CENTER" },
+        { "Price each", 80, "RIGHT" }, { "Total", 90, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Handoff.Sell(d) end
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
-    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Hold", review = "Review" }
+    local WHERE = { ah = "AH", vendor = "Vendor", hold = "Wait", review = "Check" }
     function v.Refresh()
         local rows, unpriced, kept = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
@@ -408,13 +411,13 @@ views.Sell = function(content)
             r.cells[5]:SetText(d.where == "review" and "-" or money(d.total))
             if d.where == "review" then
                 color(r.cells[5], C.dim)
-                r.tip = "Not offered for sale: " .. d.why .. ". Not counted in estimates. Sell it yourself if you "
-                    .. "are sure, or /fireforever keep it to hide it."
+                r.tip = "Not suggested for sale: " .. d.why .. ". Sell it yourself if you are sure, or type "
+                    .. "/fireforever keep to hide it."
             end
             if d.where == "hold" then
                 color(r.cells[5], C.dim)
-                r.tip = string.format("Latest lowest ask %s, 30-day median %s. Listing now gives away %d%%; "
-                    .. "list near the median or wait. Total is at the median: not counted in estimates.",
+                r.tip = string.format("Cheapest on the AH now %s, usually %s. Selling now loses %d%%: wait, or post "
+                    .. "near the usual price. Not counted in the totals.",
                     money(d.now), money(d.unit), math.floor((d.unit - d.now) * 100 / d.unit))
             end
         end, "Nothing in your bags has a price yet.")
@@ -424,15 +427,15 @@ views.Sell = function(content)
         local keptParts = {}
         for why, n in pairs(kept and kept.reasons or {}) do keptParts[#keptParts + 1] = n .. " " .. why end
         table.sort(keptParts)
-        foot:SetText((unpriced.count == 0 and "Every item has a price." or ("Not shown: " .. table.concat(parts, ", ")
-            .. ".")) .. (#keptParts > 0 and ("  Kept: " .. table.concat(keptParts, ", ") .. ".") or ""))
+        foot:SetText((unpriced.count == 0 and "Every item has a price." or ("No price: " .. table.concat(parts, ", ")
+            .. ".")) .. (#keptParts > 0 and ("  Kept, never sold: " .. table.concat(keptParts, ", ") .. ".") or ""))
     end
     return v
 end
 
 -- Auctions: your active auctions, undercut ones first, with the price to repost at.
-local ACTION = { undercut = "Repost at %s", loss = "Repost at %s (loss)", floor = "Let expire, vendor",
-    lowest = "Lowest: keep" }
+local ACTION = { undercut = "Repost at %s", loss = "Repost at %s (at a loss)", floor = "Let it expire, then vendor",
+    lowest = "Cheapest: keep" }
 local function left(sec, band)
     if not sec then return band and ns.Owned.BAND[band] or "?" end
     if sec <= 0 then return "exp." end
@@ -442,10 +445,10 @@ end
 views.Auctions = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Open the AH Auctions tab to read your auctions. Click a row (AH open) to compare with other sellers. "
-        .. "Reposting means cancelling (deposit lost) and listing again: you do both.")
-    local tbl = UI.Table(v, { { "Item", 150 }, { "Qty", 36, "RIGHT" }, { "Yours", 66, "RIGHT" },
-        { "Left", 40, "RIGHT" }, { "Advice", 150 } })
+    note(v, "Your auctions (open the AH's Auctions tab to update them). Click one with the AH open to compare with "
+        .. "other sellers. To repost: cancel it (the deposit is lost) and post it again.")
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Qty", 36, "RIGHT" }, { "Your price", 66, "RIGHT" },
+        { "Time left", 52, "RIGHT" }, { "What to do", 140 } })
     tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Owned.Check(d) end
@@ -465,21 +468,21 @@ views.Auctions = function(content)
                 or d.why or "")
             color(r.cells[5], not a and C.dim or a.action == "undercut" and C.accent
                 or (a.action == "floor" or a.action == "loss") and C.warn or C.good)
-            local paid = d.cost and string.format(" Estimated cost: %s (FIFO over recorded purchases, shared "
-                .. "across your auctions of this item).", money(d.cost))
-                or (" Cost unknown (" .. (d.costWhy or "?") .. "): not evidence of profit.")
+            local paid = d.cost and string.format(" You paid about %s for these (your earliest recorded purchases).",
+                money(d.cost))
+                or (" What you paid is unknown (" .. (d.costWhy or "?") .. ").")
             if a and a.price then
-                r.tip = string.format("If you cancel (deposit lost) and relist all %d at %s each, you net %s "
-                    .. "after the cut (%s each), before the new deposit.%s%s%s", d.qty, money(a.price), money(a.net),
+                r.tip = string.format("Cancel (the deposit is lost) and post all %d at %s each: you get %s "
+                    .. "after the AH cut (%s each), minus the new deposit.%s%s%s", d.qty, money(a.price), money(a.net),
                     money(a.netEach), paid,
                     a.loss and string.format(" That is %s less than you paid.", money(a.loss)) or "",
-                    d.provisional and " Listings were incomplete: a cheaper seller may exist; click again." or "")
+                    d.provisional and " Not all listings were seen: someone may be cheaper; click again." or "")
             end
-        end, "No auctions read yet. Open the AH and its Auctions tab.")
+        end, "No auctions yet. Open the AH and its Auctions tab.")
         local at = ns.Owned.readAt
-        foot:SetText(ns.Owned.failed and "Reading your auctions failed: reopen the AH Auctions tab."
-            or at and string.format("%d auctions, read %s. Reopen the Auctions tab to refresh. Advice expires "
-                .. "5 min after a check.", #rows, ago(at))
+        foot:SetText(ns.Owned.failed and "Could not read your auctions: reopen the AH's Auctions tab."
+            or at and string.format("%d auctions, updated %s. Reopen the AH's Auctions tab to update. Advice is "
+                .. "good for 5 minutes after a check.", #rows, ago(at))
             or "Your auctions appear after you open the AH Auctions tab.")
     end
     return v
@@ -488,8 +491,8 @@ end
 views.Market = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Lowest ask per day, recorded from your AH searches and Auctionator. Change = latest vs 30-day "
-        .. "median. Most recently seen first.")
+    note(v, "Cheapest AH price per day, from your AH searches and Auctionator. Usual = the middle price over 30 "
+        .. "days. Change = latest vs usual. Most recent first.")
     local filter = CreateFrame("EditBox", nil, v, "InputBoxTemplate")
     filter:SetSize(160, 18)
     filter:SetPoint("TOPRIGHT", 0, -12)
@@ -500,8 +503,8 @@ views.Market = function(content)
     local hint = UI.Text(v, "GameFontDisableSmall", C.dim, "RIGHT")
     hint:SetPoint("RIGHT", filter, "LEFT", -10, 0)
     hint:SetText("Filter by name")
-    local tbl = UI.Table(v, { { "Item", 150 }, { "Latest", 66, "RIGHT" }, { "Median", 66, "RIGHT" },
-        { "Low", 60, "RIGHT" }, { "High", 60, "RIGHT" }, { "Days", 36, "RIGHT" }, { "Change", 50, "RIGHT" } })
+    local tbl = UI.Table(v, { { "Item", 150 }, { "Latest", 66, "RIGHT" }, { "Usual", 66, "RIGHT" },
+        { "Lowest", 60, "RIGHT" }, { "Highest", 60, "RIGHT" }, { "Days", 36, "RIGHT" }, { "Change", 50, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -50)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
@@ -524,10 +527,10 @@ views.Market = function(content)
             r.cells[6]:SetText(s.days)
             r.cells[7]:SetText((s.change > 0 and "+" or "") .. s.change .. "%")
             color(r.cells[7], s.change <= -20 and C.good or s.change >= 20 and C.bad or C.dim)
-            r.tip = string.format("Last seen %d day(s) ago. %d days of data in the last 30.",
+            r.tip = string.format("Last seen %d day(s) ago. Prices from %d of the last 30 days.",
                 ns.Flips.Today() - s.lastDay, s.days)
         end, text ~= "" and "No tracked item matches." or
-            "No price history yet. Every AH search records the lowest ask of each item it shows.")
+            "No prices yet. Every AH search records the cheapest price of each item it shows.")
     end
     return v
 end
@@ -556,8 +559,8 @@ views.Portfolio = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
     local head = note(v, "")
-    local tbl = UI.Table(v, { { "Item", 170 }, { "Qty", 44, "RIGHT" }, { "Cost", 80, "RIGHT" },
-        { "Value est.", 80, "RIGHT" }, { "If sold est.", 90, "RIGHT" } })
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Qty", 44, "RIGHT" }, { "You paid", 80, "RIGHT" },
+        { "Worth now", 80, "RIGHT" }, { "Profit if sold", 90, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT")
     function v.Refresh()
@@ -572,9 +575,9 @@ views.Portfolio = function(content)
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end
         end
-        head:SetText(string.format("Stock bought on the AH and not yet sold: cost %s, value est. %s%s. "
-            .. "If sold = value after the 5%% cut minus cost.", money(cost), money(value),
-            unvalued > 0 and string.format(" (%d items without a price)", unvalued) or ""))
+        head:SetText(string.format("Items you bought on the AH and still hold: you paid %s, worth about %s%s. "
+            .. "Profit if sold = worth after the 5%% AH cut, minus what you paid.", money(cost), money(value),
+            unvalued > 0 and string.format(" (%d without a price)", unvalued) or ""))
         tbl:SetData(rows, function(r, l)
             ledgerItemCell(r, l)
             r.cells[2]:SetText(l.qty)
@@ -585,8 +588,8 @@ views.Portfolio = function(content)
                 r.cells[5]:SetText((l.net >= 0 and "+" or "") .. money(l.net))
                 color(r.cells[5], l.net >= 0 and C.good or C.bad)
             end
-            r.tip = l.source and ("Value from " .. l.source .. ".") or "No fresh price for this item."
-        end, "Nothing held from recorded purchases. Purchases are recorded from AH invoice mail.")
+            r.tip = l.source and ("Price from " .. l.source .. ".") or "No recent price for this item."
+        end, "Nothing held. AH purchases are recorded when you open the mail they come with.")
     end
     return v
 end
@@ -610,8 +613,8 @@ views.Reports = function(content)
         lines[i]:SetPoint("TOPLEFT", 0, -24 - (i - 1) * 18)
         lines[i]:SetPoint("RIGHT", v, "RIGHT")
     end
-    local tbl = UI.Table(v, { { "Item", 170 }, { "Type", 44 }, { "Qty", 40, "RIGHT" },
-        { "Amount", 80, "RIGHT" }, { "When (est.)", 90, "RIGHT" } })
+    local tbl = UI.Table(v, { { "Item", 170 }, { "Type", 52 }, { "Qty", 40, "RIGHT" },
+        { "Amount", 80, "RIGHT" }, { "When", 90, "RIGHT" } })
     lines[3]:SetWordWrap(true)
     tbl:SetPoint("TOPLEFT", 0, -96)
     tbl:SetPoint("BOTTOMRIGHT")
@@ -619,59 +622,58 @@ views.Reports = function(content)
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
         local fromT = period > 0 and (time() - period * 86400) or nil
         local r = ns.Ledger.Report(ns.db, fromT, nil)
-        lines[1]:SetText(string.format("Trading result %s%s (est.)  |  from AH invoices %s%s  |  ROI %s  |  %d sales",
+        lines[1]:SetText(string.format("Profit about %s%s  |  confirmed by AH mail %s%s  |  return %s  |  %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.confirmedProfit >= 0 and "+" or "",
             money(r.confirmedProfit), r.roi and (r.roi .. "%") or "n/a", r.sales))
         color(lines[1], r.profit > 0 and C.good or r.profit < 0 and C.bad or C.text)
-        lines[2]:SetText(string.format("Proceeds %s minus cost %s.  AH cut %s.  Deposits paid %s, refunded %s.  "
-            .. "Bought %d times for %s.", money(r.proceeds), money(r.cogs), money(r.fees), money(r.depositsPaid),
-            money(r.depositsRefunded), r.buys, money(r.spent)))
+        lines[2]:SetText(string.format("Sales %s minus what the items cost %s.  AH cut %s.  Deposits paid %s, "
+            .. "refunded %s.  %d purchases for %s.", money(r.proceeds), money(r.cogs), money(r.fees),
+            money(r.depositsPaid), money(r.depositsRefunded), r.buys, money(r.spent)))
         local notes = {}
         if r.incomplete then
-            notes[#notes + 1] = "Incomplete: part of this period is summarised, from an older version, or changed "
-                .. "since" .. (r.late > 0 and string.format(" (%d late invoices left out)", r.late) or "") .. "."
+            notes[#notes + 1] = "Some data is missing for this period (older version or summarised history"
+                .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "") .. ")."
         end
         if r.unknownUnits > 0 then
-            notes[#notes + 1] = string.format("No recorded purchase or identity for %d units sold: %s proceeds "
-                .. "(not profit).", r.unknownUnits, money(r.unknownProceeds))
+            notes[#notes + 1] = string.format("%d units sold with no recorded purchase: %s of sales not counted as "
+                .. "profit.", r.unknownUnits, money(r.unknownProceeds))
         end
         if r.unresolvedSales > 0 then
-            notes[#notes + 1] = string.format("%d sales with an unknown AH cut (not profit).", r.unresolvedSales)
+            notes[#notes + 1] = string.format("%d sales with an unknown AH cut, not counted as profit.",
+                r.unresolvedSales)
         end
         if r.depositsHeld + r.depositsLost + r.unmatchedRefunds > 0 then
-            notes[#notes + 1] = string.format("Deposits est.: %s on recent posts, %s likely lost; %s refunded with "
-                .. "no tracked deposit to match (a post before tracking or a missed deposit: not a gain). Refunds are "
-                .. "pooled, not matched per auction.", money(r.depositsHeld), money(r.depositsLost),
+            notes[#notes + 1] = string.format("Deposits: about %s on recent posts, %s probably lost; %s refunded for "
+                .. "posts made before tracking (not a gain).", money(r.depositsHeld), money(r.depositsLost),
                 money(r.unmatchedRefunds))
         end
         local L = ns.db.ledger
         local open = (tonumber(L.unresolvedDeposits) or 0) + (tonumber(L.unresolvedVendor) or 0)
         if open > 0 then
-            notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be attributed (see "
-                .. "/fireforever debug log); they are left out, not guessed.", open)
+            notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be matched, so they are left "
+                .. "out rather than guessed.", open)
         end
         if r.inferredSales > 0 or r.inferredDeposits > 0 then
-            notes[#notes + 1] = string.format("Estimated, not confirmed by the game: %d vendor sales (%s profit) "
-                .. "and %s deposits, worked out from bag and money changes.", r.inferredSales,
+            notes[#notes + 1] = string.format("Worked out from bag and gold changes, not confirmed by the game: %d "
+                .. "vendor sales (%s profit) and %s deposits.", r.inferredSales,
                 money(r.inferredProfit), money(r.inferredDeposits))
         end
         local copies = tonumber(L.legacyAmbiguous) or 0
         if copies > 0 then
-            notes[#notes + 1] = string.format("%d invoices may be second copies of mail recorded before 0.23 "
-                .. "(counted).", copies)
+            notes[#notes + 1] = string.format("%d mails may have been counted twice (recorded by a version before "
+                .. "0.23).", copies)
         end
         local skippedVendor = tonumber(L.vendorUnattributed) or 0
         if skippedVendor > 0 then
-            notes[#notes + 1] = string.format("%d merchant changes could not be read or paired and were left out.",
-                skippedVendor)
+            notes[#notes + 1] = string.format("%d vendor sales could not be read and were left out.", skippedVendor)
         end
-        notes[#notes + 1] = "Sales match your AH purchases of the same item first in, first out, across all your "
-            .. "characters; farmed or crafted stock of the same item counts against them."
+        notes[#notes + 1] = "Each sale is matched to your earliest AH purchase of the same item, on any character; "
+            .. "farmed or crafted copies count against those purchases too."
         lines[3]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
-            row.cells[2]:SetText(e.void and "Void" or e.kind == "buy" and "Buy" or e.kind == "deposit" and "Deposit"
-                or "Sale")
+            row.cells[2]:SetText(e.void and "Cancelled" or e.kind == "buy" and "Bought" or e.kind == "deposit"
+                and "Deposit" or "Sold")
             color(row.cells[2], e.void and C.dim or e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad
                 or C.dim)
             row.cells[3]:SetText(e.qty)
@@ -679,9 +681,10 @@ views.Reports = function(content)
             row.cells[4]:SetText((e.kind == "deposit" and "-" or "") .. money(amount))
             row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
             row.tip = e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
-                "Sold for %s, AH cut %s.", money(e.gross), e.fee and money(e.fee) or "unknown") or nil
-        end, "No AH purchases or sales recorded yet. Open your mailbox after AH activity: "
-            .. "FIREForever reads the invoices.")
+                "Sold for %s, AH cut %s. Times are approximate (from the mail).", money(e.gross),
+                e.fee and money(e.fee) or "unknown") or nil
+        end, "No AH purchases or sales yet. After buying or selling on the AH, open your mailbox: FIREForever "
+            .. "reads the mail.")
     end
     return v
 end
@@ -723,24 +726,24 @@ views.Settings = function(content)
         e.Load = load
         return e
     end
-    local minProfit = numberBox(label("Minimum relist profit (silver)",
-        "Relist and merchant deals under this per item are ignored; chat alerts use it too."), "minFlipProfit", 100)
-    local minVendor = numberBox(label("Minimum vendor flip profit (copper)",
-        "Buying under what a vendor pays has a sure exit: 1 counts any margin."), "minVendorProfit", 1)
-    local stale = numberBox(label("Stale price after (days)",
-        "Older Auctionator prices are shown amber in Sell."), "staleDays", 1)
-    local reserve = numberBox(label("Gold reserve (gold)",
-        "The buy plan never spends this much of your gold."), "reserveGold", 1)
-    local cap = numberBox(label("Relist cap (% of spendable gold)",
-        "Most one relist item may take; vendor flips are not capped."), "relistCapPct", 1)
-    local openLabel = label("Open with the auction house", "Shows this window beside the AH.")
+    local minProfit = numberBox(label("Minimum AH resale profit per item (silver)",
+        "Resale and merchant deals below this are hidden; chat alerts use it too."), "minFlipProfit", 100)
+    local minVendor = numberBox(label("Minimum vendor deal profit per item (copper)",
+        "Vendor deals are sure profit, so even 1 copper is worth it."), "minVendorProfit", 1)
+    local stale = numberBox(label("Prices are old after (days)",
+        "Older Auctionator prices show amber in Sell."), "staleDays", 1)
+    local reserve = numberBox(label("Gold to keep (gold)",
+        "Plans never spend this gold."), "reserveGold", 1)
+    local cap = numberBox(label("Most gold on one resale item (%)",
+        "Share of your spendable gold one AH resale item may use. Vendor deals have no limit."), "relistCapPct", 1)
+    local openLabel = label("Open with the auction house", "Shows this window next to the AH.")
     local toggle = UI.Button(v, "", 60, 20, function()
         ns.db.settings.openWithAH = not ns.Setting("openWithAH")
         ns.Changed("settings")
     end)
     toggle:SetPoint("LEFT", openLabel, "LEFT", 300, 0)
-    local diag = label("Diagnostics", "Results print to chat.")
-    local st = UI.Button(v, "Run selftest", 100, 20, function() ns.HandleSlash("selftest") end)
+    local diag = label("Troubleshooting", "Results print in chat.")
+    local st = UI.Button(v, "Self-test", 100, 20, function() ns.HandleSlash("selftest") end)
     st:SetPoint("LEFT", diag, "LEFT", 300, 0)
     local dl = UI.Button(v, "Debug log", 90, 20, function() ns.HandleSlash("debug log") end)
     dl:SetPoint("LEFT", st, "RIGHT", 8, 0)

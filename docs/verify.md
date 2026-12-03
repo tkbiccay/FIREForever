@@ -456,3 +456,10 @@ With the AH open, a craft using it plans no more merchant units than that.
    rebuilt for your region and ruleset.
 3. Relist rows show `N/day` in Info. Compare one with ForeverDB.net's item page for your house: same order of
    magnitude. No relist row has fewer than 1/day.
+
+## 29. Labels read clearly
+
+Tabs were renamed (older checks use the old names): Vendor -> Vendor deals, Professions -> Crafting,
+Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit.
+1. Open every tab once. Report any text that is cut off, overlaps a column, or that you had to think about.
+2. Buy tab: a planned row reads `N for +X` (vendor) or `N for ~+X` (resell), the plan line `Sure profit +X`.
