@@ -62,3 +62,20 @@ test("C + listed median >= 10", lambda r, t: base(r, t) and r[7] >= 10, T_P25)
 test("C + p25..p75 spread (proxy: p25 >= 50% of median)", lambda r, t: base(r, t) and r[6]*2 >= r[2], T_P25)
 test("C + volatility + liquidity>=3", lambda r, t: base(r, t) and r[5] <= 3*r[4] and r[7] >= 3, T_P25)
 test("C, profit floor 1s -> 50s per item", lambda r, t: base(r, t) and net(t) - r[1] >= 5000, T_P25)
+print("--- sales gate and expected value (ForeverDB.net sales per day, EU normal Horde house)")
+import re, pathlib
+_m = pathlib.Path(__file__).parent / "data/foreverdb-net/Market.lua.txt"
+_s = _m.read_text(encoding="utf-8")
+_eu = _s[_s.index("eu = {"):_s.index("us = {")]
+PD = {int(r.split(",")[0]): float(r.split(",")[3])
+      for r in re.search(r'\["normal\|H"\] = "([^"]*)"', _eu).group(1).split(";") if r}
+shipped = lambda r, t: r[1]*100 <= t*80 and r[7] >= 3
+test("shipped", shipped, T_P25)
+test("shipped + sold/day >= 1 (Deals.MIN_SOLD)", lambda r, t: shipped(r, t) and PD.get(r[0], 0) >= 1, T_P25)
+got = tgt = 0
+for r in rows:
+    t = r[6]
+    if not (shipped(r, t) and PD.get(r[0], 0) >= 1) or net(t) - r[1] < 100: continue
+    ex = t if max(r[8]) >= t else med(r[8])
+    got += net(ex) - r[1]; tgt += net(t) - r[1]
+print("realised / target profit: %.2f (Deals.RELIST_REALISE)" % (got / max(tgt, 1)))
