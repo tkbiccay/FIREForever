@@ -12,7 +12,7 @@ read_globals = {
     "Auctionator", "AuctionHouseFrame", "AuctionHouseFrameDisplayMode", "InCombatLockdown", "C_AddOns", "C_AuctionHouse", "C_Container", "C_Item",
     "CreateFrame", "GetBuildInfo", "date", "time", "geterrorhandler", "seterrorhandler",
     "BugGrabber", "EventRegistry",
-    "UIParent", "GameTooltip", "UISpecialFrames", "GetMoney", "UnitFactionGroup",
+    "UIParent", "GameTooltip", "UISpecialFrames", "GetMoney", "GetNumQuestChoices", "GetQuestItemInfo", "GetQuestItemLink",
     "UnitGUID", "UnitName", "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID",
     "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetTime",
 }
