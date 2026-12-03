@@ -267,7 +267,7 @@ local function buyView(content, kind)
                 or "", ago(dp.at)) or ""
             if d.kind == "relist" then
                 r.cells[7]:SetText(d.sold and string.format("~%g/day", d.sold) or (d.days .. "d data"))
-                r.tip = string.format("Relist target %s (a price reached often over %d days). Estimated %s sales/day on "
+                r.tip = string.format("Relist target %s (%d days of data). Estimated %s sales/day on "
                     .. "your faction's AH (as of %s); cancellations may be included.", money(d.sellAt),
                     d.days, d.sold and string.format("%g", d.sold) or "?",
                     ns.salesData and tostring(ns.salesData.at):sub(1, 10) or "?") .. depthTip
