@@ -50,6 +50,7 @@ function Handoff.SearchNames(names)
     for _, n in ipairs(names) do if type(n) ~= "string" or n == "" then return "manual" end end
     if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
     Handoff.posting = nil -- a new search replaces the sell item's listings
+    if ns.Depth then ns.Depth.Invalidate("new search") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
     local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, names)
     if not ok then
@@ -145,9 +146,8 @@ end
 -- Buy row clicked. Returns the message shown (for tests).
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
-    if row.kind == "merchant" then
-        return say("%s: buy it from %s for %s each, then list it on the AH.", name, row.where or "the merchant",
-            money(row.buy))
+    if row.kind == "merchant" or row.kind == "relist" then
+        return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
     end
     local res = Handoff.Search(row.itemID, name)
     if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
