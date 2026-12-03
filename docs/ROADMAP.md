@@ -52,7 +52,7 @@ C = client API, L = our ledger.
 | AH -> vendor | sure | A, C | [x] |
 | Craft -> vendor | sure | A, C | [v] |
 | Merchant -> vendor reagents for crafts | sure | A, C | [v] |
-| Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [ ] next, cheap |
+| Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [v] chat pick (check 27) |
 | Junk and bag value: vendor what no plan needs | sure | C | [v] Sell tab |
 | Repeatable turn-ins and quest money per minute | sure (money), time measured | F (`qrw`, `qwk`), C | [ ] |
 | AH -> AH relist | market | A, L | [v] |

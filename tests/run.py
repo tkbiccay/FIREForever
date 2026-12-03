@@ -3962,6 +3962,68 @@ def test_vendor_sale_ids_never_repeat_across_visits():
     assert len(ids) == 2 and len(set(ids)) == 2, ids               # same item, qty and second: both kept
 
 
+def _quest_pick(lua, D, rows):
+    return D.QuestPick(lua.eval("{" + ",".join("{" + r + "}" for r in rows) + "}"))
+
+
+def test_quest_pick_vendor_is_sure_and_ah_only_when_tradable_fresh_liquid_and_better():
+    lua, ns = new_client()
+    D = ns.Deals
+    r = _quest_pick(lua, D, ["count=1, vendor=100", "count=3, vendor=50", "count=1"])
+    assert (r.pick, r.sure, r.best, r.est) == (2, 150, None, None)          # count multiplies vendor value
+    liquid = "count=1, vendor=100, ah=1000, ageDays=1, liquid=true, bindType=%s"
+    r = _quest_pick(lua, D, ["count=1, vendor=300", liquid % "2"])
+    assert (r.pick, r.sure, r.best, r.est) == (1, 300, 2, 950)             # BoE, fresh, liquid: est. after cut
+    for bind in ("1", "4", "nil"):                                            # BoP, quest, unknown: vendor only
+        r = _quest_pick(lua, D, ["count=1, vendor=300", liquid % bind])
+        assert (r.pick, r.best) == (1, None), bind
+    for bad in ("count=1, vendor=100, ah=1000, ageDays=3, liquid=true, bindType=0",   # stale
+                "count=1, vendor=100, ah=1000, liquid=true, bindType=0",              # age unknown
+                "count=1, vendor=100, ah=1000, ageDays=0, liquid=false, bindType=0",  # thin market
+                "count=1, vendor=100, ah=310, ageDays=0, liquid=true, bindType=0"):   # 294 after cut < 300 sure
+        r = _quest_pick(lua, D, ["count=1, vendor=300", bad])
+        assert (r.pick, r.best) == (1, None), bad
+    r = _quest_pick(lua, D, ["count=1, ah=1000, ageDays=0, liquid=true, bindType=0", "count=1"])
+    assert (r.pick, r.sure, r.best, r.est) == (None, 0, 1, 950)            # no vendor price anywhere
+    assert _quest_pick(lua, D, ["count=1", "count=2, vendor=0"]) == (None, "no price")
+
+
+QUEST_CLIENT = """
+QCHOICES = { {id = 101, n = 1}, {id = 102, n = 2} }
+UNCACHED = {}
+function GetNumQuestChoices() return #QCHOICES end
+function GetQuestItemInfo(kind, i) return "x", nil, QCHOICES[i].n, 2, true, QCHOICES[i].id end
+function GetQuestItemLink(kind, i) return "|Hitem:" .. QCHOICES[i].id .. "::|h[I" .. QCHOICES[i].id .. "]|h" end
+C_Item = { GetItemInfo = function(id)
+  if UNCACHED[id] then return nil end
+  local vendor = id == 101 and 500 or 300
+  return "I" .. id, "[I" .. id .. "]", 2, nil, nil, nil, nil, 1, "INVTYPE_CHEST", nil, vendor, 4, 0, 1
+end, RequestLoadItemDataByID = function(id) end }
+"""
+
+
+def test_quest_reward_panel_prints_the_vendor_pick_and_waits_for_item_data():
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT)
+    g = lua.globals()
+    g.STUB.FireEvent("QUEST_COMPLETE")
+    assert any("take #2 |Hitem:102::|h[I102]|h, vendor 6s (sure)" in l for l in printed(lua)), printed(lua)   # 2 x 300 > 500
+    assert not any("AH" in l for l in printed(lua))                       # BoP: no AH estimate
+    lua.execute("UNCACHED[101] = true STUB.printed = {}")
+    g.STUB.FireEvent("QUEST_COMPLETE")
+    assert printed(lua) == [] and any("not cached yet" in l for l in log_lines(ns))
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 999, True)                # still not cached: still quiet
+    assert printed(lua) == []
+    lua.execute("UNCACHED[101] = nil")
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 101, True)
+    assert len(printed(lua)) == 1 and "take #2" in printed(lua)[0]
+    g.STUB.FireEvent("GET_ITEM_INFO_RECEIVED", 101, True)                # answered once only
+    assert len(printed(lua)) == 1
+    lua.execute("QCHOICES = { {id = 101, n = 1} } STUB.printed = {}")
+    g.STUB.FireEvent("QUEST_COMPLETE")                                    # one reward: nothing to choose
+    assert printed(lua) == []
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

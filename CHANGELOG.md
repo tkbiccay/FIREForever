@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Quest rewards: when a quest offers a choice, chat names the reward a vendor pays most for (sure) and, only when
+  better, a tradable reward worth more on the AH after the cut (estimate: fresh price, liquid market). Never picks
+  for you (check 27).
 - Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
   (check 26); Goonberg Data noted as an offline replay source.
 
