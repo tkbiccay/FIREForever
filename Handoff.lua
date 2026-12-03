@@ -35,17 +35,24 @@ end
 -- itself. Returns "ok", or why not: "closed" (AH not open), "combat", "manual" (no Auctionator search
 -- or item name not cached), "failed".
 function Handoff.Search(itemID, name)
+    if not ns.Prices.Item(itemID) then return Handoff.ahOpen and not inCombat() and "manual" or
+        (not Handoff.ahOpen and "closed" or "combat") end
+    return Handoff.SearchNames({ name })
+end
+
+-- The same for several items at once (a craft's reagents). Same answers as Search.
+function Handoff.SearchNames(names)
     if not Handoff.ahOpen then return "closed" end
     if inCombat() then return "combat" end
     local a = rawget(_G, "Auctionator")
     local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
-    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or not ns.Prices.Item(itemID) then
-        return "manual"
-    end
+    if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or #names == 0 then return "manual" end
+    for _, n in ipairs(names) do if type(n) ~= "string" or n == "" then return "manual" end end
     if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
     Handoff.posting = nil -- a new search replaces the sell item's listings
+    if ns.Depth then ns.Depth.Invalidate("new search") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
-    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, { name })
+    local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, names)
     if not ok then
         ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
         return "failed"

@@ -32,10 +32,11 @@ Each item ships as one small PR with tests, a verify.md check and a CHANGELOG en
 Open in stage 1:
 1. Independent review of #58 and #59; in-game checks 15-18, 20, 22-25 (16 first).
 2. Crafting in the ledger: reagents consumed and the output's cost basis, so craft profit is realised profit.
-3. [v] Merchant stock limits in reagent sourcing (0.22.1: last count seen caps the craft plan; check 25).
+3. [v] Executable crafting from AH supply, one shared supply (0.24.0); merchant quotes are leads. [ ] Merchant
+   packs and stock as funded supply once the merchant API is verified in game (check 25).
 4. Deposit cost in relist and craft -> AH estimates. Lead from the owner's own recordings: a 2-hour deposit is
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
-5. Neutral AH cut (15%, check 26): deals and estimates use the cut of the AH you post at.
+5. Neutral AH cut (check 26): verify fees and market scope before advising neutral-market trades.
 6. Measure the player's time: active minutes per cycle step from the session log, the denominator of gold per
    active minute.
 
@@ -51,7 +52,7 @@ C = client API, L = our ledger.
 |---|---|---|---|
 | AH -> vendor | sure | A, C | [x] |
 | Craft -> vendor | sure | A, C | [v] |
-| Merchant -> vendor reagents for crafts | sure | A, C | [v] |
+| Merchant -> vendor reagents for crafts | sure once merchant packs are verified | A, C | [v] leads only |
 | Quest reward choice: pick the reward worth most (vendor, or AH if liquid) | sure | C | [v] chat pick (check 27) |
 | Junk and bag value: vendor what no plan needs | sure | C | [v] Sell tab |
 | Repeatable turn-ins and quest money per minute | sure (money), time measured | F (`qrw`, `qwk`), C | [ ] |
@@ -75,9 +76,9 @@ gaps, bank and alt stock as capital (what to liquidate), and an auto-cancel-free
 
 ## Stage 3: learning and optimisation
 
+- [v] Own market feed from Blizzard's AH data, hourly, refreshed daily by pull request (tools/market.py, check 30).
 - Learn from the ledger: time to sell and hit rate per item tune the relist target and the risk discount.
 - Market depth from ForeverDB.net's daily Blizzard market data (sales per day per house) for the liquidity gate.
-- [v] Own market feed from Blizzard's AH data, hourly, refreshed daily by pull request (tools/market.py, check 30).
 - Offline modelling in tools/ (Python): replay Auctionator history and ForeverDB data, fit risk discounts and
   per-zone farm values, ship the results as a small data file. The game only looks up numbers.
 - Capital allocation across all sources by expected gold per active minute under a risk budget.

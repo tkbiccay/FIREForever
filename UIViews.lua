@@ -92,10 +92,19 @@ views.Overview = function(content)
         local buy = ns.Flips.BuyRows(gold)
         cards.buy.title:SetText("BUY NOW  >")
         cards.buy.value:SetText(#buy == 0 and "Nothing yet" or (#buy .. " opportunities"))
-        local _, plan = ns.Depth.Plan(buy, gold)
+        local alloc, plan = ns.Depth.Plan(buy, gold)
+        -- Units of direct deals and crafts are counted apart: crafts are bought from Professions.
+        plan.crafts, plan.craftCost, plan.craftProfit = 0, 0, 0
+        for key, a in pairs(alloc) do
+            if key:match("^craft:") then
+                plan.crafts, plan.qty = plan.crafts + a.qty, plan.qty - a.qty
+                plan.craftCost, plan.craftProfit = plan.craftCost + a.cost, plan.craftProfit + a.profit
+            end
+        end
         cards.buy.sub:SetText(#buy == 0 and "Search the AH or open a merchant: deals appear here."
-            or plan.qty > 0 and string.format("Plan: %d units for %s, +%s est. (live listings).", plan.qty,
-                money(plan.cost), money(plan.profit))
+            or (plan.qty > 0 or plan.crafts > 0) and string.format("Plan: %d units (Buy) for %s, +%s; %d crafts "
+                .. "(Professions) for %s, +%s. Live listings.", plan.qty, money(plan.cost - plan.craftCost),
+                money(plan.profit - plan.craftProfit), plan.crafts, money(plan.craftCost), money(plan.craftProfit))
             or string.format("Best +%s per item: %s. Click it in Buy for live depth.", money(buy[1].profit),
                 ns.Prices.Item(buy[1].itemID) or ("item " .. buy[1].itemID)))
 
@@ -274,14 +283,26 @@ end
 views.Buy = function(content) return buyView(content) end
 views.Vendor = function(content) return buyView(content, "vendor") end
 
--- Professions: remembered recipes with the reagents bought at the cheaper of AH and merchant. Vendor column:
--- guaranteed exit (P0). AH column: market risk (P1), shown, never funded. Plan: crafts funded by the shared
--- allocation once the reagents' live listings are read (click a row with the AH open).
+-- Professions: remembered recipes, priced at the cheaper of AH and merchant (merchant prices are leads). Vendor
+-- column: the vendor exit (P0) at those prices, an estimate until planned. AH column: market risk (P1), shown,
+-- never funded. Plan: crafts funded by the shared allocation from live AH listings (click with the AH open).
+local SOURCE = { AH = "AH", ["merchant?"] = "merchant price est., visit to confirm" }
+
+local function reagentSource(g)
+    local q = g.quote
+    if g.source == "merchant" and q then
+        return string.format("merchant%s: %s for a pack of %d%s, seen %d days ago; visit to confirm",
+            q.where and (" " .. q.where) or "", money(q.price), q.pack, q.units and (", " .. q.units .. " in stock")
+            or "", math.floor(q.age / 86400))
+    end
+    return SOURCE[g.source] or g.source
+end
+
 views.Professions = function(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Recipes you know, reagents at the cheaper of AH and merchant. Vendor = sure exit; AH = estimate, may "
-        .. "not sell. Click (AH open): Auctionator searches the AH reagents and FIREForever plans how many to craft.")
+    note(v, "Recipes you know, reagents at the cheaper of AH and merchant (merchant: a lead). Vendor = sure exit; AH = "
+        .. "estimate. Click (AH open): the reagents are searched and the live listings plan how many to craft.")
     local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
@@ -309,16 +330,19 @@ views.Professions = function(content)
         tbl:SetData(rows, function(r, c)
             itemCell(r, c.outputID)
             r.cells[2]:SetText(money(c.cost))
-            if c.vendor then
-                r.cells[3]:SetText(signed(c.vendor.profit))
-                color(r.cells[3], c.vendor.profit > 0 and C.good or C.bad)
+            local a = alloc["craft:" .. c.recipeID]
+            if a then -- executable: the plan's own margin per craft at live listings
+                r.cells[3]:SetText(signed(math.floor(a.profit / a.qty)))
+                color(r.cells[3], C.good)
+            elseif c.vendor then -- indicative: at cached prices, until the reagents' listings are read
+                r.cells[3]:SetText(signed(c.vendor.profit) .. " est.")
+                color(r.cells[3], c.vendor.profit > 0 and C.warn or C.bad)
             else
                 r.cells[3]:SetText("-")
                 color(r.cells[3], C.dim)
             end
             r.cells[4]:SetText(c.ah and signed(c.ah.profit) or "-")
             color(r.cells[4], c.ah and (c.ah.profit > 0 and C.warn or C.bad) or C.dim)
-            local a = alloc["craft:" .. c.recipeID]
             r.cells[5]:SetText(a and string.format("%d = +%s", a.qty, ns.Money.Short(a.profit)) or "click")
             color(r.cells[5], a and C.good or C.dim)
             r.cells[6]:SetText(c.profession or "")
@@ -326,14 +350,24 @@ views.Professions = function(content)
             for _, g in ipairs(c.reagents) do
                 local ce = c.vendor and c.vendor.ceilings[g.itemID]
                 lines[#lines + 1] = string.format("%dx %s at %s (%s)%s", g.qty, ns.Prices.Item(g.itemID) or
-                    ("item " .. g.itemID), money(g.price), g.source, ce and ce.buyBelow > 0 and string.format(
-                    ", buy below %s (break-even %s)", money(ce.buyBelow), money(ce.breakEven)) or "")
+                    ("item " .. g.itemID), money(g.price), reagentSource(g), ce and ce.buyBelow > 0
+                    and string.format(", buy below %s (break-even %s)", money(ce.buyBelow), money(ce.breakEven))
+                    or "")
             end
-            r.tip = string.format("Makes %d. Vendor: %s. AH: %s. Reagents: %s. Buy-below prices assume the other "
-                .. "reagents at the price shown.", c.qty,
-                c.vendor and (money(c.vendor.revenue) .. " guaranteed") or c.vendorWhy,
+            local buys = {}
+            for id, b in pairs(a and a.buys or {}) do
+                buys[#buys + 1] = string.format("%d x %s for %s", b.units, ns.Prices.Item(id) or ("item " .. id),
+                    money(b.cost))
+            end
+            table.sort(buys)
+            local recent = c.rememberedAt and (time() - c.rememberedAt) <= ns.Crafts.RECIPE_DAYS * 86400
+            r.tip = string.format("%sMakes %d. Vendor: %s. AH: %s. Reagents: %s. Buy-below prices assume the other "
+                .. "reagents at the price shown.%s", a and string.format("Plan: %d crafts, spend %s for +%s. Buy on "
+                .. "the AH, cheapest first: %s. ", a.qty, money(a.cost), money(a.profit), table.concat(buys, ", "))
+                or "", c.qty, c.vendor and (money(c.vendor.revenue) .. " for the output, guaranteed") or c.vendorWhy,
                 c.ah and string.format("about %s each after the cut, deposit not included (estimate)",
-                    money(c.ah.unit)) or (c.ahWhy or "no estimate"), table.concat(lines, "; "))
+                    money(c.ah.unit)) or (c.ahWhy or "no estimate"), table.concat(lines, "; "),
+                recent and "" or " Recipe list not read this week: open the profession window to plan it.")
         end, "No profitable crafts known yet. Open each profession window once; recipes are remembered.")
     end
     return v

@@ -15,11 +15,11 @@ ns.Cycle = Cycle
 Cycle.SCAN_STALE = 30 * 60 -- a scan older than this is redone before buying
 
 -- s: { now, lastScan, scanning, scanPages, stopped, ahOpen, newMail, reposts, deals,
---      plan = { qty, cost, profit }, post = { n, total }, vendor = { n, total }, listed }
+--      plan = { qty, crafts, cost, profit }, post = { n, total }, vendor = { n, total }, listed }
 -- (missing numbers count as 0). lastScan: when the last COMPLETE scan finished. stopped: why the latest
 -- scan stopped early, if it is newer than the last complete one.
 -- Returns { step, view, title, detail } where step is one of "scanning", "repost", "collect", "scan",
--- "buy", "depth", "post", "vendor", "done", and view the tab that does it (nil: nothing to open).
+-- "buy", "craft", "depth", "post", "vendor", "done", and view the tab that does it (nil: nothing to open).
 function Cycle.Next(s)
     s = s or {}
     local plan, post, vendor = s.plan or {}, s.post or {}, s.vendor or {}
@@ -47,8 +47,16 @@ function Cycle.Next(s)
     end
     if (plan.qty or 0) > 0 then
         return { step = "buy", view = "Buy", title = string.format("Buy %d items", plan.qty),
-            detail = string.format("Spend %s for +%s est. profit. Follow the Buy tab plan.",
-                ns.Money.Format(plan.cost), ns.Money.Format(plan.profit)) }
+            detail = string.format("Spend %s for +%s est. profit. Follow the Buy tab plan.%s",
+                ns.Money.Format(plan.cost - (plan.craftCost or 0)),
+                ns.Money.Format(plan.profit - (plan.craftProfit or 0)),
+                (plan.crafts or 0) > 0 and string.format(" Then %d crafts in Professions.", plan.crafts) or "") }
+    end
+    if (plan.crafts or 0) > 0 then
+        local cost, profit = plan.craftCost or plan.cost, plan.craftProfit or plan.profit
+        return { step = "craft", view = "Professions", title = string.format("Buy reagents for %d crafts", plan.crafts),
+            detail = string.format("Spend %s for +%s. Follow the Professions plan, craft, then vendor.",
+                ns.Money.Format(cost), ns.Money.Format(profit)) }
     end
     if (s.deals or 0) > 0 then
         return { step = "depth", view = "Buy", title = string.format("Check %d deals", s.deals),

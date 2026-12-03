@@ -14,6 +14,35 @@
 - Docs: Goonberg Terminal reviewed (GPL-2.0 only: ideas and facts, no code); neutral AH 15% cut to verify
   (check 26); Goonberg Data noted as an offline replay source.
 
+## 0.24.0 - 2026-12-03
+
+- Shared allocation safety: incomplete commodity reads are advice only; all funded direct deals draw from the same latest snapshot. Price-tier changes, new searches and AH closure invalidate stale recommendations. Merchant quotes remain unfunded.
+
+Professions fixes from the independent reviews of #59 and #63. Executable vendor-backed crafting from AH supply.
+- One allocator, one supply: each item's latest fresh, complete listings form one book that its direct deals
+  (vendor and relist) and every craft using it draw from, so no unit is counted twice. Deterministic greedy:
+  vendor-backed first, then return per copper; a step is taken only if gold and supply cover all of it (never
+  a partial craft). Crafts are taken in batches of equal marginal cost; steps are cached per plan and recomputed
+  only when a book they use changes (a 150-item, 60-craft market plans in about 0.3 s in the test harness).
+- A craft is funded only when every reagent has fresh, complete AH listings and the recipe list was read within
+  7 days. Merchant prices are leads, never funded: quotes recorded on your visits (pack price and size, stock,
+  merchant, age; refreshed on every merchant update; unknown or impossible fields make no quote; stale or future
+  quotes are ignored) and Auctionator's cached merchant price ("merchant price est., visit to confirm").
+- One canonical snapshot per item from every listing read. Incomplete commodity reads are advice only.
+  Known single-item listings share one book; they never feed crafts. Own-only rows are not supply. Any changed
+  price tier, quantity, own-auction knowledge or unreadable row replaces the old observation. Purchase, AH
+  closure and new searches clear plans.
+- Professions: the Vendor column shows the plan's margin when planned, otherwise the cached estimate marked
+  "est."; the tooltip shows the plan's AH purchases per reagent, total spend and profit, and merchant leads with
+  pack, stock, merchant and age. Overview shows units (Buy) and crafts (Professions) with their own totals and
+  routes a craft-only plan to Professions.
+- Reagent search uses the Buy click's guarded search and covers every candidate reagent, merchant ones too.
+- Recipes: a recipe list read with any failure is not stored; schematics are read again on recipe and skill
+  changes; holes or malformed entries in the reagent lists fail closed; a missing reagent type counts as basic
+  (as KorwinEconomy reads Forever); unlearned professions are forgotten only when every profession reads cleanly.
+- AH estimate: the cut on the whole sale of the craft's output; none for gear, bind on pickup, unknown binding
+  or uncached output. Still an estimate, deposit excluded, never funded.
+
 ## 0.23.0 - 2026-12-02
 
 Ledger fixes from the independent review of #58 (it was merged with changes required). Saved data migrates
