@@ -354,13 +354,13 @@ views.Professions = function(content)
         local text = planText(alloc, tot)
         plan:SetText(text or "Plan: click a craft with the AH open to check its reagent prices.")
         color(plan, text and C.good or C.dim)
-        local rows = ns.Crafts.Rows()
+        local rows = ns.Crafts.DisplayRows()
         foot:SetText("Open each profession window once so its recipes are remembered. Crafting profit is not in the "
             .. "Profit tab yet.")
         tbl:SetData(rows, function(r, c)
             itemCell(r, c.outputID)
             r.cells[2]:SetText(money(c.cost))
-            local a = alloc["craft:" .. c.recipeID]
+            local a = not c.catalogOnly and alloc["craft:" .. c.recipeID]
             -- Only an outcome that clears the minimum is shown: no losses, no reasons, no dashes.
             local sure = c.vendor and c.vendor.profit >= ns.Flips.MinFor("vendor")
             local est = c.ah and c.ah.profit >= ns.Flips.MinFor("relist")
@@ -378,7 +378,8 @@ views.Professions = function(content)
             r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit))
                 or (c.crafter or not c.live) and "Estimate only" or "click to check")
             color(r.cells[5], a and C.good or C.dim)
-            r.cells[6]:SetText((c.profession or "") .. (c.crafter and " (" .. c.crafter .. ")" or ""))
+            r.cells[6]:SetText(c.catalogOnly and (tostring(c.crafter) .. " " .. c.rank .. "/" .. c.skill)
+                or ((c.profession or "") .. (c.crafter and " (" .. c.crafter .. ")" or "")))
             local lines = {}
             for _, g in ipairs(c.reagents) do
                 local ce = c.vendor and c.vendor.ceilings[g.itemID]
@@ -401,7 +402,8 @@ views.Professions = function(content)
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
                     .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
                 (recent and "" or " Recipes not read this week: open the profession window to plan it.")
-                .. (c.crafter and " Alt recipe: verify on its crafter; no purchase or transfer advised." or ""))
+                .. (c.catalogOnly and (" Catalogue only; source: " .. c.learn .. "; verify before buying.")
+                    or c.crafter and " Alt recipe: verify on its crafter; no purchase or transfer advised." or ""))
         end, "No profitable crafts yet. Open each profession window once so FIREForever learns your recipes.")
     end
     return v

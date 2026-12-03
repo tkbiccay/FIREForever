@@ -4540,5 +4540,26 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     ns.HandleSlash("list")
     assert "No current shopping plan" in printed(lua)[-1]
 
+
+def test_catalogue_discovery_is_separate_from_funded_crafts():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + "Auctionator.State = {CurrentRealm='PvE Horde'}; "
+                "GetProfessions = function() return 1 end; "
+                "GetProfessionInfo = function() return 'Cooking',0,150,300,0,0,185 end")
+    g = lua.globals()
+    ns.recipeCatalog = lua.eval('{[185]=";99,100,2,100,t,501:1"}')
+    ns.Crafts.ReadCharacter()
+    assert len(list(ns.Crafts.DisplayRows().values())) == 0
+    worker = [w for w in g.STUB.frames.values() if w.scripts["OnUpdate"] is not None][-1]
+    for _ in range(5):
+        if worker.scripts["OnUpdate"] is None:
+            break
+        worker.scripts["OnUpdate"](worker, 0.016)
+    rows = list(ns.Crafts.DisplayRows().values())
+    assert len(rows) == 1 and rows[0].catalogOnly and rows[0].recipeID == 99
+    assert not craft_keys(ns)
+    ns.Crafts.Search(rows[0])
+    assert "Catalogue estimate" in printed(lua)[-1]
+
 if __name__ == "__main__":
     sys.exit(main())

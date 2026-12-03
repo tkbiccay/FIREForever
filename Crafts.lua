@@ -191,8 +191,9 @@ end
 -- One recipe priced: { recipeID, name, outputID, qty, reagents = { { itemID, qty, price, source, merchant } },
 -- cost, vendor = Deals.Craft result or nil, vendorWhy, ah = { unit, profit, liquid } or nil, ahWhy } or nil and
 -- a reason. today: for the AH target.
-function Crafts.Analyze(id, today, owner)
-    local rec, why = Crafts.Recipe(id, owner)
+function Crafts.Analyze(id, today, owner, catalogRecipe)
+    local rec, why = catalogRecipe
+    if not rec then rec, why = Crafts.Recipe(id, owner) end
     if not rec then return nil, why end
     local byID, reagents, candidates = {}, {}, {}
     for _, slot in ipairs(rec.slots) do
@@ -212,7 +213,8 @@ function Crafts.Analyze(id, today, owner)
             reagents[#reagents + 1] = r
         end
     end
-    local out = { recipeID = id, name = rec.name, outputID = rec.outputID, qty = rec.qty, reagents = reagents,
+    local out = { recipeID = id, name = rec.name or ns.Prices.Item(rec.outputID),
+        outputID = rec.outputID, qty = rec.qty, reagents = reagents,
         candidates = candidates, live = rec.live }
     local sell = ns.Prices.Vendor(rec.outputID)
     if sell then
@@ -320,6 +322,136 @@ function Crafts.Rows()
     return rows, skipped
 end
 
+-- Catalogue discovery is display-only: never feed catalogue recipes into the funded allocator.
+local CATALOG_LINES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting",
+    [202] = "Engineering", [165] = "Leatherworking", [197] = "Tailoring", [182] = "Herbalism",
+    [186] = "Mining", [393] = "Skinning", [185] = "Cooking", [356] = "Fishing" }
+
+function Crafts.ReadCharacter()
+    local key, market = charKey(), scope()
+    local list, info = rawget(_G, "GetProfessions"), rawget(_G, "GetProfessionInfo")
+    if not (key and ns.db and type(list) == "function" and type(info) == "function") then return end
+    local ok, a, b, c, d, e, f = pcall(list)
+    if not ok then return end
+    local profs = {}
+    for _, idx in pairs({ a, b, c, d, e, f }) do
+        local okI, _, _, rank, _, _, _, line = pcall(info, idx)
+        if not okI or not whole(line) or not whole(rank) then return end
+        profs[line] = rank
+    end
+    ns.db.craftersV2 = type(ns.db.craftersV2) == "table" and ns.db.craftersV2 or {}
+    ns.db.craftersV2[key] = { who = type(UnitName) == "function" and UnitName("player") or "You",
+        profs = profs, scope = market, at = time and time() or 0 }
+    Crafts.dirty = true
+end
+
+local function catalogSkills(now)
+    local key, market, profs = charKey(), scope(), {}
+    local all = ns.db and ns.db.craftersV2
+    for owner, ch in pairs(type(all) == "table" and all or {}) do
+        local at = type(ch) == "table" and tonumber(ch.at)
+        if at and at > 0 and at <= now and now - at <= Crafts.RECIPE_DAYS * 86400
+            and (owner == key or (market and ch.scope == market)) and type(ch.profs) == "table" then
+            for line, rank in pairs(ch.profs) do
+                if CATALOG_LINES[line] and whole(rank) then
+                    local p = profs[line]
+                    if not p or rank > p.rank then
+                        profs[line] = { rank = rank, who = owner == key and "You" or ch.who or "Alt" }
+                    end
+                end
+            end
+        end
+    end
+    return profs
+end
+
+-- Each frame examines at most a small batch, with a time budget when the client provides a clock.
+-- The known-recipe plan remains independent; no aged catalogue snapshot is ever used to fund a purchase.
+local catalogRows, catalogKnown, catalogJob, catalogFrame = {}, nil, nil, nil
+local function buildCatalog(known, now, profs)
+    local rows, seen = {}, {}
+    for _, r in ipairs(known) do seen[r.recipeID] = true end
+    local today = ns.Flips.Today()
+    for line, data in pairs(type(ns.recipeCatalog) == "table" and ns.recipeCatalog or {}) do
+        local p = profs[line]
+        if p and type(data) == "string" then
+            for entry in string.gmatch(data, "[^;]+") do
+                local id, out, qty, skill, learn, regs =
+                    entry:match("^(%d+),(%d+),(%d+),(%d+),([%w?]+),([%d:|]+)$")
+                id, out, qty, skill = whole(id), whole(out), whole(qty), whole(skill)
+                if id and out and qty and skill and not seen[id] then
+                    local slots, valid = {}, true
+                    for pair in regs:gmatch("[^|]+") do
+                        local item, n = pair:match("^(%d+):(%d+)$")
+                        item, n = whole(item), whole(n)
+                        if not item or not n then valid = false; break end
+                        slots[#slots + 1] = { ids = { item }, qty = n }
+                    end
+                    if valid and #slots > 0 then
+                        local r = Crafts.Analyze(id, today, nil, { outputID = out, qty = qty, slots = slots })
+                        if r and ((r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor"))
+                            or (r.ah and r.ah.profit >= ns.Flips.MinFor("relist"))) then
+                            r.catalogOnly, r.profession = true, CATALOG_LINES[line]
+                            r.crafter = p.who
+                            r.learn = learn == "t" and "trainer" or learn == "a" and "automatic"
+                                or learn:match("^i%d+$") and ("recipe item " .. learn:sub(2)) or "unknown source"
+                            r.skill, r.rank = skill, p.rank
+                            rows[#rows + 1] = r
+                            seen[id] = true
+                        end
+                    end
+                end
+                coroutine.yield()
+            end
+        end
+    end
+    table.sort(rows, function(a, b)
+        local ap = a.vendor and a.vendor.profit or a.ah.profit
+        local bp = b.vendor and b.vendor.profit or b.ah.profit
+        return ap == bp and a.recipeID < b.recipeID or ap > bp
+    end)
+    return rows, now
+end
+
+function Crafts.DisplayRows()
+    local known = Crafts.Rows()
+    if known ~= catalogKnown then
+        catalogRows, catalogKnown, catalogJob = {}, known, nil
+        local now, owner, market = time and time() or 0, charKey(), scope()
+        local profs = catalogSkills(now)
+        if next(profs) and type(CreateFrame) == "function" then
+            catalogJob = coroutine.create(function() return buildCatalog(known, now, profs) end)
+            catalogFrame = catalogFrame or CreateFrame("Frame")
+            catalogFrame:SetScript("OnUpdate", function()
+                if not catalogJob or Crafts.dirty or cache ~= known or charKey() ~= owner
+                    or scope() ~= market or time() < now or time() - now >= 60 then
+                    catalogJob = nil
+                else
+                    local clock = rawget(_G, "debugprofilestop")
+                    local start = type(clock) == "function" and clock()
+                    for _ = 1, 20 do
+                        local ok, result = coroutine.resume(catalogJob)
+                        if not ok then
+                            ns.Log("catalogue: %s", tostring(result)); catalogJob = nil; break
+                        end
+                        if coroutine.status(catalogJob) == "dead" then
+                            catalogRows, catalogJob = result, nil
+                            ns.Changed("buy")
+                            break
+                        end
+                        if start and clock() - start >= 4 then break end
+                    end
+                end
+                if not catalogJob then catalogFrame:SetScript("OnUpdate", nil) end
+            end)
+        end
+    end
+    local rows = {}
+    for _, r in ipairs(known) do rows[#rows + 1] = r end
+    for _, r in ipairs(catalogRows) do rows[#rows + 1] = r end
+    return rows
+end
+
 -- Every item a remembered recipe could use (all candidates of every slot): their listings are kept when read.
 function Crafts.IsReagent(itemID)
     for _, r in ipairs(cache or {}) do
@@ -420,6 +552,9 @@ end
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
     Crafts.ClearShopping("new craft selected")
+    if r.catalogOnly then
+        return ns.Print("Catalogue estimate: check " .. tostring(r.learn) .. " on the crafter before buying.")
+    end
     if r.crafter or r.owner ~= charKey() or not r.live then
         return ns.Print("Recipe estimate only: verify on its crafter before buying reagents.")
     end
@@ -476,8 +611,9 @@ ns.RegisterEvent("NEW_RECIPE_LEARNED", function()
     Crafts.Forget()
     Crafts.Remember()
 end)
-ns.RegisterEvent("PLAYER_LOGIN", function() Crafts.Prune() end)
+ns.RegisterEvent("PLAYER_LOGIN", function() Crafts.Prune(); Crafts.ReadCharacter() end)
 ns.RegisterEvent("SKILL_LINES_CHANGED", function()
     Crafts.Forget()
     Crafts.Prune()
+    Crafts.ReadCharacter()
 end)

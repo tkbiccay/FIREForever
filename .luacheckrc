@@ -2,7 +2,7 @@
 -- A new client global must be added here on purpose, so typos fail CI.
 std = "lua51"
 max_line_length = 120
-exclude_files = { "tests/", "SalesData.lua" }
+exclude_files = { "tests/", "SalesData.lua", "RecipeData.lua" }
 
 globals = {
     "FIREForever", "FIREForeverDB", "SlashCmdList", "SLASH_FIREFOREVER1",
