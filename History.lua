@@ -270,13 +270,14 @@ function History.MarketRows(db, today)
     return rows
 end
 
--- FIRE goal progress: total and goal in copper, change = account gold change over `days` days (may be nil).
--- Returns percent (0-100, whole), copper left, and days to go at the recent pace (nil when not growing).
+-- Recorded account gold goal; historical pace is a scenario, not a forecast.
 function History.Goal(total, goal, change, days)
-    if type(goal) ~= "number" or goal <= 0 or type(total) ~= "number" then return nil end
+    local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+    if not finite(total) or total < 0 or not finite(goal) or goal <= 0 then return nil end
     local left = math.max(0, goal - total)
-    local pct = math.min(100, math.floor(total * 100 / goal))
+    local pct = math.floor(math.min(1, total / goal) * 100)
     if left == 0 then return pct, 0, 0 end
-    local perDay = type(change) == "number" and type(days) == "number" and days > 0 and change / days or 0
-    return pct, left, perDay > 0 and math.ceil(left / perDay) or nil
+    local perDay = finite(change) and finite(days) and days > 0 and change / days or 0
+    local eta = perDay > 0 and math.ceil(left / perDay) or nil
+    return pct, left, finite(eta) and eta or nil
 end

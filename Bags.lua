@@ -124,13 +124,9 @@ function Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
     local advice, why = ns.Deals.SellAdvice(e.count, ah, age, vendor, e.bound, staleDays, median, recentLow)
     if guard == "review" then
         advice = { where = "review", why = guardWhy, unit = advice and advice.unit, total = 0, stale = false }
-    elseif not advice or advice.where ~= "hold" then
-        -- Enchanters: disenchant when the likely materials beat the best sure sale by the deal margin.
-        local skill = ns.Disenchant and ns.Disenchant.skill
-        local de = skill and ns.Disenchant.For(e.itemID, skill)
-        local best = advice and (advice.where == "ah" and ns.Deals.Net(advice.unit) or advice.unit) or 0
-        if de and de * (100 - ns.Deals.DISCOUNT) > best * 100 then
-            advice = { where = "disenchant", unit = de, total = de * e.count, stale = false }
+        -- Gear remains Check, never a destructive recommendation. Optional model value is information only.
+        if guardWhy == "equipment: check it is not an upgrade" and e.boundKnown == true and ns.Disenchant then
+            advice.deEstimate = ns.Disenchant.For(e.itemID, ns.Disenchant.skill)
         end
     end
     if advice then
