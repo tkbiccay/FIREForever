@@ -138,24 +138,15 @@ function Disenchant.For(itemID, skill)
     return Disenchant.Value(results, Disenchant.MaterialValue)
 end
 
--- The best Enchanting skill on the account, so an AH or bank alt sees what its enchanter can disenchant. Each
--- character's skill is saved when read (login, skill change); Disenchant.who names the enchanter.
+-- The best Enchanting skill on the account (Crafts.ReadCharacter saves every character's professions), so an AH
+-- or bank alt sees what its enchanter can disenchant; Disenchant.who names the enchanter.
 Disenchant.skill, Disenchant.who = nil, nil
 local function readSkill()
-    local db = ns.db
-    if not db then return end
-    local okG, key = pcall(UnitGUID, "player")
-    if okG and type(key) == "string" then
-        db.skills = type(db.skills) == "table" and db.skills or {}
-        local rank = Disenchant.Skill()
-        db.skills[key] = rank and { enchanting = rank, who = type(UnitName) == "function" and UnitName("player")
-            or nil } or nil
-    end
     Disenchant.skill, Disenchant.who = nil, nil
-    for _, s in pairs(type(db.skills) == "table" and db.skills or {}) do
-        local r = type(s) == "table" and tonumber(s.enchanting)
+    for _, ch in pairs(ns.db and type(ns.db.chars) == "table" and ns.db.chars or {}) do
+        local r = type(ch) == "table" and type(ch.profs) == "table" and tonumber(ch.profs[Disenchant.ENCHANTING])
         if r and (not Disenchant.skill or r > Disenchant.skill) then
-            Disenchant.skill, Disenchant.who = r, type(s.who) == "string" and s.who or nil
+            Disenchant.skill, Disenchant.who = r, type(ch.who) == "string" and ch.who or nil
         end
     end
 end

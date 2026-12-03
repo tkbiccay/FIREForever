@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Every recipe, and who makes it: Crafting now covers the whole recipe list of every profession someone on your
+  account has (`RecipeData.lua`, ForeverDB.net data), not only recipes already opened. A Who column names the
+  character to log into: green "You" or their name (knows it), amber "learn: Name" (has the skill; trainer or
+  recipe item named in the tooltip), grey "Name 150/225" (skill too low). Only known recipes are planned and
+  get a shopping list. Each character's professions are saved at login. Crafting rows older than a minute are
+  rebuilt in the background (4 ms per frame), so the window never stalls on the full list (check 35).
 - Shopping list: click a craft in Crafting with the AH open; once its reagents' listings load, chat lists what to
   buy ("15 x Mageweave Cloth, pay at most 45s each (6g 75s)"), the total and who crafts it, and Auctionator's
   shopping list "FIREForever" is filled with the exact names and quantities when its API allows (check 34).

@@ -341,7 +341,7 @@ views.Professions = function(content)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
     local tbl = UI.Table(v, { { "Craft", 150 }, { "Reagents", 62, "RIGHT" }, { "Vendor", 66, "RIGHT" },
-        { "AH", 66, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Profession", 76, "RIGHT" } })
+        { "AH", 66, "RIGHT" }, { "Plan", 86, "RIGHT" }, { "Who", 86, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(r) ns.Crafts.Search(r) end
@@ -376,9 +376,15 @@ views.Professions = function(content)
             end
             r.cells[4]:SetText(est and ("~" .. signed(c.ah.profit)) or "")
             color(r.cells[4], C.warn)
-            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit)) or "click to check")
+            r.cells[5]:SetText(a and string.format("%d for +%s", a.qty, ns.Money.Short(a.profit))
+                or c.known and "click to check" or "learn first")
             color(r.cells[5], a and C.good or C.dim)
-            r.cells[6]:SetText((c.profession or "") .. (c.crafter and (" (" .. c.crafter .. ")") or ""))
+            -- Who: the character to log into. Known (green, "You" here), can learn (amber), skill too low (grey).
+            local me = type(UnitName) == "function" and UnitName("player")
+            local names = c.whoNames == me and "You" or c.whoNames
+            r.cells[6]:SetText(c.who == "knows" and (c.known and not c.crafter and "You" or names or "")
+                or c.who == "learn" and ("learn: " .. names) or c.who == "skill" and names or "")
+            color(r.cells[6], c.who == "knows" and C.good or c.who == "learn" and C.warn or C.dim)
             local lines = {}
             for _, g in ipairs(c.reagents) do
                 local ce = c.vendor and c.vendor.ceilings[g.itemID]
@@ -401,7 +407,10 @@ views.Professions = function(content)
                 est and string.format(" On the AH: about %s each after the 5%% cut, before the deposit (likely, not "
                     .. "sure).", money(c.ah.unit)) or "", table.concat(lines, "; "),
                 (recent and "" or " Recipes not read this week: open the profession window to plan it.")
-                .. (c.crafter and (" Crafted by " .. c.crafter .. ": buy here, mail the reagents to them.") or ""))
+                .. (c.crafter and (" Crafted by " .. c.crafter .. ": buy here, mail the reagents to them.") or "")
+                .. (c.who == "learn" and string.format(" Nobody knows it yet: %s can learn it %s (%s).", c.whoNames,
+                    c.whoHow or "", c.profession or "") or c.who == "skill" and string.format(" Nobody knows it "
+                    .. "yet; %s skill too low (%s).", c.whoNames, c.profession or "") or ""))
         end, "No profitable crafts yet. Open each profession window once so FIREForever learns your recipes.")
     end
     return v

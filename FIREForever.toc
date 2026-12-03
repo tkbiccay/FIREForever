@@ -26,6 +26,7 @@ Bags.lua
 Handoff.lua
 Depth.lua
 AtrDB.lua
+RecipeData.lua
 Crafts.lua
 Disenchant.lua
 Owned.lua

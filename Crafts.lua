@@ -75,7 +75,16 @@ end
 -- pack price spread over the pack, a lead) or "merchant?" (Auctionator's cached merchant price, a lead). Only AH
 -- listings fund crafts (Crafts.Plans); merchant prices show what a visit could save.
 -- Returns price, source, quote { price, pack, units, age, where } or nil.
+local priceMemo -- itemID -> { price, source, quote } during one Rows() pass (recipes share reagents)
 function Crafts.ReagentPrice(itemID)
+    local m = priceMemo and priceMemo[itemID]
+    if m then return m[1], m[2], m[3] end
+    local p, src, q = Crafts.ReagentPriceUncached(itemID)
+    if priceMemo then priceMemo[itemID] = { p, src, q } end
+    return p, src, q
+end
+
+function Crafts.ReagentPriceUncached(itemID)
     local ah = ns.Prices.Auction(itemID)
     local age = ah and ns.Prices.AuctionAge(itemID)
     if ah and not (age and age <= ns.Setting("staleDays")) then ah = nil end
@@ -117,6 +126,72 @@ local function dense(t)
     return n == #t
 end
 
+-- Every recipe of the game (RecipeData.lua, ForeverDB.net data): recipeID -> { line, outputID, qty, skill, learn,
+-- slots }, parsed once. Used for recipes no character has opened yet; a read schematic always wins.
+Crafts.LINES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting", [202] = "Engineering",
+    [165] = "Leatherworking", [197] = "Tailoring", [182] = "Herbalism", [186] = "Mining", [393] = "Skinning",
+    [185] = "Cooking", [356] = "Fishing" }
+function Crafts.Catalog()
+    if Crafts.catalog then return Crafts.catalog end
+    local catalog = {}
+    Crafts.catalog = catalog
+    for line, text in pairs(type(ns.recipeCatalog) == "table" and ns.recipeCatalog or {}) do
+        for rid, out, qty, skill, learn, regs in string.gmatch(type(text) == "string" and text or "",
+            ";(%d+),(%d+),(%d+),(%d+),([%w]+),([%d:|]+)") do
+            local slots = {}
+            for item, n in string.gmatch(regs, "(%d+):(%d+)") do
+                slots[#slots + 1] = { ids = { tonumber(item) }, qty = tonumber(n) }
+            end
+            catalog[tonumber(rid)] = { line = line, outputID = tonumber(out), qty = tonumber(qty),
+                skill = tonumber(skill), learn = learn, slots = slots }
+        end
+    end
+    return catalog
+end
+
+-- Each character's professions, saved at login and when skills change: db.chars[GUID] = { who, profs =
+-- { [skill line] = rank } }. Lets any character see who has the profession a recipe needs.
+function Crafts.ReadCharacter()
+    local key = charKey()
+    local list, info = rawget(_G, "GetProfessions"), rawget(_G, "GetProfessionInfo")
+    if not (key and ns.db and type(list) == "function" and type(info) == "function") then return end
+    local ok, a, b, c, d, e, f = pcall(list)
+    if not ok then return end
+    local profs = {}
+    for _, idx in pairs({ a, b, c, d, e, f }) do
+        local okI, _, _, rank, _, _, _, line = pcall(info, idx)
+        if not okI or type(line) ~= "number" or type(rank) ~= "number" then return end -- partial: keep the old
+        profs[line] = rank
+    end
+    ns.db.chars = type(ns.db.chars) == "table" and ns.db.chars or {}
+    ns.db.chars[key] = { who = type(UnitName) == "function" and UnitName("player") or nil, profs = profs }
+    Crafts.dirty = true
+end
+
+-- Who can make recipe id, for the Who column: "knows" (names that have it), "learn" (names with the profession
+-- and enough skill; it is learned from rec.learn), "skill" (has the profession, skill too low) or nil (nobody
+-- on the account has the profession). Returns status, names (comma list), detail.
+function Crafts.Who(id, known)
+    if known and #known > 0 then return "knows", table.concat(known, ", ") end
+    local cat = Crafts.Catalog()[id]
+    if not cat then return nil end
+    local can, low = {}, {}
+    for _, ch in pairs(ns.db and type(ns.db.chars) == "table" and ns.db.chars or {}) do
+        local rank = type(ch) == "table" and type(ch.profs) == "table" and tonumber(ch.profs[cat.line])
+        local who = type(ch) == "table" and type(ch.who) == "string" and ch.who or "?"
+        if rank and rank >= (cat.skill or 0) then can[#can + 1] = who
+        elseif rank then low[#low + 1] = string.format("%s %d/%d", who, rank, cat.skill or 0) end
+    end
+    table.sort(can)
+    table.sort(low)
+    local how = cat.learn == "t" and "from a trainer" or cat.learn == "a" and "automatically"
+        or cat.learn:match("^i%d+$") and ("from " .. (ns.Prices.Item(tonumber(cat.learn:sub(2))) or "a recipe"))
+        or "(source unknown)"
+    if #can > 0 then return "learn", table.concat(can, ", "), how end
+    if #low > 0 then return "skill", table.concat(low, ", "), how end
+    return nil
+end
+
 -- A recipe read on any character is kept (db.recipeData), so every character of the account (an AH or bank alt
 -- too) can price and plan it without the profession. Stored as read; validated again when used.
 local function stored(id)
@@ -143,6 +218,8 @@ function Crafts.Recipe(id)
     if not s then
         local d = stored(id)
         if d then return d end
+        local c = Crafts.Catalog()[id]
+        if c and #c.slots > 0 then return { outputID = c.outputID, qty = c.qty, slots = c.slots, catalog = true } end
         return nil, "no schematic"
     end
     local out = whole(s.outputItemID)
@@ -204,7 +281,8 @@ function Crafts.Analyze(id, today)
             reagents[#reagents + 1] = r
         end
     end
-    local out = { recipeID = id, name = rec.name, outputID = rec.outputID, qty = rec.qty, reagents = reagents,
+    local out = { recipeID = id, name = rec.name or ns.Prices.Item(rec.outputID), outputID = rec.outputID,
+        qty = rec.qty, reagents = reagents,
         candidates = candidates }
     local sell = ns.Prices.Vendor(rec.outputID)
     if sell then
@@ -252,8 +330,14 @@ local function accountRecipes()
                 local o, mine = out[id], k == key
                 local better = not o or (mine and not o.mine) or (not o.mine and not mine and (at or 0) > (o.at or 0))
                 if better then
-                    out[id] = { profession = prof.name, at = at, who = prof.who, mine = mine }
+                    local names = o and o.names or {}
+                    out[id] = { profession = prof.name, at = at, who = prof.who, mine = mine, names = names }
                 end
+                local names = out[id].names
+                local w = type(prof.who) == "string" and prof.who or "?"
+                local seen = false
+                for _, n in ipairs(names) do if n == w then seen = true end end
+                if not seen then names[#names + 1] = w end
             end
         end
     end
@@ -264,11 +348,28 @@ end
 -- each by profit per craft. Also { [reason] = n } for recipes left out. Cached for a minute or
 -- until recipes or reagent listings change.
 local cache, skippedCache, cacheAt = nil, nil, -1
-function Crafts.Rows()
+Crafts.YIELD_EVERY = 40 -- recipes between pauses when rebuilt in the background
+
+-- Builds the rows; inside a coroutine it pauses every YIELD_EVERY recipes (Crafts.Rows runs it over frames).
+local function build()
     local now = time and time() or 0
-    if cache and not Crafts.dirty and now - cacheAt < 60 then return cache, skippedCache end
     local rows, skipped, today = {}, {}, ns.Flips.Today()
-    for id, src in pairs(accountRecipes()) do
+    local background = coroutine.running() ~= nil
+    local done = 0
+    priceMemo = {}
+    -- Known recipes plus every catalog recipe of a profession someone on the account has.
+    local all, profs = accountRecipes(), {}
+    for _, ch in pairs(ns.db and type(ns.db.chars) == "table" and ns.db.chars or {}) do
+        for line in pairs(type(ch) == "table" and type(ch.profs) == "table" and ch.profs or {}) do
+            profs[line] = true
+        end
+    end
+    for id, c in pairs(Crafts.Catalog()) do
+        if not all[id] and profs[c.line] then all[id] = { profession = Crafts.LINES[c.line], catalogOnly = true } end
+    end
+    for id, src in pairs(all) do
+        done = done + 1
+        if background and done % Crafts.YIELD_EVERY == 0 then coroutine.yield() end
         do
             local r, why = Crafts.Analyze(id, today)
             local sure = r and r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor")
@@ -278,16 +379,20 @@ function Crafts.Rows()
             end
             if sure or market then
                 r.profession, r.rememberedAt = src.profession, src.at
-                r.crafter = not src.mine and (src.who or "another character") or nil
+                r.crafter = not src.mine and not src.catalogOnly and (src.who or "another character") or nil
+                r.who, r.whoNames, r.whoHow = Crafts.Who(id, src.names)
+                r.known = not src.catalogOnly
                 rows[#rows + 1] = r
             else
                 skipped[why or "?"] = (skipped[why or "?"] or 0) + 1
             end
         end
     end
+    -- Craftable now first (someone knows it), then sure before market, then profit per craft.
     local function best(r)
-        if r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then return 1, r.vendor.profit end
-        return 0, r.ah.profit
+        local k = r.known and 2 or 0
+        if r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then return k + 1, r.vendor.profit end
+        return k, r.ah.profit
     end
     table.sort(rows, function(a, b)
         local ka, pa = best(a)
@@ -300,7 +405,50 @@ function Crafts.Rows()
     for why, n in pairs(skipped) do parts[#parts + 1] = why .. "=" .. n end
     table.sort(parts)
     ns.Log("crafts: %d profitable; left out %s", #rows, #parts > 0 and table.concat(parts, ", ") or "none")
-    cache, skippedCache, cacheAt, Crafts.dirty = rows, skipped, now, false
+    priceMemo = nil
+    return rows, skipped, now
+end
+
+-- Rows are rebuilt at once when something changed (Crafts.dirty: recipes, listings, skills); when only old
+-- (prices move), the old rows are served while a rebuild runs in the background at BUDGET_MS per frame, so the
+-- window never hitches on the full recipe list.
+Crafts.BUDGET_MS = 4
+local job, jobFrame
+local function finish(rows, skipped, at)
+    cache, skippedCache, cacheAt, Crafts.dirty = rows, skipped, at, false
+end
+local function step()
+    local clock = rawget(_G, "debugprofilestop")
+    local start = clock and clock()
+    repeat
+        if Crafts.dirty or not job then job = nil break end -- a change: the next Rows() rebuilds at once
+        local ok, rows, skipped, at = coroutine.resume(job)
+        if not ok then
+            ns.Log("crafts: background rebuild failed: %s", tostring(rows))
+            job = nil
+        elseif coroutine.status(job) == "dead" then
+            job = nil
+            finish(rows, skipped, at)
+            ns.Changed("buy")
+        end
+    until not job or not start or clock() - start > Crafts.BUDGET_MS
+    if not job and jobFrame then jobFrame:SetScript("OnUpdate", nil) end
+end
+
+function Crafts.Rows()
+    local now = time and time() or 0
+    if cache and not Crafts.dirty and now - cacheAt < 60 then return cache, skippedCache end
+    if cache and not Crafts.dirty and type(CreateFrame) == "function" then
+        if not job then
+            job = coroutine.create(build)
+            jobFrame = jobFrame or CreateFrame("Frame")
+            jobFrame:SetScript("OnUpdate", step)
+        end
+        return cache, skippedCache
+    end
+    job = nil
+    local rows, skipped, at = build()
+    finish(rows, skipped, at)
     return rows, skipped
 end
 
@@ -412,6 +560,12 @@ end
 -- Search every reagent candidate of a craft (merchant ones too: the AH may be cheaper or have stock) through
 -- the same guarded search as a Buy click (AH open, not in combat, scan superseded). You buy and craft.
 function Crafts.Search(r)
+    if not r.known then
+        return ns.Print(string.format("%s: nobody on your account knows this recipe yet. %s", tostring(r.name),
+            r.who == "learn" and string.format("%s can learn it %s.", r.whoNames, r.whoHow or "")
+            or r.who == "skill" and string.format("Skill too low: %s.", r.whoNames)
+            or "No character has the profession."))
+    end
     Crafts.shopping = { recipeID = r.recipeID, name = r.name, crafter = r.crafter }
     local names = {}
     for _, id in ipairs(r.candidates or {}) do
@@ -465,10 +619,14 @@ ns.RegisterEvent("NEW_RECIPE_LEARNED", function()
     Crafts.Forget()
     Crafts.Remember()
 end)
-ns.RegisterEvent("PLAYER_LOGIN", function() Crafts.Prune() end)
+ns.RegisterEvent("PLAYER_LOGIN", function()
+    Crafts.Prune()
+    Crafts.ReadCharacter()
+end)
 ns.RegisterEvent("SKILL_LINES_CHANGED", function()
     Crafts.Forget()
     Crafts.Prune()
+    Crafts.ReadCharacter()
 end)
 
 ns.AddCommand("list", "- print the shopping list of the craft you last clicked in Crafting again", function()

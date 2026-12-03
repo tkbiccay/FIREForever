@@ -494,3 +494,12 @@ Auctions -> My auctions, Market -> Prices, Portfolio -> Stock, Reports -> Profit
 2. AH open, Crafting tab: click a profitable craft. Chat: `Shopping list for N x <craft> (+X sure):`, one line per
    reagent `U x <reagent>, pay at most P each (C)`, then `Total ...`. Auctionator's Shopping tab has a list
    "FIREForever" with those reagents and quantities. Buy following it; report if a "pay at most" price was wrong.
+
+## 35. Every recipe and who makes it
+
+1. Log in once on each character with a profession (their professions are saved at login).
+2. Crafting tab: the Who column shows `You`, a character's name (knows it), `learn: Name` (amber) or `Name
+   150/225` (grey). Hover a `learn:` row: it says where to learn it (trainer or recipe item).
+3. Check one `learn:` recipe against the trainer: its skill requirement matches. Report any recipe whose reagents
+   differ from the game's recipe once learned.
+4. Leave the Crafting tab open for two minutes while scanning: no stutter when it refreshes.

@@ -4319,7 +4319,7 @@ def test_an_alt_sees_and_plans_the_account_crafters_recipes():
     assert [(r.recipeID, r.crafter, r.vendor.profit) for r in rows] == [(1, "Tailor", 350)]
     ns.UI.Show("Professions")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert "Cooking (Tailor)" in texts
+    assert "Tailor" in texts                                            # Who: log into Tailor to craft
     lua.execute('UnitGUID = function() return "Player-1-ME" end')       # back on the crafter: its own
     ns.Crafts.Forget()
     assert list(ns.Crafts.Rows()[0].values())[0].crafter is None
@@ -4350,6 +4350,54 @@ C_Item.GetItemInfo = (function(f) return function(id) if id == 501 then return "
     n = len(out)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)                  # same plan: not printed again
     assert len(printed(lua)) == n
+
+
+def test_catalog_recipes_show_who_can_learn_them_and_are_never_planned():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    # a catalog recipe nobody has opened: 2 x item 502 (merchant 50) makes item 100 (vendor 250) -> +150 sure
+    lua.execute("local f = C_TradeSkillUI.GetRecipeSchematic "
+                "C_TradeSkillUI.GetRecipeSchematic = function(id) if id >= 900 then return nil end return f(id) end")
+    ns.recipeCatalog = lua.eval('{ [185] = ";900,100,1,75,t,502:2;", [197] = ";901,100,1,1,a,502:1;" }')
+    ns.Crafts.catalog = None
+    lua.execute('GetProfessions = function() return 1 end '
+                'GetProfessionInfo = function() return "Cooking", nil, 80, 300, 0, 0, 185 end '
+                'UnitName = function() return "Cook" end')
+    g.STUB.FireEvent("PLAYER_LOGIN")
+    rows = {r.recipeID: r for r in ns.Crafts.Rows()[0].values()}
+    r = rows[900]
+    assert (r.known, r.who, r.whoNames, r.whoHow) == (False, "learn", "Cook", "from a trainer")
+    assert r.vendor.profit == 150 and 901 not in rows                 # nobody has Tailoring: not listed
+    assert "craft:900" not in craft_keys(ns)                           # not known: never funded
+    ns.Handoff.ahOpen = True
+    ns.Crafts.Search(r)
+    assert "Cook can learn it from a trainer" in printed(lua)[-1]
+    lua.execute('GetProfessionInfo = function() return "Cooking", nil, 50, 300, 0, 0, 185 end')
+    g.STUB.FireEvent("SKILL_LINES_CHANGED")
+    r = {x.recipeID: x for x in ns.Crafts.Rows()[0].values()}[900]
+    assert (r.who, r.whoNames) == ("skill", "Cook 50/75")
+
+
+def test_aged_craft_rows_rebuild_in_the_background_without_blocking():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")
+    lua.execute("FIRST = FIREForever.Crafts.Rows()")
+    first = g.FIRST
+    lua.execute("local t = time time = function() return t() + 61 end")      # a minute later: only aged
+    ns.Crafts.YIELD_EVERY = 1
+    assert lua.eval("FIREForever.Crafts.Rows() == FIRST")                     # old rows served at once
+    runners = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None]
+    assert runners
+    for _ in range(50):
+        fn = runners[-1].scripts["OnUpdate"]
+        if fn is None:
+            break
+        fn(runners[-1], 0.016)
+    assert runners[-1].scripts["OnUpdate"] is None                           # finished and stopped
+    assert lua.eval("FIREForever.Crafts.Rows() ~= FIRST and #FIREForever.Crafts.Rows() == #FIRST")   # fresh rows
 
 
 def main():
