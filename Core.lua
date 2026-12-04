@@ -24,6 +24,10 @@ ns.DEFAULTS = {
     relistCapPct = 25,   -- most of the spendable gold one relist item may take
 }
 
+-- Valid range of each numeric setting (finite, in its own units): anything else is damaged.
+ns.SETTING_RANGE = { minFlipProfit = { 1, 1e9 }, minVendorProfit = { 1, 1e9 }, staleDays = { 0, 365 },
+    reserveGold = { 0, 1e7 }, goalGold = { 0, 1e7 }, relistCapPct = { 1, 100 } }
+
 -- Keep list: [itemID] = true, never offered for sale. Fails closed:
 -- - a valid itemID with any stored value is protected (unclear values too, until /fireforever unkeep);
 -- - entries with an unreadable ID are set aside in keepRejected and reported;
@@ -193,11 +197,20 @@ function ns.Migrate(db)
     if type(db.prices) ~= "table" or type(db.prices.items) ~= "table" then
         db.prices = { items = {}, count = 0 }
     end
-    if type(db.prices.count) ~= "number" then
-        local n = 0
-        for _ in pairs(db.prices.items) do n = n + 1 end
-        db.prices.count = n
+    -- Each price series { last = day, p = string }: a damaged one is set aside, never indexed; the count is
+    -- recounted every load (it caps growth, so it must match the map).
+    local count, bad = 0, 0
+    for id, ser in pairs(db.prices.items) do
+        if type(id) == "number" and type(ser) == "table" and type(ser.last) == "number" and ser.last == ser.last
+            and type(ser.p) == "string" then
+            count = count + 1
+        else
+            db.prices.items[id] = nil
+            bad = bad + 1
+        end
     end
+    db.prices.count = count
+    if bad > 0 then ns.Log("SavedVariables: %d damaged price series dropped", bad) end
     -- v4: ring series in db.history (0.2.0-0.4.0, or written by one after a rollback) are merged into the
     -- compact db.prices on every load, then db.history is emptied, so an older version still loads.
     if ns.History and next(db.history.items) then
@@ -210,6 +223,12 @@ function ns.Migrate(db)
         db.history = { items = {}, count = 0 }
     end
     if type(db.gold) ~= "table" then db.gold = {} end
+    for k, ser in pairs(db.gold) do
+        if ns.History and not ns.History.GoldSeriesOK(ser) then
+            db.gold[k] = nil
+            ns.Log("SavedVariables: damaged gold series %s dropped", tostring(k))
+        end
+    end
     ns.LoadKeep(db)
     if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
         if db.ledger ~= nil then -- damaged: kept aside for inspection, never silently lost
@@ -233,12 +252,33 @@ function ns.InitDB()
     if type(db.settings) ~= "table" then db.settings = {} end
     -- 0.19.0 raised the relist minimum from 1s to 50s (replay: far more gold per purchase). A value still at the
     -- old default was never chosen by the player, so it moves with the default once; a chosen value stays.
-    if (db.settingsRev or 0) < 1 then
+    -- A damaged revision (not a number) is treated as current: no default is moved on a guess.
+    local rev = db.settingsRev
+    if rev == nil then rev = 0 end -- never set: an old save
+    if type(rev) ~= "number" or rev ~= rev then
+        ns.Log("SavedVariables: settingsRev unreadable (%s), treated as 1", tostring(rev))
+        db.settingsRev = 1
+    elseif rev < 1 then
         if db.settings.minFlipProfit == 100 then db.settings.minFlipProfit = nil end
         db.settingsRev = 1
     end
     for k, v in pairs(ns.DEFAULTS) do
-        if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
+        local cur = db.settings[k]
+        local lo, hi = ns.SETTING_RANGE[k] and ns.SETTING_RANGE[k][1], ns.SETTING_RANGE[k] and ns.SETTING_RANGE[k][2]
+        local bad = type(cur) ~= type(v)
+            or (type(v) == "number" and (cur ~= cur or cur < lo or cur > hi))
+        if bad and cur ~= nil and k == "reserveGold" then
+            -- Never lower a reserve on a guess: no plan spends anything until the player sets it again.
+            db.reserveUnreadable = true
+            db.settingsRejected = type(db.settingsRejected) == "table" and db.settingsRejected or {}
+            db.settingsRejected.reserveGold = cur
+            ns.Print("The gold reserve setting was damaged. Buy plans are paused until you set the reserve again "
+                .. "(FIREForever window, Settings).")
+            db.settings[k] = v
+        elseif bad then
+            if cur ~= nil then ns.Log("SavedVariables: setting %s unreadable (%s), default used", k, tostring(cur)) end
+            db.settings[k] = v
+        end
     end
     ns.Migrate(db)
     db.loadCount = db.loadCount + 1

@@ -204,6 +204,19 @@ function History.Stats(db, itemID, today, extra)
         change = med > 0 and math.floor((last - med) * 100 / med + 0.5) or 0 }
 end
 
+-- A saved gold series is usable: { d = { [slot] = day }, v = { [slot] = copper } } with numbers in matching slots.
+function History.GoldSeriesOK(g)
+    if type(g) ~= "table" or type(g.d) ~= "table" or type(g.v) ~= "table" then return false end
+    for slot, day in pairs(g.d) do
+        local v = g.v[slot]
+        if type(slot) ~= "number" or type(day) ~= "number" or day ~= day or type(v) ~= "number" or v ~= v then
+            return false
+        end
+    end
+    for slot in pairs(g.v) do if g.d[slot] == nil then return false end end
+    return g.last == nil or (type(g.last) == "number" and g.last == g.last)
+end
+
 -- Gold: closing balance per character per day. key is a stable character id, never Name-Realm.
 function History.RecordGold(db, key, name, day, copper)
     if type(copper) ~= "number" or copper < 0 or type(key) ~= "string" then return false end

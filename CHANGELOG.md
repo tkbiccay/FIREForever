@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
+  again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
+  dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials

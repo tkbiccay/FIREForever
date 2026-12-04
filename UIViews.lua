@@ -868,6 +868,7 @@ views.Settings = function(content)
             if key == "relistCapPct" and n then n = math.min(n, 100) end
             if n and n >= min and n < math.huge then
                 ns.db.settings[key] = n * scale
+                if key == "reserveGold" then ns.db.reserveUnreadable = nil end
                 ns.Log("settings: %s = %d", key, n * scale)
                 ns.Changed("settings")
             end
