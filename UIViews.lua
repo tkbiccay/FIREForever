@@ -386,8 +386,8 @@ views.Professions = function(content)
     local statusMemo, memoAt = {}, nil
     all.onClick = function(e)
         local status, _, who = ns.Crafts.RecipeStatus(e)
-        ns.Print(string.format("%s (%s %d): %s. Who: %s.", e.name or ("recipe " .. e.recipeID),
-            tostring(e.profession), e.skill or 0, status, who))
+        ns.Print(string.format("%s (%s %s): %s. Who: %s.", e.name or ("recipe " .. e.recipeID),
+            tostring(e.profession), (e.skill or 0) > 0 and tostring(e.skill) or "skill ?", status, who))
     end
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
@@ -414,7 +414,7 @@ views.Professions = function(content)
                 r.cells[1]:SetText(e.name or ("recipe " .. e.recipeID))
             end
             r.cells[2]:SetText(e.profession or "")
-            r.cells[3]:SetText(e.skill or "")
+            r.cells[3]:SetText((e.skill or 0) > 0 and e.skill or "?") -- 0: not known
             r.cells[4]:SetText(m[3])
             color(r.cells[4], m[3] == "nobody" and C.dim or m[3]:match("^learn") and C.warn or C.text)
             r.cells[5]:SetText(m[1])
