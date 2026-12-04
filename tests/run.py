@@ -2872,6 +2872,28 @@ def test_overview_counts_only_unchecked_leads_and_never_blocks_selling():
     assert r.step == "depth" and r.detail.startswith("Open the AH")
 
 
+def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
+    lua, ns = ui_client()
+    D = ns.Depth
+    lua.execute("time = function() return 1000000 end")
+    a = lua.eval("{ key = 'vendor:1', kind = 'vendor', itemID = 1, buy = 100, sellAt = 200 }")
+    b = lua.eval("{ key = 'vendor:2', kind = 'vendor', itemID = 2, buy = 100, sellAt = 200 }")
+    ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
+    assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
+    D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0 }")          # nothing
+    D.Invalidate("a Buy click searched")                                      # checking B clears every depth
+    D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150 }")
+    D.Invalidate("a Buy click searched")
+    assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
+    assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
+    assert not D.Actionable(lua.eval("{ key = 'vendor:3', kind = 'vendor', buy = 500, sellAt = 900 }"), 400)
+    a.buy = 90                                                                # a newer price: worth a new check
+    assert D.Actionable(a, 10 ** 6)
+    a.buy = 100
+    lua.execute("time = function() return 1000000 + 1801 end")              # the check expired
+    assert D.Actionable(a, 10 ** 6)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
@@ -5170,8 +5192,12 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
     assert not a.used[501] and a.buys[501]
     ns.db.keepUnreadable = None
+    ns.Changed("sell")                                                       # bag change: printed list rechecked
+    assert "From your bags (do not buy): 2 x" in ns.Crafts.shopping.sig
+    assert "From your bags" in "\n".join(printed(lua)[-6:])
     ns.Bags.Counts = lua.eval("function() return nil end")                  # unreadable bags: buy as before
-    assert "each" not in ns.Crafts.shopping.sig
+    ns.Changed("sell")
+    assert "From your bags" not in ns.Crafts.shopping.sig and "each" not in ns.Crafts.shopping.sig
     before = len(printed(lua))
     ns.Crafts.Shopping()
     assert len(printed(lua)) == before
