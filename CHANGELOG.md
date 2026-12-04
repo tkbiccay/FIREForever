@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- All recipes: the Crafting tab has an "All recipes" button listing every recipe in the game (2,494), with
+  profession, skill, who knows it ("You", an alt, "learn: Name", "Name 120/300" or "nobody") and a status:
+  "+X sure", "~+X AH", "not profitable", "no price: <why>", or "unavailable: no item to sell / random output".
+  Priced from cached prices when shown (an estimate); click a row for details in chat. "Profitable" goes back.
 - Account stock: each character's bags (and bank, when you open it) are saved, so the Stock tab on any character
   says what the others hold and roughly what it is worth (vendor, or AH after the cut with a fresh price), up to
   three characters. A failed read keeps the last good snapshot (check 34).

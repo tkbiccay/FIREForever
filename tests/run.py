@@ -4538,6 +4538,35 @@ UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return 
     assert any("Other characters hold about: Banker" in t for t in texts)
 
 
+def test_all_recipes_lists_every_recipe_with_a_status_and_who():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    assert len(ns.Crafts.AllRecipes()) == 2302 + 192                       # every recipe in RecipeData.lua
+    ns.recipeCatalog = lua.eval('{ [185] = ";1,100,2,1,a,502:3;9001,100,1,300,t,502:1;", '
+                                '[197] = ";9002,100,1,1,i4306,502:1;" }')
+    ns.recipeOther = lua.eval('{ [333] = ";9003,0,e,1,t;", [185] = ";9004,100,r,50,t;" }')
+    ns.recipeNames = lua.eval('{ [9003] = "Enchant Boots" }')
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")                                       # knows recipe 1 (and 2)
+    ns.db.craftersV2 = lua.eval('{ ["Player-1-ME"] = { who = "Me", profs = { [185] = 120 } } }')
+    entries = {e.recipeID: e for e in ns.Crafts.AllRecipesFrom(ns.recipeCatalog, ns.recipeOther).values()}
+    st = {k: ns.Crafts.RecipeStatus(entries[k]) for k in (1, 9001, 9002, 9003, 9004)}
+    assert st[1][1] == "sure" and st[1][2] == "You" and st[1][0].endswith("sure")      # known and profitable
+    assert st[9001][1] == "skill" and st[9001][2] == "You 120/300"                  # skill too low
+    assert st[9002][1] == "nobody" and "nobody has Tailoring" in st[9002][0]
+    assert st[9003][0] == "unavailable: no item to sell" and entries[9003].name == "Enchant Boots"
+    assert st[9004][0] == "unavailable: random output"
+    ns.db.craftersV2["Player-1-ME"].profs[185] = 300
+    assert ns.Crafts.RecipeStatus(entries[9001])[1] == "learn"                      # can learn it now
+    ns.UI.Show("Professions")
+    btn = [f for f in g.STUB.frames.values() if getattr(f, "label", None) is not None
+           and f.label._text == "All recipes"][0]
+    btn.scripts["OnClick"](btn)
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert btn.label._text == "Profitable" and any(t.endswith("recipes. Status uses cached prices (an estimate); "
+        "profit needs a known recipe. Click a row for details in chat.") for t in texts)
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
