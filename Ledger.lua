@@ -204,6 +204,8 @@ end
 -- x = { matched, cost, keyless }, for a refund x = { counted }.
 -- Returns state { lots = { [key] = { { qty, cost, t, n } } }, labels, deposits = { { t, left } }, unsure }:
 -- unsure = the checkpoint's basis no longer fits what is known now (an identity changed since it was made).
+-- list: the items to replay (default: the whole stream); crafts are always looked up in the whole stream, so a
+-- sale folded into a checkpoint still sees a craft that stays after it.
 local function fold(L, toT, each, key, list)
     key = key or identity(L)
     -- near[key]: sales of that item dated up to this time are near a craft that used it (their order is uncertain
@@ -245,7 +247,7 @@ local function fold(L, toT, each, key, list)
     local W2 = 2 * Ledger.CRAFT_WINDOW
     local events = list or stream(L)
     local crafts = {} -- reagent key -> craft times, to see sales dated near a craft (before or after it)
-    for _, e in ipairs(events) do
+    for _, e in ipairs(list and stream(L) or events) do
         if e.kind == "craft" then
             for _, r in ipairs(e.reagents or {}) do
                 local rk = key(r)
