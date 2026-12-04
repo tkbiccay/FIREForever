@@ -4639,6 +4639,43 @@ def test_ledger_craft_chronology_across_hour_rounded_invoices():
     assert add(id="x", t=H, seen=H + 5, kind="sell", item="Bag", itemID=4245, qty=1, gross=1, fee=0) == (None, "bad seen time")
 
 
+def test_ledger_reagent_sales_and_purchases_near_a_craft_are_never_confirmed_profit():
+    M = 60
+    cloth = {"item": "Cloth", "itemID": 4306, "qty": 1}
+    # Competing reagent sale: 100c cloth used by a craft at 10:10; a 1,000c cloth bought at 10:20 is sold at
+    # 10:40 (invoice dated 10:00). FIFO alone would pair the sale with the 100c lot: never confirmed.
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b1", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=1, gross=100)
+    craft("c", 10 * H + 10 * M, BAG, 1, cloth)
+    add(id="b2", t=10 * H, seen=10 * H + 25 * M, kind="buy", item="Cloth", itemID=4306, qty=1, gross=1000)
+    add(id="s", t=10 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1158, fee=58)
+    r = L.Report(db)
+    assert r.inferredProfit == r.profit and r.confirmedProfit == 0 and r.sales == 1
+    # Later-read purchase dated (rounded down) before the craft: not evidence it came first. The craft's output
+    # is partial, and cloth bought around it stays provisional, also after compaction.
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b1", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=1, gross=100)
+    add(id="b2", t=10 * H, seen=10 * H + 30 * M, kind="buy", item="Cloth", itemID=4306, qty=1, gross=100)
+    craft("c", 10 * H + 10 * M, BAG, 1, dict(cloth, qty=2))
+    assert list(L.LotsByID(db)[4245].values())[0].partial
+    add(id="b3", t=11 * H, seen=11 * H, kind="buy", item="Cloth", itemID=4306, qty=1, gross=100)
+    add(id="s", t=40 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1050, fee=50)
+    add(id="b4", t=50 * H, seen=50 * H, kind="buy", item="Cloth", itemID=4306, qty=1, gross=100)
+    add(id="s2", t=60 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1050, fee=50)
+    r = L.Report(db)
+    assert (r.profit, r.inferredProfit, r.confirmedProfit) == (1800, 900, 900)   # b3 provisional, b4 confirmed
+    L.Compact(db, 2)
+    r2 = L.Report(db)
+    assert (r2.profit, r2.inferredProfit, r2.confirmedProfit) == (1800, 900, 900)
+    # A purchase certainly before the craft (read at 9:00) and a sale long after: confirmed as before.
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b1", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=2, gross=200)
+    craft("c", 10 * H + 10 * M, BAG, 1, cloth)
+    add(id="s", t=30 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1050, fee=50)
+    r = L.Report(db)
+    assert (r.profit, r.inferredProfit) == (900, 0)
+
+
 def test_ledger_craft_flags_survive_compaction_and_old_checkpoints_load():
     lua, L, db, add, craft = _craft_ledger()
     add(id="b", t=H, seen=H, kind="buy", item="Cloth", itemID=4306, qty=4, gross=400)
@@ -4714,6 +4751,24 @@ def test_crafts_record_only_certain_crafts_and_guard_every_argument():
     fire("player", "SECRET", 2)                                     # a protected cast id: ignored before any use
     fire("SECRET", "Cast-Z", 2)
     assert len(crafts()) == 1
+    for args in (("SECRET", "Cast-Y", 1), (2, "SECRET", 1), (2, "Cast-Y", "SECRET")):    # direct entry guarded
+        assert tuple(ns.Crafts.CraftEvent(*args)) == (None, "protected value")
+    lua.execute("issecretvalue = nil")
+
+
+def test_craft_recording_never_uses_a_cached_schematic():
+    lua, ns = ui_client()
+    lua.execute(CRAFT + CRAFT_LIVE)
+    g = lua.globals()
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")                            # schematic of 2 read and cached
+    assert ns.Crafts.CraftEvent(2, "Cast-1", 100) is not None
+    lua.execute("C_TradeSkillUI.GetRecipeSchematic = function() error('gone') end")   # no Forget: cache warm
+    assert tuple(ns.Crafts.CraftEvent(2, "Cast-2", 100)) == (None, "no live schematic")
+    lua.execute("C_TradeSkillUI.GetRecipeSchematic = function(id) return { outputItemID = 4245, quantityMin = 2, "
+                "quantityMax = 2, reagentSlotSchematics = { { quantityRequired = 9, reagents = { { itemID = 503 } } } } }"
+                " end")
+    ev = ns.Crafts.CraftEvent(2, "Cast-3", 100)                     # changed recipe: what the client says now
+    assert ev.qty == 2 and ev.reagents[1].qty == 9
 
 
 def test_account_stock_snapshots_every_character_and_values_the_others():

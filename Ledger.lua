@@ -53,25 +53,27 @@ local function ordered(events)
     return list
 end
 
+-- When a lot certainly existed: its `before` (a purchase read from the mail at a known second, or a craft's
+-- output), else its hour-rounded time plus CRAFT_WINDOW.
+local function certainBy(lot) return lot.before or (lot.t or 0) + Ledger.CRAFT_WINDOW end
+
 -- Take up to qty units from an item's FIFO lots. Returns matched units (with a known cost) and their exact cost,
 -- and p = { taken, craftUnits, craftCost, loose }: taken counts every unit removed, including units of a partial
 -- lot (cost not fully known: never counted as known basis, never assumed free); craftUnits/craftCost the known
--- units that came from a craft (provisional basis); loose = a lot without seen-time evidence dated after
--- `after` was used (chronology uncertain). A lot with seen-time evidence dated after `upto` is never taken (it
--- was bought after the craft that is consuming).
-local function consume(lots, qty, after, upto)
+-- units whose basis is provisional (from a craft, or a lot whose order around a craft is uncertain: ambig);
+-- loose = a lot not certainly bought by `upto` (a craft's time) was used.
+local function consume(lots, qty, upto)
     local matched, cost = 0, 0
     local p = { taken = 0, craftUnits = 0, craftCost = 0, loose = false }
     while qty > 0 and lots[1] do
         local lot = lots[1]
-        if upto and lot.exact and (lot.t or 0) > upto then break end
         local take = math.min(qty, lot.qty)
         local part = (take == lot.qty) and lot.cost or math.floor(lot.cost * take / lot.qty)
         if not lot.partial then
             matched, cost = matched + take, cost + part
-            if lot.craft then p.craftUnits, p.craftCost = p.craftUnits + take, p.craftCost + part end
+            if lot.craft or lot.ambig then p.craftUnits, p.craftCost = p.craftUnits + take, p.craftCost + part end
         end
-        if after and not lot.exact and (lot.t or 0) > after then p.loose = true end
+        if upto and certainBy(lot) > upto then p.loose = true end
         p.taken, qty = p.taken + take, qty - take
         lot.qty, lot.cost = lot.qty - take, lot.cost - part
         if lot.qty == 0 then table.remove(lots, 1) end
@@ -146,7 +148,8 @@ local function checkpoint(L)
         return type(lot) == "table" and pos(lot.qty) and int(lot.cost) and lot.cost >= 0
             and (lot.t == nil or (int(lot.t) and lot.t <= b.t)) and (lot.n == nil or int(lot.n))
             and (lot.partial == nil or lot.partial == true) and (lot.craft == nil or lot.craft == true)
-            and (lot.exact == nil or lot.exact == true)
+            and (lot.exact == nil or lot.exact == true) and (lot.ambig == nil or lot.ambig == true)
+            and (lot.before == nil or int(lot.before))
     end
     for k, l in pairs(b.lots) do
         if (type(k) ~= "number" and type(k) ~= "string") or not array(l, lotOK) then return nil, "damaged" end
@@ -158,10 +161,15 @@ local function checkpoint(L)
         return type(r) == "table" and int(r.t) and r.t > b.t and pos(r.gross) and type(r.id) == "string"
             and (r.n == nil or int(r.n))
     end) then return nil, "damaged" end
-    for _, f in ipairs({ "labels", "names", "totals", "guessed" }) do
+    for _, f in ipairs({ "labels", "names", "totals", "guessed", "near", "taint" }) do
         if b[f] ~= nil and type(b[f]) ~= "table" then return nil, "damaged" end
     end
     for _, v in pairs(b.totals or {}) do if not int(v) then return nil, "damaged" end end
+    for _, f in ipairs({ "near", "taint" }) do
+        for k, v in pairs(b[f] or {}) do
+            if (type(k) ~= "number" and type(k) ~= "string") or not int(v) then return nil, "damaged" end
+        end
+    end
     for _, v in pairs(b.labels or {}) do if type(v) ~= "string" then return nil, "damaged" end end
     for name, set in pairs(b.names or {}) do
         if type(name) ~= "string" or type(set) ~= "table" then return nil, "damaged" end
@@ -198,8 +206,11 @@ end
 -- unsure = the checkpoint's basis no longer fits what is known now (an identity changed since it was made).
 local function fold(L, toT, each, key, list)
     key = key or identity(L)
-    local s = { lots = {}, labels = {}, deposits = {} }
+    -- near[key]: sales of that item dated up to this time are near a craft that used it (their order is uncertain
+    -- at hour precision); taint[key]: purchases up to this time may be what an uncertain craft used (ambig lots).
+    local s = { lots = {}, labels = {}, deposits = {}, near = {}, taint = {} }
     local base = checkpoint(L) or {}
+    for _, f in ipairs({ "near", "taint" }) do for k, v in pairs(base[f] or {}) do s[f][k] = v end end
     for k, l in pairs(base.lots or {}) do
         local name = type(k) == "string" and k:match("^name:(.*)$")
         local k2 = k
@@ -213,7 +224,7 @@ local function fold(L, toT, each, key, list)
             local merge = #dest > 0
             for _, lot in ipairs(l) do
                 dest[#dest + 1] = { qty = lot.qty, cost = lot.cost, t = lot.t or base.t, n = lot.n or 0,
-                    partial = lot.partial, craft = lot.craft, exact = lot.exact }
+                    partial = lot.partial, craft = lot.craft, ambig = lot.ambig, before = lot.before }
             end
             if merge then
                 table.sort(dest, function(x, y)
@@ -231,7 +242,23 @@ local function fold(L, toT, each, key, list)
         if now == nil or (type(was) == "number" and now ~= was) then s.unsure = true end
     end
     for _, d in ipairs(base.deposits or {}) do s.deposits[#s.deposits + 1] = { t = d.t, left = d.left } end
-    for _, e in ipairs(list or stream(L)) do
+    local W2 = 2 * Ledger.CRAFT_WINDOW
+    local events = list or stream(L)
+    local crafts = {} -- reagent key -> craft times, to see sales dated near a craft (before or after it)
+    for _, e in ipairs(events) do
+        if e.kind == "craft" then
+            for _, r in ipairs(e.reagents or {}) do
+                local rk = key(r)
+                if rk ~= nil then crafts[rk] = crafts[rk] or {}; crafts[rk][#crafts[rk] + 1] = e.at or e.t end
+            end
+        end
+    end
+    local function nearCraft(k, t)
+        if s.near[k] and t <= s.near[k] then return true end
+        for _, at in ipairs(crafts[k] or {}) do if t >= at - W2 and t <= at + W2 then return true end end
+        return false
+    end
+    for _, e in ipairs(events) do
         if toT and e.t > toT then break end
         local x = {}
         if e.kind == "buy" then
@@ -239,7 +266,8 @@ local function fold(L, toT, each, key, list)
             if k ~= nil then
                 s.lots[k] = s.lots[k] or {}
                 s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = e.gross, t = e.t, n = e.n or 0,
-                    exact = e.seen and true or nil }
+                    before = math.min(e.seen or e.t + Ledger.CRAFT_WINDOW, e.t + Ledger.CRAFT_WINDOW),
+                    ambig = (s.taint[k] and e.t <= s.taint[k]) or nil }
                 s.labels[k] = e.item
             end
             x.keyless = k == nil
@@ -250,6 +278,7 @@ local function fold(L, toT, each, key, list)
                 local p
                 x.matched, x.cost, p = consume(s.lots[k], e.qty)
                 x.craftUnits, x.craftCost = p.craftUnits, p.craftCost
+                if nearCraft(k, e.t) then x.craftUnits, x.craftCost = x.matched, x.cost end -- order uncertain
             end
             x.keyless = k == nil
         elseif e.kind == "craft" then
@@ -258,22 +287,31 @@ local function fold(L, toT, each, key, list)
             -- The output's basis is partial (unknown, never a known cost) when any reagent had no known cost or a
             -- purchase it used may have happened after the craft (an hour-rounded invoice without seen-time
             -- evidence dated within CRAFT_WINDOW before it). Every crafted lot is provisional (craft = true).
+            local at = e.at or e.t
             x.cost, x.unmatched, x.loose = 0, 0, false
             for _, r in ipairs(e.reagents) do
                 local rk = key(r)
                 local m, c, p = 0, 0, nil
-                if rk ~= nil and s.lots[rk] then
-                    m, c, p = consume(s.lots[rk], r.qty, e.at - Ledger.CRAFT_WINDOW, e.at)
-                end
+                if rk ~= nil and s.lots[rk] then m, c, p = consume(s.lots[rk], r.qty, at) end
                 x.cost, x.unmatched = x.cost + c, x.unmatched + r.qty - m
+                local unsure = p == nil or p.loose or p.taken < r.qty
                 x.loose = x.loose or (p ~= nil and p.loose)
+                if rk ~= nil then
+                    s.near[rk] = math.max(s.near[rk] or at, at + W2)
+                    -- Which units this craft used is uncertain (a purchase not certainly before it, or one not yet
+                    -- recorded): every lot of that reagent, held now or bought soon, has an uncertain basis.
+                    if unsure then
+                        s.taint[rk] = math.max(s.taint[rk] or at, at + W2)
+                        for _, lot in ipairs(s.lots[rk] or {}) do lot.ambig = true end
+                    end
+                end
             end
             local k = key(e)
             if k ~= nil then
                 s.lots[k] = s.lots[k] or {}
                 -- dated when it was made (to the second: exact), so a later craft can tell it was there
-                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = x.cost, t = e.at, n = e.n or 0, craft = true,
-                    exact = true, partial = (x.unmatched > 0 or x.loose) or nil }
+                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = x.cost, t = at, n = e.n or 0, craft = true,
+                    before = at, partial = (x.unmatched > 0 or x.loose) or nil }
                 s.labels[k] = e.item
             end
         elseif e.kind == "deposit" then
@@ -378,13 +416,13 @@ function Ledger.Add(db, ev)
     local fee = ev.fee -- nil on a sale: AH cut unknown
     if ev.kind ~= "sell" then fee = 0 end
     -- Chronology across precisions: invoices are dated to the hour, crafts to the second. A purchase seen (read
-    -- from the mail) at a known second happened no later than that: its time is the earlier of the two. A craft
-    -- is replayed CRAFT_WINDOW after it happened, so every purchase recorded by then can be the one it used
-    -- (purchases without seen evidence dated within the window make its basis partial), and a sale dated before
-    -- that cannot use its output (it falls to unknown basis: never profit by assumption).
+    -- from the mail) at a known second happened no later than that: its time is the earlier of the two, and only
+    -- that is evidence it came before a craft. A craft is replayed when it happened; a purchase it may have used
+    -- that is not certainly earlier makes its output's basis partial and the reagent's lots provisional, and any
+    -- sale of a reagent dated within two windows of a craft is provisional (its order is uncertain). Fold.
     local t, at = ev.t, nil
     if ev.kind == "buy" and ev.seen and ev.seen < t then t = ev.seen end
-    if ev.kind == "craft" then at, t = ev.t, ev.t + Ledger.CRAFT_WINDOW end
+    if ev.kind == "craft" then at = ev.t end
     local e = { id = ev.id, t = t, at = at, seen = ev.seen, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
         qty = ev.qty, gross = ev.gross, fee = fee, qtyFrom = ev.qtyFrom, inferred = ev.inferred and true or nil,
         deposit = ev.deposit and ev.deposit > 0 and ev.deposit or nil, arrived = ev.arrived, reagents = reagents }
@@ -451,7 +489,11 @@ function Ledger.Compact(db, keep)
     local kept = {}
     for _, e in ipairs(L.events) do if not folded[e] then kept[#kept + 1] = e end end
     local count = #L.events - #kept
+    local near, taint = {}, {}
+    for k, v in pairs(s.near) do if v >= cutT then near[k] = v end end
+    for k, v in pairs(s.taint) do if v >= cutT then taint[k] = v end end
     L.base = { t = cutT - 1, lots = s.lots, labels = s.labels, deposits = deposits, names = idsOf,
+        near = next(near) and near or nil, taint = next(taint) and taint or nil,
         pending = pending, totals = totals, lost = lost, guessed = guessed,
         historyIncomplete = (base.t ~= nil and (base.totals == nil or base.historyIncomplete)) or nil }
     L.events = kept

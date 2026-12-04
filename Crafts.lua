@@ -104,16 +104,18 @@ function Crafts.Forget() -- recipes or skills changed: read schematics again
     schematics, Crafts.dirty = {}, true
 end
 
-local function schematic(id)
+-- live = true: read the client now, never the cache (accounting needs what this craft actually used).
+local function schematic(id, live)
     local owner = charKey()
     if schematicOwner ~= owner then schematics, schematicOwner = {}, owner end
-    if schematics[id] then return schematics[id] end
+    if schematics[id] and not live then return schematics[id] end
     local t = api()
     local ok, s = false, nil
     if type(t) == "table" and type(t.GetRecipeSchematic) == "function" then
         ok, s = pcall(t.GetRecipeSchematic, id, false)
     end
     if ok and type(s) == "table" then schematics[id] = s end -- failures are retried next time
+    if live then return ok and type(s) == "table" and s or nil end
     return schematics[id]
 end
 
@@ -737,6 +739,20 @@ function Crafts.Prune()
     end
 end
 
+-- Combat secrets: no argument is compared, coerced or joined before each is checked not to be secret and to be
+-- of the expected type (anything else: ignored).
+local function safe(...)
+    local issecret = rawget(_G, "issecretvalue")
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if type(issecret) == "function" then
+            local ok, secret = pcall(issecret, v)
+            if not ok or secret then return false end
+        end
+    end
+    return true
+end
+
 -- Crafting in the ledger: a finished craft of a recipe this character knows (UNIT_SPELLCAST_SUCCEEDED, recipe
 -- ID = spell ID: check 33) moves its reagents' purchase cost to the output. Only recipes whose reagents are
 -- certain are recorded: every slot accepts one item (a slot with alternatives would need the bag change to know
@@ -746,10 +762,12 @@ end
 -- it), and every reagent slot accepting exactly one item. Anything else is skipped and counted (L.craftsSkipped):
 -- its reagents then stay in Stock at their cost, which Profit says.
 function Crafts.CraftEvent(spellID, castGUID, now)
-    if not whole(spellID) or type(castGUID) ~= "string" or castGUID == "" or type(now) ~= "number" then
+    if not safe(spellID, castGUID, now) then return nil, "protected value" end
+    if type(spellID) ~= "number" or not whole(spellID) or type(castGUID) ~= "string" or castGUID == ""
+        or type(now) ~= "number" then
         return nil, "no cast"
     end
-    local s = schematic(spellID)
+    local s = schematic(spellID, true)
     if type(s) ~= "table" then return nil, "no live schematic" end
     local out, qmin, qmax = whole(s.outputItemID), whole(s.quantityMin), whole(s.quantityMax)
     if not out then return nil, "no item output" end
@@ -786,20 +804,6 @@ local function known(spellID)
         end
     end
     return false
-end
-
--- Combat secrets: no argument is compared, coerced or joined before each is checked not to be secret and to be
--- of the expected type (anything else: ignored).
-local function safe(...)
-    local issecret = rawget(_G, "issecretvalue")
-    for i = 1, select("#", ...) do
-        local v = select(i, ...)
-        if type(issecret) == "function" then
-            local ok, secret = pcall(issecret, v)
-            if not ok or secret then return false end
-        end
-    end
-    return true
 end
 
 local function onCast(_, unit, castGUID, spellID)

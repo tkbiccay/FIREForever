@@ -7,7 +7,10 @@
   reagent slot, no optional slot; others are counted as not recorded. An output whose reagents were not all
   bought, or bought around the same hour without a read time, has an unknown cost: its sales are never counted
   as profit. Profit from crafted items counts as estimated, not confirmed. Purchases carry the time their mail
-  was read, so a craft right after collecting them is ordered correctly.
+  was read: only that proves a purchase came before a craft. Invoices are dated to the hour, so a reagent sold
+  within two hours of a craft that used it, and reagents bought around a craft whose inputs are uncertain, count
+  as estimated profit, never confirmed. Crafts are recorded from what the game says at that moment, never a
+  remembered recipe.
 
 ## 0.26.0 - 2026-12-04
 
