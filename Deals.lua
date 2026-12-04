@@ -323,8 +323,8 @@ end
 -- reserve: copper kept back; relistCapPct: most of the spendable gold one relist item may take, counting stock
 -- already held (plan.held, copper); maxQty: at most that many units (about one day of supply), minus heldUnits.
 -- held: { [itemID] = units } reagents already in the crafter's bags. Crafts use them before buying: they cost
--- no gold but are valued at the item's cheapest listing in books (replacement cost), so profit is never
--- overstated; an item without a listing is never used from bags. Only crafts draw on held units.
+-- no gold but are valued at replacement cost, the next listings in books after every unit already taken (bought
+-- or used), so profit is never overstated; units beyond the listings are never used. Only crafts use them.
 -- Returns { [key] = { qty, cost, profit, buys = { [itemID] = { units, cost } }, used = { [itemID] = units } } }
 -- (only plans that got any; cost is gold spent), totals { qty, cost, profit, left }. qty counts units for direct
 -- plans and crafts for craft plans.
@@ -332,12 +332,28 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books, held)
     local spendable = math.max(0, (gold or 0) - (reserve or 0))
     local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
     local cap = math.floor(spendable * (relistCapPct or 25) / 100)
-    local supply, have, worth = {}, {}, {}
+    local supply, have, taken = {}, {}, {}
     for id, n in pairs(type(held) == "table" and held or {}) do
-        local first = type(books) == "table" and type(books[id]) == "table" and books[id][1]
-        if type(n) == "number" and n >= 1 and first and type(first.unitPrice) == "number" then
-            have[id], worth[id] = math.floor(n), first.unitPrice
+        if type(n) == "number" and n >= 1 and type(books) == "table" and type(books[id]) == "table" then
+            have[id] = math.floor(n)
         end
+    end
+    -- Replacement cost of n bag units of id: the next n units of the original listings after every unit already
+    -- taken (bought by any plan, or used from bags), so a shallow cheap listing is never reused as the mark.
+    -- nil when the listings run out: such units cannot be valued and are not used.
+    local function replace(id, after, n)
+        local skip, cost = after, 0
+        for _, l in ipairs(books[id]) do
+            local q = l.quantity
+            if skip >= q then
+                skip = skip - q
+            else
+                local k = math.min(q - skip, n)
+                cost, n, skip = cost + k * l.unitPrice, n - k, 0
+                if n == 0 then return cost end
+            end
+        end
+        return n == 0 and cost or nil
     end
     local function book(id)
         if supply[id] == nil then
@@ -381,21 +397,20 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books, held)
             local cost, spend, batch = 0, 0, room
             for _, r in ipairs(p.reagents) do
                 local own = math.min(have[r.itemID] or 0, r.qty)
-                local c = 0
+                local c, v = 0, 0
                 if own < r.qty then
                     local list = book(r.itemID)
                     c = fromBook(list, r.qty - own, false)
                     if not c then return false end
-                    if own == 0 then
-                        local q = list[1].quantity
-                        batch = math.min(batch, q >= r.qty and math.floor(q / r.qty) or 1)
-                    else
-                        batch = 1 -- the craft that finishes the bag units: one at a time
-                    end
-                else
-                    batch = math.min(batch, math.floor(have[r.itemID] / r.qty))
+                    local q = list[1].quantity
+                    batch = math.min(batch, q >= r.qty and math.floor(q / r.qty) or 1)
                 end
-                cost, spend = cost + c + (own > 0 and own * worth[r.itemID] or 0), spend + c
+                if own > 0 then -- valued after this craft's own purchases; deeper each craft: one at a time
+                    v = replace(r.itemID, (taken[r.itemID] or 0) + r.qty - own, own)
+                    if not v then return false end
+                    batch = 1
+                end
+                cost, spend = cost + c + v, spend + c
             end
             if p.revenue - cost < (p.minProfit or 1) then return false end
             return { units = math.max(batch, 1), unit = cost, gold = spend, gain = p.revenue - cost }
@@ -441,12 +456,14 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books, held)
                     have[r.itemID] = have[r.itemID] - own
                     a.used[r.itemID] = (a.used[r.itemID] or 0) + own
                 end
+                taken[r.itemID] = (taken[r.itemID] or 0) + need
                 if need > own then took(r.itemID, need - own, fromBook(book(r.itemID), need - own, true)) end
                 touched[#touched + 1] = r.itemID
             end
         else
             local id = bestP.bookKey or bestP.itemID
             fromBook(book(id), bestN, true)
+            if bestP.itemID then taken[id] = (taken[id] or 0) + bestN end
             took(bestP.itemID or bestP.key, bestN, bestN * bestS.unit)
             touched[1] = id
         end

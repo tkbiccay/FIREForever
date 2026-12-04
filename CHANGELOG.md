@@ -6,8 +6,9 @@
 
 - Crafts use what is already in your bags: the buy plan counts reagents in the crafting character's bags before
   buying, so the shopping list asks for fewer (or none) and says "From your bags (do not buy): 4 x Mageweave".
-  Bag units cost no gold but are valued at the cheapest current listing, so the margin shown is never inflated;
-  an item with no listing, or on your keep list, is never used. Flips never take your bag stock.
+  Bag units cost no gold but are valued at what replacing them would cost (the next listings after everything
+  already planned), so the margin shown is never inflated; units beyond the listings, items on your keep list, or
+  any bag stock while the keep list is unreadable, are never used. Flips never take your bag stock.
 
 ## 0.26.1 - 2026-12-04
 

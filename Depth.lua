@@ -302,6 +302,10 @@ function Depth.Plan(rows, gold)
     -- Reagents already in this character's bags (crafts are planned for this character only), minus the keep list.
     local held = {}
     local counts = ns.Bags and ns.Bags.Counts and ns.Bags.Counts()
+    if ns.db and ns.db.keepUnreadable then -- a damaged keep list protects everything until it is reset
+        counts = nil
+        ns.Log("plan: keep list unreadable, bag reagents not used until /fireforever keep reset")
+    end
     for id, n in pairs(type(counts) == "table" and counts or {}) do
         if books[id] and not (ns.db and type(ns.db.keep) == "table" and ns.db.keep[id]) then
             held[id] = n
