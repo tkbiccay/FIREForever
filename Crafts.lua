@@ -341,7 +341,7 @@ end
 -- Catalogue discovery is display-only: never feed catalogue recipes into the funded allocator.
 local CATALOG_LINES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting",
     [202] = "Engineering", [165] = "Leatherworking", [197] = "Tailoring", [182] = "Herbalism",
-    [186] = "Mining", [393] = "Skinning", [185] = "Cooking", [356] = "Fishing" }
+    [186] = "Mining", [393] = "Skinning", [185] = "Cooking", [356] = "Fishing", [129] = "First Aid" }
 
 function Crafts.ReadCharacter()
     local key, market = charKey(), scope()
@@ -468,6 +468,112 @@ function Crafts.DisplayRows()
     return rows
 end
 
+-- Every recipe of the game, for the "All recipes" view: { recipeID, line, profession, name, outputID, qty, skill,
+-- learn, slots | why } parsed once from RecipeData.lua (priced list and the rest). why: "no item to sell",
+-- "random output", "reagents unreadable": such recipes are listed, never priced.
+local allRecipes
+local OTHER_WHY = { e = "no item to sell", r = "random output", x = "reagents unreadable" }
+function Crafts.AllRecipes()
+    allRecipes = allRecipes or Crafts.AllRecipesFrom(ns.recipeCatalog, ns.recipeOther)
+    return allRecipes
+end
+
+function Crafts.AllRecipesFrom(catalog, otherList)
+    local list, names = {}, type(ns.recipeNames) == "table" and ns.recipeNames or {}
+    local function learnText(l)
+        return l == "t" and "trainer" or l == "a" and "automatic" or (l and l:match("^i%d+$"))
+            and ("recipe: " .. (ns.Prices.Item(tonumber(l:sub(2))) or ("item " .. l:sub(2)))) or "unknown source"
+    end
+    for line, data in pairs(type(catalog) == "table" and catalog or {}) do
+        for id, out, qty, skill, learn, regs in string.gmatch(type(data) == "string" and data or "",
+            ";?(%d+),(%d+),(%d+),(%d+),([%w?]+),([%d:|]+)") do
+            local slots = {}
+            for item, n in regs:gmatch("(%d+):(%d+)") do
+                slots[#slots + 1] = { ids = { tonumber(item) }, qty = tonumber(n) }
+            end
+            id = tonumber(id)
+            list[#list + 1] = { recipeID = id, line = line, profession = CATALOG_LINES[line], name = names[id],
+                outputID = tonumber(out), qty = tonumber(qty), skill = tonumber(skill), learn = learnText(learn),
+                slots = slots }
+        end
+    end
+    for line, data in pairs(type(otherList) == "table" and otherList or {}) do
+        for id, out, why, skill, learn in string.gmatch(type(data) == "string" and data or "",
+            ";?(%d+),(%d+),(%a),(%d+),([%w?]+)") do
+            id = tonumber(id)
+            list[#list + 1] = { recipeID = id, line = line, profession = CATALOG_LINES[line], name = names[id],
+                outputID = tonumber(out) ~= 0 and tonumber(out) or nil, skill = tonumber(skill),
+                learn = learnText(learn), why = OTHER_WHY[why] or "not priced" }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.line ~= b.line then return (a.profession or "") < (b.profession or "") end
+        if a.skill ~= b.skill then return a.skill < b.skill end
+        return a.recipeID < b.recipeID
+    end)
+    return list
+end
+
+-- Who on the account knows recipe id, and who has its profession: returns known (names), best { who, rank } of
+-- the profession, both from saved data (recipe lists read within RECIPE_DAYS; professions saved at login).
+local function whoFor(id, line)
+    local names, best, now = {}, nil, time and time() or 0
+    for owner, profs in pairs(ns.db and type(ns.db.recipes) == "table" and ns.db.recipes or {}) do
+        for _, prof in pairs(type(profs) == "table" and profs or {}) do
+            local at = type(prof) == "table" and tonumber(prof.at)
+            if at and now - at <= Crafts.RECIPE_DAYS * 86400 and dense(prof.ids) then
+                for _, rid in ipairs(prof.ids) do
+                    if rid == id then
+                        names[#names + 1] = owner == charKey() and "You" or (prof.who or "Alt")
+                        break
+                    end
+                end
+            end
+        end
+    end
+    for owner, ch in pairs(ns.db and type(ns.db.craftersV2) == "table" and ns.db.craftersV2 or {}) do
+        local rank = type(ch) == "table" and type(ch.profs) == "table" and whole(ch.profs[line])
+        if rank and (not best or rank > best.rank) then
+            best = { who = owner == charKey() and "You" or (ch.who or "Alt"), rank = rank }
+        end
+    end
+    table.sort(names)
+    return names, best
+end
+
+-- One recipe's status for the "All recipes" view: text, kind ("profit", "sure", "none", "learn", "skill",
+-- "nobody", "unavailable") and who. Priced with cached prices like the profitable list (an estimate).
+function Crafts.RecipeStatus(e)
+    local names, best = whoFor(e.recipeID, e.line)
+    local known = (e.skill or 0) > 0 -- 0: the skill needed is not known (a recipe only Blizzard's data lists)
+    local who
+    if #names > 0 then who = table.concat(names, ", ")
+    elseif best and not known then who = "learn?: " .. best.who
+    elseif best and best.rank >= (e.skill or 0) then who = "learn: " .. best.who
+    elseif best then who = string.format("%s %d/%d", best.who, best.rank, e.skill or 0)
+    else who = "nobody" end
+    if e.why then return "unavailable: " .. e.why, "unavailable", who end
+    local r, why = Crafts.Analyze(e.recipeID, ns.Flips.Today(), nil, { outputID = e.outputID, qty = e.qty,
+        slots = e.slots })
+    local status, kind
+    if not r then
+        status, kind = "no price: " .. tostring(why), "none"
+    elseif r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then
+        status, kind = "+" .. ns.Money.Short(r.vendor.profit) .. " sure", "sure"
+    elseif r.ah and r.ah.profit >= ns.Flips.MinFor("relist") then
+        status, kind = "~+" .. ns.Money.Short(r.ah.profit) .. " AH", "profit"
+    else
+        status, kind = "not profitable", "none"
+    end
+    if #names == 0 then
+        kind = best and best.rank >= (e.skill or 0) and "learn" or best and "skill" or "nobody"
+        status = status .. (kind == "learn" and not known and "; skill needed and source not known"
+            or kind == "learn" and ("; learn from " .. e.learn) or kind == "skill"
+            and ("; needs " .. tostring(e.profession) .. " " .. e.skill) or "; nobody has " .. tostring(e.profession))
+    end
+    return status, kind, who
+end
+
 -- Every item a remembered recipe could use (all candidates of every slot): their listings are kept when read.
 function Crafts.IsReagent(itemID)
     for _, r in ipairs(cache or {}) do
@@ -492,6 +598,16 @@ function Crafts.ClearShopping(reason)
     if s and s.sig then ns.Print("Shopping list invalidated: " .. reason .. ". Recheck before buying.") end
 end
 
+-- " (you have 12; Alt: 40)" from the account snapshots, so nobody buys what a character already holds; "" if none.
+function Crafts.HeldNote(itemID)
+    local h = ns.Bags and ns.Bags.Held and ns.Bags.Held(itemID)
+    if not h then return "" end
+    local parts = {}
+    if h.mine > 0 then parts[1] = "you have " .. h.mine end
+    for i = 1, math.min(#h.others, 2) do parts[#parts + 1] = h.others[i].who .. ": " .. h.others[i].n end
+    return #parts > 0 and (" (" .. table.concat(parts, "; ") .. ")") or ""
+end
+
 function Crafts.ShoppingLines(name, a)
     local M, ids = ns.Money.Format, {}
     for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
@@ -499,8 +615,8 @@ function Crafts.ShoppingLines(name, a)
     local lines = { string.format("Shopping list: %d x %s", a.qty, tostring(name)) }
     for _, id in ipairs(ids) do
         local b = a.buys[id]
-        lines[#lines + 1] = string.format("  %d x %s, total at most %s", b.units,
-            ns.Prices.Item(id) or ("item " .. id), M(b.cost))
+        lines[#lines + 1] = string.format("  %d x %s, total at most %s%s", b.units,
+            ns.Prices.Item(id) or ("item " .. id), M(b.cost), Crafts.HeldNote(id))
     end
     lines[#lines + 1] = string.format("Total at most %s; margin %s. Buy cheapest first; recheck after a purchase.",
         M(a.cost), M(a.profit))

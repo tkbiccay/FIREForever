@@ -8,6 +8,23 @@
   bought, or bought around the same hour without a read time, has an unknown cost: its sales are never counted
   as profit. Profit from crafted items counts as estimated, not confirmed. Purchases carry the time their mail
   was read, so a craft right after collecting them is ordered correctly.
+
+## 0.26.0 - 2026-12-04
+
+- Shopping lists say what you already hold: each reagent line ends with "(you have 12; Banker: 40)" from the
+  saved bag and bank snapshots of every character, so you never buy what an alt already has. Advice only: the
+  amounts to buy are unchanged (bank counts update when that character opens the bank).
+
+- Recipes from Blizzard: a weekly workflow (`recipes.yml`) reads every Forever recipe from Blizzard's Game Data
+  API and merges it with ForeverDB.net's list. Blizzard's reagents, output and quantity win; ForeverDB.net keeps
+  the game's recipe ID, skill and where it is learned. Recipes only Blizzard lists appear in "All recipes" with
+  skill "?" and "skill needed and source not known"; they are never counted as known. First Aid is included.
+  Changes arrive as a pull request (`data/recipes`) after the tests pass; the raw API reply is never stored.
+
+- All recipes: the Crafting tab has an "All recipes" button listing every recipe in the game (2,494), with
+  profession, skill, who knows it ("You", an alt, "learn: Name", "Name 120/300" or "nobody") and a status:
+  "+X sure", "~+X AH", "not profitable", "no price: <why>", or "unavailable: no item to sell / random output".
+  Priced from cached prices when shown (an estimate); click a row for details in chat. "Profitable" goes back.
 - Account stock: each character's bags (and bank, when you open it) are saved, so the Stock tab on any character
   says what the others hold and roughly what it is worth (vendor, or AH after the cut with a fresh price), up to
   three characters. A failed read keeps the last good snapshot (check 34).

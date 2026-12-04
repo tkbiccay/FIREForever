@@ -4186,6 +4186,56 @@ def _market():
     return m
 
 
+def _tool(name):
+    import importlib.util
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / (name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    finally:
+        sys.path.remove(str(ROOT / "tools"))
+
+
+def test_blizzard_recipes_merge_into_foreverdb_rows_without_inventing_ids():
+    b, s = _tool("build_recipes"), _tool("blizzard_static")
+    fdb = {197: [
+        {"id": 2385, "name": "Brown Linen Vest", "skill": 10, "item": 2568, "qty": 1.0, "random": False,
+         "learn": "t", "reagents": [(2996, 1), (2320, 1)]},
+        {"id": 3914, "name": "Brown Linen Pants", "skill": 30, "item": 4343, "qty": 1.0, "random": False,
+         "learn": "t", "reagents": [(2996, 2)]},
+        {"id": 7, "name": "Twin A", "skill": 1, "item": 50, "qty": 1.0, "random": False, "learn": "a",
+         "reagents": [(1, 1)]},
+        {"id": 8, "name": "Twin B", "skill": 1, "item": 50, "qty": 1.0, "random": False, "learn": "a",
+         "reagents": [(2, 1)]}]}
+    bz = [s.recipe_row({"id": 2359, "name": "Brown Linen Vest", "crafted_item": {"id": 2568},
+                        "reagents": [{"reagent": {"id": 2320}, "quantity": 1},
+                                     {"reagent": {"id": 2996}, "quantity": 1}],
+                        "crafted_quantity": {"value": 1}}, 197),
+          s.recipe_row({"id": 2360, "name": "Brown Linen Pants", "crafted_item": {"id": 4343},   # reagents fixed
+                        "reagents": [{"reagent": {"id": 2996}, "quantity": 3}], "crafted_quantity": {"value": 1}},
+                       197),
+          s.recipe_row({"id": 2361, "name": "Twin C", "crafted_item": {"id": 50},                # ambiguous output
+                        "reagents": [{"reagent": {"id": 3}, "quantity": 1}], "crafted_quantity": {"value": 1}},
+                       197),
+          s.recipe_row({"id": 2362, "name": "Lucky Bag", "crafted_item": {"id": 60},
+                        "reagents": [{"reagent": {"id": 4}, "quantity": "x"}, {"reagent": {"id": 5}, "quantity": 1}],
+                        "crafted_quantity": {"minimum": 1, "maximum": 3}}, 129)]
+    assert bz[3]["random"] and bz[3]["reagents"] == [[5, 1]]                # bad quantity dropped, range = random
+    rows = b.merge(fdb, bz)
+    t = {r["id"]: r for r in rows[197]}
+    assert t[2385]["source"] == "both" and t[2385]["skill"] == 10           # game ID, skill and source kept
+    assert t[3914]["source"] == "both" and t[3914]["reagents"] == [(2996, 3)] and t[3914]["learn"] == "t"
+    assert t[7]["source"] == t[8]["source"] == "foreverdb"                  # never guessed between twins
+    assert t[10002361]["skill"] == 0 and t[10002361]["learn"] == "?" and t[10002361]["source"] == "blizzard"
+    assert rows[129][0]["id"] == 10002362
+    text, counts = b.lua(rows, "test")
+    assert counts == {"priced": 5, "other": 1}                              # the random bag is listed, not priced
+    assert "10002362,60,r,0,?" in text and "[129] =" in text
+    assert "fdb" not in fdb[197][0] and fdb[197][1]["reagents"] == [(2996, 2)]   # input rows not mutated
+
+
 def test_market_feed_counts_sales_only_where_an_auction_cannot_have_expired():
     m = _market()
     data = {"auctions": [{"id": 1, "item": {"id": 10}, "quantity": 5, "time_left": "VERY_LONG"},
@@ -4664,6 +4714,77 @@ def test_crafts_record_only_certain_crafts_and_guard_every_argument():
     fire("player", "SECRET", 2)                                     # a protected cast id: ignored before any use
     fire("SECRET", "Cast-Z", 2)
     assert len(crafts()) == 1
+
+
+def test_account_stock_snapshots_every_character_and_values_the_others():
+    lua, ns = ui_client()
+    g = lua.globals()
+    lua.execute("""
+BAGS_BY = { [0] = { { id = 100, n = 5 } }, [-1] = { { id = 100, n = 20 } } }
+C_Container.GetContainerNumSlots = function(b) return BAGS_BY[b] and #BAGS_BY[b] or 0 end
+C_Container.GetContainerItemID = function(b, s) return BAGS_BY[b][s].id end
+C_Container.GetContainerItemInfo = function(b, s) return { stackCount = BAGS_BY[b][s].n } end
+UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return "Banker" end""")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    s = ns.db.stock["Player-1-BANKER"]
+    assert s.who == "Banker" and s.bags[100] == 5 and s.bank is None          # bank not seen yet
+    g.STUB.FireEvent("BANKFRAME_OPENED")
+    assert ns.db.stock["Player-1-BANKER"].bank[100] == 20
+    lua.execute("C_Container.GetContainerItemInfo = function() return {} end")  # an unreadable read
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert ns.db.stock["Player-1-BANKER"].bags[100] == 5                        # keeps the last good one
+    lua.execute('UnitGUID = function() return "Player-1-MAIN" end')
+    others = list(ns.Bags.Account().values())
+    assert [(a.who, a.units, a.vendor) for a in others] == [("Banker", 25, 25 * ns.Prices.Vendor(100))]
+    assert ns.Bags.Account() is not None and all(a.who != "Main" for a in others)
+    ns.UI.Show("Portfolio")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any("Other characters hold about: Banker" in t for t in texts)
+    held = ns.Bags.Held(100)
+    assert held.mine == 0 and [(o.who, o.n) for o in held.others.values()] == [("Banker", 25)]
+    assert ns.Crafts.HeldNote(100) == " (Banker: 25)" and ns.Crafts.HeldNote(999) == ""
+    ns.db.stock["Player-1-MAIN"] = lua.eval('{ who = "Main", bags = { [100] = 3, [7] = 1.5 } }')
+    ns.db.stock["Player-1-ODD"] = lua.eval('{ who = "Odd", bags = "broken" }')       # bad snapshots ignored
+    assert ns.Crafts.HeldNote(100) == " (you have 3; Banker: 25)" and ns.Crafts.HeldNote(7) == ""
+    a = lua.eval('{ qty = 2, cost = 100, profit = 50, buys = { [100] = { units = 4, cost = 100 } } }')
+    assert "(you have 3; Banker: 25)" in list(ns.Crafts.ShoppingLines("Stew", a).values())[1]
+
+
+def test_all_recipes_lists_every_recipe_with_a_status_and_who():
+    lua, ns = ui_client()
+    lua.execute(CRAFT)
+    g = lua.globals()
+    data = (ROOT / "RecipeData.lua").read_text().split("ns.recipeNames")[0]
+    rows = len(re.findall(r"[;\"](\d+),(\d+),", data))                    # one per recipe, priced or not
+    assert len(ns.Crafts.AllRecipes()) == rows >= 2302 + 192               # every recipe in RecipeData.lua
+    ns.recipeCatalog = lua.eval('{ [185] = ";1,100,2,1,a,502:3;9001,100,1,300,t,502:1;", '
+                                '[197] = ";9002,100,1,1,i4306,502:1;" }')
+    ns.recipeOther = lua.eval('{ [333] = ";9003,0,e,1,t;", [185] = ";9004,100,r,50,t;" }')
+    ns.recipeNames = lua.eval('{ [9003] = "Enchant Boots" }')
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")                                       # knows recipe 1 (and 2)
+    ns.db.craftersV2 = lua.eval('{ ["Player-1-ME"] = { who = "Me", profs = { [185] = 120 } } }')
+    entries = {e.recipeID: e for e in ns.Crafts.AllRecipesFrom(ns.recipeCatalog, ns.recipeOther).values()}
+    st = {k: ns.Crafts.RecipeStatus(entries[k]) for k in (1, 9001, 9002, 9003, 9004)}
+    assert st[1][1] == "sure" and st[1][2] == "You" and st[1][0].endswith("sure")      # known and profitable
+    assert st[9001][1] == "skill" and st[9001][2] == "You 120/300"                  # skill too low
+    assert st[9002][1] == "nobody" and "nobody has Tailoring" in st[9002][0]
+    assert st[9003][0] == "unavailable: no item to sell" and entries[9003].name == "Enchant Boots"
+    assert st[9004][0] == "unavailable: random output"
+    ns.db.craftersV2["Player-1-ME"].profs[185] = 300
+    assert ns.Crafts.RecipeStatus(entries[9001])[1] == "learn"                      # can learn it now
+    ns.recipeCatalog = lua.eval('{ [129] = ";10002359,100,1,0,?,502:1;" }')    # Blizzard-only: skill unknown
+    blz = ns.Crafts.AllRecipesFrom(ns.recipeCatalog, lua.table())[1]
+    assert blz.profession == "First Aid" and blz.skill == 0
+    ns.db.craftersV2["Player-1-ME"].profs[129] = 75
+    st = ns.Crafts.RecipeStatus(blz)
+    assert st[1] == "learn" and st[2] == "learn?: You" and st[0].endswith("; skill needed and source not known")
+    ns.UI.Show("Professions")
+    btn = [f for f in g.STUB.frames.values() if getattr(f, "label", None) is not None
+           and f.label._text == "All recipes"][0]
+    btn.scripts["OnClick"](btn)
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert btn.label._text == "Profitable" and any(t.endswith("recipes. Status uses cached prices (an estimate); "
+        "profit needs a known recipe. Click a row for details in chat.") for t in texts)
 
 
 def main():

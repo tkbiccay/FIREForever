@@ -508,3 +508,9 @@ Check actual skill, item level, eligible variants, materials and yields on the F
    `bags` and `bank` counts. If `bank` is missing, run `/dump C_Container.GetContainerNumSlots(-1),
    C_Container.GetContainerNumSlots(5)` at the bank and report the numbers (the bank bag IDs are a classic guess).
 2. Log in on another character: Stock's first line ends with `Other characters hold about: <alt> ...`.
+
+## 35. All recipes
+
+Crafting tab, click "All recipes": a list of every recipe (the footer says how many). Scroll quickly through a
+few hundred rows: no stutter. Check one row of each status against the game (a recipe you know shows your name;
+an enchantment shows "unavailable: no item to sell"). Click "Profitable" to go back.
