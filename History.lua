@@ -205,16 +205,20 @@ function History.Stats(db, itemID, today, extra)
 end
 
 -- A saved gold series is usable: { d = { [slot] = day }, v = { [slot] = copper } } with numbers in matching slots.
+local function whole(n) return type(n) == "number" and n == n and n == math.floor(n) and n > -2 ^ 53 and n < 2 ^ 53 end
+History.Whole = whole
+
+-- Each day sits in its own ring slot (day % GOLD_DAYS + 1) with a whole, non-negative copper balance.
 function History.GoldSeriesOK(g)
     if type(g) ~= "table" or type(g.d) ~= "table" or type(g.v) ~= "table" then return false end
     for slot, day in pairs(g.d) do
         local v = g.v[slot]
-        if type(slot) ~= "number" or type(day) ~= "number" or day ~= day or type(v) ~= "number" or v ~= v then
+        if not whole(slot) or not whole(day) or day % History.GOLD_DAYS + 1 ~= slot or not whole(v) or v < 0 then
             return false
         end
     end
     for slot in pairs(g.v) do if g.d[slot] == nil then return false end end
-    return g.last == nil or (type(g.last) == "number" and g.last == g.last)
+    return g.last == nil or whole(g.last)
 end
 
 -- Gold: closing balance per character per day. key is a stable character id, never Name-Realm.

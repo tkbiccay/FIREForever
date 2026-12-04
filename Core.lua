@@ -27,6 +27,14 @@ ns.DEFAULTS = {
 -- Valid range of each numeric setting (finite, in its own units): anything else is damaged.
 ns.SETTING_RANGE = { minFlipProfit = { 1, 1e9 }, minVendorProfit = { 1, 1e9 }, staleDays = { 0, 365 },
     reserveGold = { 0, 1e7 }, goalGold = { 0, 1e7 }, relistCapPct = { 1, 100 } }
+-- A stored or entered setting value is usable: the default's type, and for numbers finite and in range.
+function ns.SettingValid(key, v)
+    local d = ns.DEFAULTS[key]
+    if type(v) ~= type(d) then return false end
+    if type(v) ~= "number" then return true end
+    local r = ns.SETTING_RANGE[key]
+    return v == v and (not r or (v >= r[1] and v <= r[2]))
+end
 
 -- Keep list: [itemID] = true, never offered for sale. Fails closed:
 -- - a valid itemID with any stored value is protected (unclear values too, until /fireforever unkeep);
@@ -201,8 +209,8 @@ function ns.Migrate(db)
     -- recounted every load (it caps growth, so it must match the map).
     local count, bad = 0, 0
     for id, ser in pairs(db.prices.items) do
-        if type(id) == "number" and type(ser) == "table" and type(ser.last) == "number" and ser.last == ser.last
-            and type(ser.p) == "string" then
+        if ns.History.Whole(id) and id > 0 and type(ser) == "table" and ns.History.Whole(ser.last)
+            and type(ser.p) == "string" and ser.p:match("^[%d:,%-]*$") then
             count = count + 1
         else
             db.prices.items[id] = nil
@@ -249,7 +257,17 @@ function ns.InitDB()
     if type(db.dbVersion) ~= "number" then db.dbVersion = ns.DB_VERSION end
     if type(db.loadCount) ~= "number" then db.loadCount = 0 end
     -- Settings: additive fields with defaults, so older saved data loads unchanged.
-    if type(db.settings) ~= "table" then db.settings = {} end
+    if db.settings ~= nil and type(db.settings) ~= "table" then
+        -- Damaged container: kept aside; the reserve inside it is unknown, so buy plans pause until it is set.
+        db.settingsRejected = type(db.settingsRejected) == "table" and db.settingsRejected or {}
+        db.settingsRejected.container = db.settings
+        db.reserveUnreadable = true
+        ns.Print("Your settings were damaged and reset. Buy plans are paused until you set the gold reserve again "
+            .. "(FIREForever window, Settings).")
+        db.settings = {}
+    elseif db.settings == nil then
+        db.settings = {} -- first load
+    end
     -- 0.19.0 raised the relist minimum from 1s to 50s (replay: far more gold per purchase). A value still at the
     -- old default was never chosen by the player, so it moves with the default once; a chosen value stays.
     -- A damaged revision (not a number) is treated as current: no default is moved on a guess.
@@ -264,9 +282,7 @@ function ns.InitDB()
     end
     for k, v in pairs(ns.DEFAULTS) do
         local cur = db.settings[k]
-        local lo, hi = ns.SETTING_RANGE[k] and ns.SETTING_RANGE[k][1], ns.SETTING_RANGE[k] and ns.SETTING_RANGE[k][2]
-        local bad = type(cur) ~= type(v)
-            or (type(v) == "number" and (cur ~= cur or cur < lo or cur > hi))
+        local bad = cur ~= nil and not ns.SettingValid(k, cur) or cur == nil
         if bad and cur ~= nil and k == "reserveGold" then
             -- Never lower a reserve on a guess: no plan spends anything until the player sets it again.
             db.reserveUnreadable = true

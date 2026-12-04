@@ -864,9 +864,8 @@ views.Settings = function(content)
         local function load() e:SetText(string.format("%g", ns.Setting(key) / scale)) end
         e:SetScript("OnEnterPressed", function()
             local n = tonumber(e:GetText())
-            local min = (key == "staleDays" or key == "reserveGold" or key == "goalGold") and 0 or 1
             if key == "relistCapPct" and n then n = math.min(n, 100) end
-            if n and n >= min and n < math.huge then
+            if n and ns.SettingValid(key, n * scale) then -- the same rule saved values must meet
                 ns.db.settings[key] = n * scale
                 if key == "reserveGold" then ns.db.reserveUnreadable = nil end
                 ns.Log("settings: %s = %d", key, n * scale)
