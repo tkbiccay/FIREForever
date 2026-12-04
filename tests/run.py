@@ -4035,6 +4035,21 @@ def test_post_price_follows_live_listings_after_handoff():
 
 
 
+def test_post_logs_the_client_deposit_quotes_once_and_never_prices_with_them():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    lua.execute("""C_AuctionHouse.CalculateCommodityDeposit = function(id, d, n)
+        if d == 2 then error('no') end if d == 3 then return 'x' end return 7 * n end""")
+    msg = posted(lua, ns, g, ah)
+    assert "POST at 9s 99c" in msg and "minus the deposit" in msg               # advice unchanged
+    quotes = [l for l in log_lines(ns) if "client deposit quotes" in l]
+    assert len(quotes) == 1 and "1=" in quotes[0] and "2=nil 3=nil" in quotes[0], quotes
+    lua.execute("issecretvalue = function(v) return v == 7 end")
+    q = ns.Handoff.DepositQuotes(ah.itemID, None, 1)
+    assert q[1] is None                                                          # hidden values never kept
+    lua.execute("issecretvalue = nil C_AuctionHouse.CalculateCommodityDeposit = nil")
+    assert ns.Handoff.DepositQuotes(ah.itemID, None, 1) is None                  # no API: nothing
+
+
 def test_post_price_review_for_loss_or_below_target():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Ledger.Add(ns.db, lua.table_from(dict(id="b", t=1, kind="buy", item="Thing", itemID=ah.itemID, qty=1,
