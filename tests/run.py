@@ -4465,6 +4465,13 @@ def test_favor_ranks_offers_by_gold_per_favor_for_your_side_and_balance():
     assert [x.itemID for x in r.est.values()] == [11]     # AH only where it beats the vendor
     assert [x.itemID for x in F.Rank(o, "H", None, value).sure.values()] == [13, 11, 10]   # balance unknown
     assert len(list(F.Rank(o, "H", 0, value).sure.values())) == 0
+    crates = F.Crates()
+    assert len(list(crates.items())) == 30 and crates[248688].level == 10    # every recorded crate parsed
+    c = lua.eval("{ level = 10, fill = { { 7, 20 }, { 8, 2 } } }")
+    price = lua.eval("function(id) return ({ [7] = 15, [8] = 100 })[id] end")
+    assert F.FillCost(c, price) == 20 * 15 + 2 * 100
+    assert F.FillCost(c, price, lua.eval("{ [7] = 25, [8] = 1 }")) == 100       # what you hold is free here
+    assert tuple(F.FillCost(c, lua.eval("function(id) if id == 7 then return 1 end end"))) == (None, 8)
 
 
 def test_favor_balance_command_and_next_step():
@@ -4488,6 +4495,11 @@ def test_favor_balance_command_and_next_step():
     out = printed(lua)
     assert any("you hold 95" in l for l in out), out
     assert any("Gor'mak: 30 Favor, a vendor pays" in l and "you can buy 3" in l for l in out), out
+    ns.Bags.Counts = lua.eval("function() return { [248688] = 1, [4306] = 10 } end")
+    ns.Prices.Auction = lua.eval("function(id) return ({ [2592] = 10, [4306] = 20, [2319] = 30 })[id] end")
+    ns.Prices.AuctionAge = lua.eval("function() return 0 end")
+    g.SlashCmdList["FIREFOREVER"]("favor")
+    assert any("in your bags: filling it costs about 14s" in l for l in printed(lua)), printed(lua)
     best = ns.Favor.Best()
     assert best.units == 3 and best.vendor == "Gor'mak" and best.favor == 30
     lua.execute("BAL = nil")

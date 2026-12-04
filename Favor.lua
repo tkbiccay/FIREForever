@@ -54,6 +54,36 @@ function Favor.Rank(offers, side, balance, value)
     return { sure = sure, est = est }
 end
 
+-- Parsed crates: { [crate itemID] = { level, fill = { { itemID, count } } } }.
+local crateList
+function Favor.Crates()
+    if crateList then return crateList end
+    crateList = {}
+    local d = ns.favorData
+    if type(d) ~= "table" or type(d.crates) ~= "string" then return crateList end
+    for crate, level, fill in d.crates:gmatch("(%d+),(%d+),([%d:|]+);") do
+        local c = { level = tonumber(level), fill = {} }
+        for item, n in fill:gmatch("(%d+):(%d+)") do c.fill[#c.fill + 1] = { tonumber(item), tonumber(n) } end
+        crateList[tonumber(crate)] = c
+    end
+    return crateList
+end
+
+-- Pure. What filling a crate costs at price(itemID) (copper per unit or nil), less what you hold
+-- (have[itemID] units, optional). Returns cost, or nil and the first item with no price.
+function Favor.FillCost(crate, price, have)
+    local cost = 0
+    for _, f in ipairs(crate.fill) do
+        local need = math.max(0, f[2] - (have and have[f[1]] or 0))
+        if need > 0 then
+            local p = price(f[1])
+            if not p then return nil, f[1] end
+            cost = cost + need * p
+        end
+    end
+    return cost
+end
+
 -- Favor you hold, from the client (currency id in FavorData.lua), or nil.
 function Favor.Balance()
     local ci, d = rawget(_G, "C_CurrencyInfo"), ns.favorData
@@ -123,6 +153,25 @@ ns.AddCommand("favor", "- what to buy with Merchant's Favor for the most gold", 
     if e and (not r.sure[1] or e.perFavor > r.sure[1].perFavor) then
         ns.Print(("  Or %s at %s: %d Favor, may fetch %s on the AH after the cut (est.)"):format(
             ns.Prices.Item(e.itemID) or ("item " .. e.itemID), vendorName(e.npc), e.favor, M(e.gold)))
+    end
+    -- A Waylaid Crate in your bags: what filling it costs at the AH now (Favor per crate is not in the data).
+    local bags = ns.Bags.Counts() or {}
+    local price = function(id)
+        local p, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
+        return p and age and age <= (ns.Setting("staleDays") or 2) and p or nil
+    end
+    for crate, c in pairs(Favor.Crates()) do
+        if (bags[crate] or 0) > 0 then
+            local cost, missing = Favor.FillCost(c, price, bags)
+            local name = ns.Prices.Item(crate) or ("crate " .. crate)
+            if cost then
+                ns.Print(("  %s in your bags: filling it costs about %s at the AH (after what you hold). How much "
+                    .. "Favor it gives is not known."):format(name, M(cost)))
+            else
+                ns.Print(("  %s in your bags: no recent AH price for %s, so no fill cost."):format(name,
+                    ns.Prices.Item(missing) or ("item " .. missing)))
+            end
+        end
     end
     ns.Log("favor: balance=%s side=%s sure=%d est=%d best=%s", tostring(balance), s, #r.sure, #r.est,
         tostring(r.sure[1] and r.sure[1].itemID))
