@@ -4567,6 +4567,30 @@ def test_crafts_record_a_finished_craft_in_the_ledger():
     g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "party1", "Cast-D", 2)                  # someone else
     assert len([e for e in ns.db.ledger.events.values() if e.kind == "craft"]) == 1
     assert any("several items" in l for l in log_lines(ns))
+def test_account_stock_snapshots_every_character_and_values_the_others():
+    lua, ns = ui_client()
+    g = lua.globals()
+    lua.execute("""
+BAGS_BY = { [0] = { { id = 100, n = 5 } }, [-1] = { { id = 100, n = 20 } } }
+C_Container.GetContainerNumSlots = function(b) return BAGS_BY[b] and #BAGS_BY[b] or 0 end
+C_Container.GetContainerItemID = function(b, s) return BAGS_BY[b][s].id end
+C_Container.GetContainerItemInfo = function(b, s) return { stackCount = BAGS_BY[b][s].n } end
+UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return "Banker" end""")
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    s = ns.db.stock["Player-1-BANKER"]
+    assert s.who == "Banker" and s.bags[100] == 5 and s.bank is None          # bank not seen yet
+    g.STUB.FireEvent("BANKFRAME_OPENED")
+    assert ns.db.stock["Player-1-BANKER"].bank[100] == 20
+    lua.execute("C_Container.GetContainerItemInfo = function() return {} end")  # an unreadable read
+    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
+    assert ns.db.stock["Player-1-BANKER"].bags[100] == 5                        # keeps the last good one
+    lua.execute('UnitGUID = function() return "Player-1-MAIN" end')
+    others = list(ns.Bags.Account().values())
+    assert [(a.who, a.units, a.vendor) for a in others] == [("Banker", 25, 25 * ns.Prices.Vendor(100))]
+    assert ns.Bags.Account() is not None and all(a.who != "Main" for a in others)
+    ns.UI.Show("Portfolio")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any("Other characters hold about: Banker" in t for t in texts)
 
 
 def main():

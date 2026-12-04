@@ -68,7 +68,7 @@ C = client API, L = our ledger.
 | Dungeon solo farms | random | F (`ind`, `dng`, `drop`) | [parked] until a character can solo |
 | Seasonal and holiday goods | market | F (`hol`), A history | [ ] |
 | Merchant's Favor and Waylaid Crates: fill crates at the cheapest material cost, buy what Favor vendors sell under its value | sure (vendor) or market | ForeverDB.net Favor data, A | [ ] |
-| Alt and bank stock as capital: what to sell, what not to buy again | sure / market | own per-character bag and bank snapshot | [ ] |
+| Alt and bank stock as capital: what to sell, what not to buy again | sure / market | own per-character bag and bank snapshot | [v] snapshot and value (check 34) / [ ] in the buy plan |
 
 More ideas, parked until their data is verified: reagent restock for other crafters (sell what crafters buy before
 raids), buying underpriced recipes to learn or resell, BoE world drops to DE or AH, cross-faction-free pricing

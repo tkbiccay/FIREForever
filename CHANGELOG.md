@@ -6,6 +6,9 @@
   first out) to what it makes, so a crafted item's sale shows real profit and used reagents leave Stock. Reagents
   with no recorded purchase count at no cost and are flagged in Profit. Recipes whose slots accept several items
   are not recorded yet (logged). Profit lists crafts as "Crafted" (check 33).
+- Account stock: each character's bags (and bank, when you open it) are saved, so the Stock tab on any character
+  says what the others hold and roughly what it is worth (vendor, or AH after the cut with a fresh price), up to
+  three characters. A failed read keeps the last good snapshot (check 34).
 ## 0.25.0 - 2026-12-04
 
 - Market feed runs for real: GitHub's hourly schedule never fired, so each run now polls Blizzard's AH data

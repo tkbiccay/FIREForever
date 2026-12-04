@@ -499,3 +499,9 @@ Check actual skill, item level, eligible variants, materials and yields on the F
    `ledger: craft <item> x1 recorded: ok`. If nothing is logged, run `/dump C_TradeSkillUI.GetRecipeSchematic(<recipe
    ID>, false).name` and report whether the recipe ID equals the craft's spell ID.
 4. Sell the crafted item on the AH and collect the mail: its sale shows profit against the reagents' cost.
+## 34. Account stock
+
+1. On your bank alt, open the bank once, then log out. `/dump FIREForeverDB.stock` (on that alt) lists it with
+   `bags` and `bank` counts. If `bank` is missing, run `/dump C_Container.GetContainerNumSlots(-1),
+   C_Container.GetContainerNumSlots(5)` at the bank and report the numbers (the bank bag IDs are a classic guess).
+2. Log in on another character: Stock's first line ends with `Other characters hold about: <alt> ...`.
