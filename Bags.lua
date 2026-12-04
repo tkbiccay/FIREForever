@@ -67,11 +67,17 @@ end
 
 -- Item counts across the bags for money matching: { [itemID] = count }, or nil if any slot could not be read
 -- exactly (financial evidence is all or nothing; Get's display defaults are not used here).
-function Bags.Counts()
+-- bags: optional list of bag IDs (default 0..BAGS).
+function Bags.Counts(bags)
     if not (fn(C_Container, "GetContainerNumSlots") and fn(C_Container, "GetContainerItemID")
         and fn(C_Container, "GetContainerItemInfo")) then return nil end
     local c = {}
-    for bag = 0, Bags.BAGS do
+    local list = bags
+    if not list then
+        list = {}
+        for b = 0, Bags.BAGS do list[#list + 1] = b end
+    end
+    for _, bag in ipairs(list) do
         local ok, slots = pcall(C_Container.GetContainerNumSlots, bag)
         if not ok or type(slots) ~= "number" or slots < 0 or slots > 200 or slots ~= math.floor(slots) then
             return nil
@@ -208,7 +214,65 @@ ns.AddCommand("unkeep", "<item> - take an item off the keep list", function(args
     setKeep(id, false)
 end)
 
+-- Account stock: every character's bags (and bank, when it was last open), saved so any character sees what the
+-- account holds: db.stock[GUID] = { who, at, bags = { [itemID] = n }, bank = { [itemID] = n }, bankAt }.
+-- A read that fails anywhere keeps the previous snapshot (all or nothing). Bank: the bank slots (-1) and bank
+-- bags (BAGS + 1 .. BAGS + 7), classic layout (check 34).
+Bags.BANK_BAGS = { -1 }
+for b = Bags.BAGS + 1, Bags.BAGS + 7 do Bags.BANK_BAGS[#Bags.BANK_BAGS + 1] = b end
+local bankOpen = false
+function Bags.Snapshot()
+    local okG, key = pcall(rawget(_G, "UnitGUID") or error, "player")
+    if not (ns.db and okG and type(key) == "string") then return end
+    ns.db.stock = type(ns.db.stock) == "table" and ns.db.stock or {}
+    local s = type(ns.db.stock[key]) == "table" and ns.db.stock[key] or {}
+    local bags = Bags.Counts()
+    if bags then s.bags, s.at = bags, time and time() or 0 end
+    if bankOpen then
+        local bank = Bags.Counts(Bags.BANK_BAGS)
+        if bank then s.bank, s.bankAt = bank, time and time() or 0 end
+    end
+    s.who = type(UnitName) == "function" and UnitName("player") or s.who
+    ns.db.stock[key] = s
+end
+
+-- What the account's other characters hold, valued: { { who, at, bankAt, units, vendor, ah } } (ah = what the
+-- items with a fresh AH price would fetch after the cut: an estimate), most valuable first. This character's own
+-- bags are in Sell.
+function Bags.Account()
+    local okG, me = pcall(rawget(_G, "UnitGUID") or error, "player")
+    local out = {}
+    for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
+        if not (okG and key == me) and type(s) == "table" then
+            local r = { who = s.who or "?", at = s.at, bankAt = s.bankAt, units = 0, vendor = 0, ah = 0 }
+            for _, part in ipairs({ s.bags, s.bank }) do
+                for id, n in pairs(type(part) == "table" and part or {}) do
+                    if type(id) == "number" and type(n) == "number" and n > 0 then
+                        r.units = r.units + n
+                        r.vendor = r.vendor + (ns.Prices.Vendor(id) or 0) * n
+                        local ah, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
+                        if ah and age and age <= (ns.Setting("staleDays") or 2) then
+                            r.ah = r.ah + ns.Deals.Net(ah) * n
+                        end
+                    end
+                end
+            end
+            out[#out + 1] = r
+        end
+    end
+    table.sort(out, function(a, b) return math.max(a.vendor, a.ah) > math.max(b.vendor, b.ah) end)
+    return out
+end
+
 ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
     Bags.dirty = true
+    Bags.Snapshot()
     if ns.Changed then ns.Changed("sell") end
 end)
+ns.RegisterEvent("BANKFRAME_OPENED", function()
+    bankOpen = true
+    Bags.Snapshot()
+end)
+ns.RegisterEvent("PLAYERBANKSLOTS_CHANGED", function() Bags.Snapshot() end)
+ns.RegisterEvent("BANKFRAME_CLOSED", function() bankOpen = false end)
+ns.RegisterEvent("PLAYER_LOGIN", function() Bags.Snapshot() end)

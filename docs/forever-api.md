@@ -149,3 +149,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetTime()` and `time()` supply monotonic and epoch seconds; trading windows emit SHOW/CLOSED events. | Unverified | 2026-12-03 | 31 |
 
 | Disenchant skill thresholds and yield table are unverified Forever seed values from Disenchantry. | [addon] / Unverified | 2026-12-03 | 32 |
+| Bank contents: bag -1 (bank slots) and bags 5-11 (bank bags) through C_Container while the bank is open; `BANKFRAME_OPENED`, `PLAYERBANKSLOTS_CHANGED`, `BANKFRAME_CLOSED`. Bags.Snapshot relies on these. | Unverified | 2026-12-04 | 34 |

@@ -630,9 +630,17 @@ views.Portfolio = function(content)
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end
         end
+        local others = {}
+        for _, a in ipairs(ns.Bags.Account()) do
+            if a.units > 0 and #others < 3 then
+                others[#others + 1] = string.format("%s %s (vendor %s%s)", a.who, money(math.max(a.vendor, a.ah)),
+                    money(a.vendor), a.bankAt and "" or ", bank not seen")
+            end
+        end
         head:SetText(string.format("Items you bought on the AH and still hold: you paid %s, worth about %s%s. "
             .. "Profit if sold = worth after the 5%% AH cut, minus what you paid.", money(cost), money(value),
-            unvalued > 0 and string.format(" (%d without a price)", unvalued) or ""))
+            unvalued > 0 and string.format(" (%d without a price)", unvalued) or "")
+            .. (#others > 0 and ("  Other characters hold about: " .. table.concat(others, "; ") .. ".") or ""))
         tbl:SetData(rows, function(r, l)
             ledgerItemCell(r, l)
             r.cells[2]:SetText(l.qty)

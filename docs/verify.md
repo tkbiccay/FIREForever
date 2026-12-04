@@ -489,3 +489,10 @@ Open and close AH/mail/vendor/crafting windows, including overlap. Profit must c
 ## 32. Disenchant seed model
 
 Check actual skill, item level, eligible variants, materials and yields on the Forever client before enabling funded or destructive advice. Confirm price age and scoped material demand. Equipment remains Check, never a destructive recommendation.
+
+## 34. Account stock
+
+1. On your bank alt, open the bank once, then log out. `/dump FIREForeverDB.stock` (on that alt) lists it with
+   `bags` and `bank` counts. If `bank` is missing, run `/dump C_Container.GetContainerNumSlots(-1),
+   C_Container.GetContainerNumSlots(5)` at the bank and report the numbers (the bank bag IDs are a classic guess).
+2. Log in on another character: Stock's first line ends with `Other characters hold about: <alt> ...`.
