@@ -264,6 +264,26 @@ function Bags.Account()
     return out
 end
 
+-- Units of one item held across the account, from the saved snapshots: { mine = this character's bags and bank,
+-- others = { { who, n } } (most first) }. Snapshots can be old (bank is saved only when opened): advice, not stock.
+function Bags.Held(itemID)
+    local okG, me = pcall(rawget(_G, "UnitGUID") or error, "player")
+    local out = { mine = 0, others = {} }
+    for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
+        if type(s) == "table" then
+            local n = 0
+            for _, part in ipairs({ s.bags, s.bank }) do
+                local c = type(part) == "table" and part[itemID]
+                if type(c) == "number" and c > 0 and c == math.floor(c) then n = n + c end
+            end
+            if n > 0 and okG and key == me then out.mine = n
+            elseif n > 0 then out.others[#out.others + 1] = { who = tostring(s.who or "?"), n = n } end
+        end
+    end
+    table.sort(out.others, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.who < b.who end)
+    return out
+end
+
 ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
     Bags.dirty = true
     Bags.Snapshot()

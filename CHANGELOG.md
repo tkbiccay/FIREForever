@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.26.0 - 2026-12-04
+
+- Shopping lists say what you already hold: each reagent line ends with "(you have 12; Banker: 40)" from the
+  saved bag and bank snapshots of every character, so you never buy what an alt already has. Advice only: the
+  amounts to buy are unchanged (bank counts update when that character opens the bank).
+
 - Recipes from Blizzard: a weekly workflow (`recipes.yml`) reads every Forever recipe from Blizzard's Game Data
   API and merges it with ForeverDB.net's list. Blizzard's reagents, output and quantity win; ForeverDB.net keeps
   the game's recipe ID, skill and where it is learned. Recipes only Blizzard lists appear in "All recipes" with
