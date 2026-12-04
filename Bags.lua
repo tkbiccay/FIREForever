@@ -264,6 +264,29 @@ function Bags.Account()
     return out
 end
 
+-- The other character holding the most junk (grey, quality 0: vendor-only, never kept) by vendor value, from the
+-- saved snapshots: { who, vendor } or nil. Items on the keep list and uncached items are left out.
+function Bags.AltJunk()
+    local okG, me = pcall(rawget(_G, "UnitGUID") or error, "player")
+    local keep = ns.db and type(ns.db.keep) == "table" and ns.db.keep or {}
+    local best
+    for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
+        if not (okG and key == me) and type(s) == "table" then
+            local v = 0
+            for _, part in ipairs({ s.bags, s.bank }) do
+                for id, n in pairs(type(part) == "table" and part or {}) do
+                    if type(id) == "number" and type(n) == "number" and n > 0 and not keep[id]
+                        and ns.Prices.Class(id).quality == 0 then
+                        v = v + (ns.Prices.Vendor(id) or 0) * n
+                    end
+                end
+            end
+            if v > 0 and (not best or v > best.vendor) then best = { who = tostring(s.who or "?"), vendor = v } end
+        end
+    end
+    return best
+end
+
 -- Units of one item held across the account, from the saved snapshots: { mine = this character's bags and bank,
 -- others = { { who, n } } (most first) }. Snapshots can be old (bank is saved only when opened): advice, not stock.
 function Bags.Held(itemID)

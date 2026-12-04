@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.27.3 - 2026-12-04
+
+- Next step: "Make N crafts" when every reagent is already in your bags (no more "Buy reagents ... spend 0").
+- Next step: when nothing is left to do here, "Vendor Banker's junk" if another character holds at least 1 gold
+  of grey items (from its last bag and bank snapshot; keep list respected).
+
 ## 0.27.2 - 2026-12-04
 
 - Posting logs the deposit the game quotes for each duration (check 36), and the selftest says whether the

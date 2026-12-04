@@ -13,13 +13,15 @@ local Cycle = {}
 ns.Cycle = Cycle
 
 Cycle.SCAN_STALE = 30 * 60 -- a scan older than this is redone before buying
+Cycle.ALT_MIN = 10000      -- another character's vendor value worth a log-in (1 gold)
 
 -- s: { now, lastScan, scanning, scanPages, stopped, ahOpen, newMail, reposts, deals,
---      plan = { qty, crafts, cost, profit }, post = { n, total }, vendor = { n, total }, listed }
+--      plan = { qty, crafts, cost, profit, craftCost, craftProfit }, post = { n, total }, vendor = { n, total },
+--      listed, alt = { who, vendor } (the other character holding the most junk vendor value, if any) }
 -- (missing numbers count as 0). lastScan: when the last COMPLETE scan finished. stopped: why the latest
 -- scan stopped early, if it is newer than the last complete one.
 -- Returns { step, view, title, detail } where step is one of "scanning", "repost", "collect", "scan",
--- "buy", "craft", "depth", "post", "vendor", "done", and view the tab that does it (nil: nothing to open).
+-- "buy", "craft", "depth", "post", "vendor", "alt", "done", and view the tab that does it (nil: nothing to open).
 function Cycle.Next(s)
     s = s or {}
     local plan, post, vendor = s.plan or {}, s.post or {}, s.vendor or {}
@@ -54,6 +56,11 @@ function Cycle.Next(s)
     end
     if (plan.crafts or 0) > 0 then
         local cost, profit = plan.craftCost or plan.cost, plan.craftProfit or plan.profit
+        if (cost or 0) == 0 then -- every reagent is already in your bags
+            return { step = "craft", view = "Professions", title = string.format("Make %d crafts", plan.crafts),
+                detail = string.format("The reagents are in your bags. Craft, then sell to a vendor: +%s.",
+                    ns.Money.Format(profit or 0)) }
+        end
         return { step = "craft", view = "Professions", title = string.format("Buy reagents for %d crafts", plan.crafts),
             detail = string.format("Spend %s for +%s. Follow the plan in Crafting, craft, then sell to a vendor.",
                 ns.Money.Format(cost), ns.Money.Format(profit)) }
@@ -70,6 +77,12 @@ function Cycle.Next(s)
     if (vendor.n or 0) > 0 then
         return { step = "vendor", view = "Sell", title = string.format("Vendor %d items", vendor.n),
             detail = string.format("Worth %s at any vendor.", ns.Money.Format(vendor.total)) }
+    end
+    local alt = s.alt
+    if type(alt) == "table" and (alt.vendor or 0) >= Cycle.ALT_MIN then
+        return { step = "alt", view = "Portfolio", title = "Vendor " .. tostring(alt.who) .. "'s junk",
+            detail = string.format("%s holds about %s of junk (grey items, last seen in bags and bank). Log in there "
+                .. "and sell it to a vendor.", tostring(alt.who), ns.Money.Format(alt.vendor)) }
     end
     return { step = "done", title = "All done: log out",
         detail = (s.listed or 0) > 0 and string.format("%d auctions are up. Come back later to collect the gold.",
