@@ -62,16 +62,18 @@ function Deals.SellAdvice(count, ah, ageDays, vendor, bound, staleDays, median, 
     end
     if not bound and positive(median) and positive(recentLow)
         and recentLow * 100 < median * (100 - Deals.HOLD_BELOW) then
-        local heldNet = Deals.Net(median)
-        if not hasVendor or heldNet > vendor then
-            return { where = "hold", unit = median, total = heldNet * count, stale = false, now = recentLow }
+        -- Totals take the cut on the whole sale (each part's cut rounds down, so selling in parts can only pay
+        -- more): conservative, as on one invoice.
+        local heldTotal = Deals.Net(median * count)
+        if not hasVendor or heldTotal > vendor * count then
+            return { where = "hold", unit = median, total = heldTotal, stale = false, now = recentLow }
         end
     end
     if hasAH then
-        local net = Deals.Net(ah)
-        if not hasVendor or net > vendor then
+        local total = Deals.Net(ah * count)
+        if not hasVendor or total > vendor * count then
             local stale = type(ageDays) ~= "number" or ageDays > (staleDays or 2)
-            return { where = "ah", unit = ah, total = net * count, stale = stale }
+            return { where = "ah", unit = ah, total = total, stale = stale }
         end
     end
     return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
@@ -91,8 +93,8 @@ function Deals.QuestPick(choices)
         local n = positive(c.count) and c.count or 1
         if positive(c.vendor) and c.vendor * n > sure then pick, sure = i, c.vendor * n end
         if TRADABLE[c.bindType] and c.liquid == true and positive(c.ah) and type(c.ageDays) == "number"
-            and c.ageDays >= 0 and c.ageDays <= Deals.QUEST_STALE and Deals.Net(c.ah) * n > est then
-            best, est = i, Deals.Net(c.ah) * n
+            and c.ageDays >= 0 and c.ageDays <= Deals.QUEST_STALE and Deals.Net(c.ah * n) > est then
+            best, est = i, Deals.Net(c.ah * n)
         end
     end
     if best and est <= sure then best, est = nil, 0 end

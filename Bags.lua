@@ -252,7 +252,7 @@ function Bags.Account()
                         r.vendor = r.vendor + (ns.Prices.Vendor(id) or 0) * n
                         local ah, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
                         if ah and age and age <= (ns.Setting("staleDays") or 2) then
-                            r.ah = r.ah + ns.Deals.Net(ah) * n
+                            r.ah = r.ah + ns.Deals.Net(ah * n) -- the cut on the whole sale: conservative
                         end
                     end
                 end

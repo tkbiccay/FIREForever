@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Audit P2 money follow-ups: sale totals take the AH cut on the whole sale (conservative); a stale price is never the
+  final price to post at; deposits age by the clock even when nothing else happens; sales of crafted items are
+  reported apart from vendor sales worked out from bags; old craft and deposit ids and old late mails no longer
+  grow saved data forever; a blocked ledger compaction waits before trying again.
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials

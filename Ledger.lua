@@ -337,7 +337,7 @@ end
 
 local TOTALS = { "profit", "proceeds", "cogs", "fees", "sales", "units", "unknownUnits", "unknownProceeds",
     "unresolvedSales", "inferredSales", "inferredProfit", "buys", "spent", "depositsPaid", "depositsRefunded",
-    "unmatchedRefunds", "inferredDeposits", "crafts", "craftsUnmatched" }
+    "unmatchedRefunds", "inferredDeposits", "crafts", "craftsUnmatched", "provisionalSales", "provisionalProfit" }
 
 local function newTotals()
     local r = { items = {} }
@@ -378,7 +378,10 @@ local function accumulate(r, e, x)
                 r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + known - x.cost
             elseif (x.craftUnits or 0) > 0 then -- basis from a recorded craft: provisional, not confirmed
                 local part = math.floor(proceeds * x.craftUnits / e.qty)
-                r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + part - x.craftCost
+                -- counted apart from vendor sales worked out from bags (inferred), but kept out of confirmed profit
+                r.provisionalSales = r.provisionalSales + 1
+                r.provisionalProfit = r.provisionalProfit + part - x.craftCost
+                r.inferredProfit = r.inferredProfit + part - x.craftCost
             end
             local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
             it.profit, it.units = it.profit + known - x.cost, it.units + m
@@ -438,7 +441,16 @@ function Ledger.Add(db, ev)
         return true, "late"
     end
     L.events[#L.events + 1] = e
-    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then Ledger.Compact(db) end
+    -- Compact when over the cap; if a compaction could not move the cut (recent sales are kept unfolded), try
+    -- again only after another DROP_BATCH events, not on every new one.
+    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH
+        and #L.events >= (tonumber(L.compactRetryAt) or 0) then
+        if Ledger.Compact(db) == 0 then
+            L.compactRetryAt = #L.events + Ledger.DROP_BATCH
+        else
+            L.compactRetryAt = nil
+        end
+    end
     return true
 end
 
@@ -511,6 +523,23 @@ function Ledger.Compact(db, keep)
         local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
         if hour and hour * 3600 < limit then L.ids[id] = nil end
     end
+    -- Ids from live events (a craft's cast, a deposit seen at posting) are never offered again once the
+    -- session that saw them is over: a folded one older than a day is pruned too (mail ids keep the rule above).
+    for e in pairs(folded) do
+        if type(e.id) == "string" and not e.id:match("|%-?%d+#%d+$") and not e.id:match("|%-?%d+$")
+            and e.t < cutT - 86400 then
+            L.ids[e.id] = nil
+        end
+    end
+    -- Late mails older than a mail lifetime are kept as a count (Report.late still includes them), not as records.
+    if type(L.late) == "table" then
+        local keepLate = {}
+        for _, e in ipairs(L.late) do
+            if (tonumber(e.t) or 0) < limit then L.lateDropped = (tonumber(L.lateDropped) or 0) + 1
+            else keepLate[#keepLate + 1] = e end
+        end
+        L.late = keepLate
+    end
     Ledger.lastDropped = count -- the adapter logs it
     return count
 end
@@ -551,7 +580,7 @@ function Ledger.Report(db, fromT, toT, now)
     r.netDeposits = r.depositsPaid - r.depositsRefunded
     r.profit = r.profit - r.netDeposits
     r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
-    r.late = type(L.late) == "table" and #L.late or 0
+    r.late = (type(L.late) == "table" and #L.late or 0) + (tonumber(L.lateDropped) or 0)
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))
     r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0) or nil
