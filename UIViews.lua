@@ -684,7 +684,7 @@ views.Portfolio = function(content)
             local id = l.itemID or ns.Prices.IDFromName(l.item)
             local unit, source = unitValue(id, today)
             l.value = unit and unit * l.qty or nil
-            l.net = unit and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
+            l.net = unit and not l.partial and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
             l.source = source
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end
@@ -703,7 +703,8 @@ views.Portfolio = function(content)
         tbl:SetData(rows, function(r, l)
             ledgerItemCell(r, l)
             r.cells[2]:SetText(l.qty)
-            r.cells[3]:SetText(money(l.cost))
+            r.cells[3]:SetText(l.partial and "unknown" or money(l.cost))
+            if l.partial then color(r.cells[3], C.dim) end
             r.cells[4]:SetText(l.value and money(l.value) or "no price")
             if not l.value then color(r.cells[4], C.dim) end
             if l.net then
@@ -797,20 +798,40 @@ views.Reports = function(content)
         if skippedVendor > 0 then
             notes[#notes + 1] = string.format("%d vendor sales could not be read and were left out.", skippedVendor)
         end
+        if (r.craftsUnmatched or 0) > 0 then
+            notes[#notes + 1] = string.format("%d crafts used reagents with no recorded purchase, or bought around "
+                .. "the same hour: what they made has an unknown cost, so its sales are not counted as profit.",
+                r.craftsUnmatched)
+        end
+        local skippedCrafts = tonumber(L.craftsSkipped) or 0
+        if skippedCrafts > 0 then
+            notes[#notes + 1] = string.format("%d crafts were not recorded (output varies, or a reagent slot takes "
+                .. "several or optional items): their reagents may still show in Stock.", skippedCrafts)
+        end
+        if (r.crafts or 0) > 0 then
+            notes[#notes + 1] = "Profit from selling crafted items is an estimate until crafting records are checked "
+                .. "in game (check 33)."
+        end
         notes[#notes + 1] = "Each sale is matched to your earliest AH purchase of the same item, on any character; "
-            .. "farmed or crafted copies count against those purchases too."
+            .. "farmed copies count against those purchases too. A craft carries its reagents' cost to what it makes."
         lines[4]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
             row.cells[2]:SetText(e.void and "Cancelled" or e.kind == "buy" and "Bought" or e.kind == "deposit"
-                and "Deposit" or "Sold")
+                and "Deposit" or e.kind == "craft" and "Crafted" or "Sold")
             color(row.cells[2], e.void and C.dim or e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad
                 or C.dim)
             row.cells[3]:SetText(e.qty)
             local amount = e.kind == "sell" and e.fee and (e.gross - e.fee) or e.gross
-            row.cells[4]:SetText((e.kind == "deposit" and "-" or "") .. money(amount))
-            row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
-            row.tip = e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
+            row.cells[4]:SetText(e.kind == "craft" and "" or ((e.kind == "deposit" and "-" or "") .. money(amount)))
+            local when = e.kind == "craft" and e.at or e.t
+            row.cells[5]:SetText(date and date(e.kind == "craft" and "%d %b %H:%M" or "%d %b %H:00", when)
+                or tostring(when))
+            local used = {}
+            for _, g in ipairs(e.kind == "craft" and e.reagents or {}) do used[#used + 1] = g.qty .. " x " .. g.item end
+            row.tip = e.kind == "craft" and ("Made from " .. table.concat(used, ", ") .. ". Their purchase cost "
+                .. "becomes this item's cost, counted when it sells.")
+                or e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
                 "Sold for %s, AH cut %s. Times are approximate (from the mail).", money(e.gross),
                 e.fee and money(e.fee) or "unknown") or nil
         end, "No AH purchases or sales yet. After buying or selling on the AH, open your mailbox: FIREForever "
