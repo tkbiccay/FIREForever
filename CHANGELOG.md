@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Recipes from Blizzard: a weekly workflow (`recipes.yml`) reads every Forever recipe from Blizzard's Game Data
+  API and merges it with ForeverDB.net's list. Blizzard's reagents, output and quantity win; ForeverDB.net keeps
+  the game's recipe ID, skill and where it is learned. Recipes only Blizzard lists appear in "All recipes" with
+  skill "?" and "skill needed and source not known"; they are never counted as known. First Aid is included.
+  Changes arrive as a pull request (`data/recipes`) after the tests pass; the raw API reply is never stored.
+
 - All recipes: the Crafting tab has an "All recipes" button listing every recipe in the game (2,494), with
   profession, skill, who knows it ("You", an alt, "learn: Name", "Name 120/300" or "nobody") and a status:
   "+X sure", "~+X AH", "not profitable", "no price: <why>", or "unavailable: no item to sell / random output".

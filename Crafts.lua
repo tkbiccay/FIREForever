@@ -334,7 +334,7 @@ end
 -- Catalogue discovery is display-only: never feed catalogue recipes into the funded allocator.
 local CATALOG_LINES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting",
     [202] = "Engineering", [165] = "Leatherworking", [197] = "Tailoring", [182] = "Herbalism",
-    [186] = "Mining", [393] = "Skinning", [185] = "Cooking", [356] = "Fishing" }
+    [186] = "Mining", [393] = "Skinning", [185] = "Cooking", [356] = "Fishing", [129] = "First Aid" }
 
 function Crafts.ReadCharacter()
     local key, market = charKey(), scope()
@@ -538,8 +538,10 @@ end
 -- "nobody", "unavailable") and who. Priced with cached prices like the profitable list (an estimate).
 function Crafts.RecipeStatus(e)
     local names, best = whoFor(e.recipeID, e.line)
+    local known = (e.skill or 0) > 0 -- 0: the skill needed is not known (a recipe only Blizzard's data lists)
     local who
     if #names > 0 then who = table.concat(names, ", ")
+    elseif best and not known then who = "learn?: " .. best.who
     elseif best and best.rank >= (e.skill or 0) then who = "learn: " .. best.who
     elseif best then who = string.format("%s %d/%d", best.who, best.rank, e.skill or 0)
     else who = "nobody" end
@@ -558,7 +560,8 @@ function Crafts.RecipeStatus(e)
     end
     if #names == 0 then
         kind = best and best.rank >= (e.skill or 0) and "learn" or best and "skill" or "nobody"
-        status = status .. (kind == "learn" and ("; learn from " .. e.learn) or kind == "skill"
+        status = status .. (kind == "learn" and not known and "; skill needed and source not known"
+            or kind == "learn" and ("; learn from " .. e.learn) or kind == "skill"
             and ("; needs " .. tostring(e.profession) .. " " .. e.skill) or "; nobody has " .. tostring(e.profession))
     end
     return status, kind, who

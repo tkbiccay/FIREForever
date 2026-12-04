@@ -4186,6 +4186,56 @@ def _market():
     return m
 
 
+def _tool(name):
+    import importlib.util
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / (name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    finally:
+        sys.path.remove(str(ROOT / "tools"))
+
+
+def test_blizzard_recipes_merge_into_foreverdb_rows_without_inventing_ids():
+    b, s = _tool("build_recipes"), _tool("blizzard_static")
+    fdb = {197: [
+        {"id": 2385, "name": "Brown Linen Vest", "skill": 10, "item": 2568, "qty": 1.0, "random": False,
+         "learn": "t", "reagents": [(2996, 1), (2320, 1)]},
+        {"id": 3914, "name": "Brown Linen Pants", "skill": 30, "item": 4343, "qty": 1.0, "random": False,
+         "learn": "t", "reagents": [(2996, 2)]},
+        {"id": 7, "name": "Twin A", "skill": 1, "item": 50, "qty": 1.0, "random": False, "learn": "a",
+         "reagents": [(1, 1)]},
+        {"id": 8, "name": "Twin B", "skill": 1, "item": 50, "qty": 1.0, "random": False, "learn": "a",
+         "reagents": [(2, 1)]}]}
+    bz = [s.recipe_row({"id": 2359, "name": "Brown Linen Vest", "crafted_item": {"id": 2568},
+                        "reagents": [{"reagent": {"id": 2320}, "quantity": 1},
+                                     {"reagent": {"id": 2996}, "quantity": 1}],
+                        "crafted_quantity": {"value": 1}}, 197),
+          s.recipe_row({"id": 2360, "name": "Brown Linen Pants", "crafted_item": {"id": 4343},   # reagents fixed
+                        "reagents": [{"reagent": {"id": 2996}, "quantity": 3}], "crafted_quantity": {"value": 1}},
+                       197),
+          s.recipe_row({"id": 2361, "name": "Twin C", "crafted_item": {"id": 50},                # ambiguous output
+                        "reagents": [{"reagent": {"id": 3}, "quantity": 1}], "crafted_quantity": {"value": 1}},
+                       197),
+          s.recipe_row({"id": 2362, "name": "Lucky Bag", "crafted_item": {"id": 60},
+                        "reagents": [{"reagent": {"id": 4}, "quantity": "x"}, {"reagent": {"id": 5}, "quantity": 1}],
+                        "crafted_quantity": {"minimum": 1, "maximum": 3}}, 129)]
+    assert bz[3]["random"] and bz[3]["reagents"] == [[5, 1]]                # bad quantity dropped, range = random
+    rows = b.merge(fdb, bz)
+    t = {r["id"]: r for r in rows[197]}
+    assert t[2385]["source"] == "both" and t[2385]["skill"] == 10           # game ID, skill and source kept
+    assert t[3914]["source"] == "both" and t[3914]["reagents"] == [(2996, 3)] and t[3914]["learn"] == "t"
+    assert t[7]["source"] == t[8]["source"] == "foreverdb"                  # never guessed between twins
+    assert t[10002361]["skill"] == 0 and t[10002361]["learn"] == "?" and t[10002361]["source"] == "blizzard"
+    assert rows[129][0]["id"] == 10002362
+    text, counts = b.lua(rows, "test")
+    assert counts == {"priced": 5, "other": 1}                              # the random bag is listed, not priced
+    assert "10002362,60,r,0,?" in text and "[129] =" in text
+    assert "fdb" not in fdb[197][0] and fdb[197][1]["reagents"] == [(2996, 2)]   # input rows not mutated
+
+
 def test_market_feed_counts_sales_only_where_an_auction_cannot_have_expired():
     m = _market()
     data = {"auctions": [{"id": 1, "item": {"id": 10}, "quantity": 5, "time_left": "VERY_LONG"},
@@ -4542,7 +4592,9 @@ def test_all_recipes_lists_every_recipe_with_a_status_and_who():
     lua, ns = ui_client()
     lua.execute(CRAFT)
     g = lua.globals()
-    assert len(ns.Crafts.AllRecipes()) == 2302 + 192                       # every recipe in RecipeData.lua
+    data = (ROOT / "RecipeData.lua").read_text().split("ns.recipeNames")[0]
+    rows = len(re.findall(r"[;\"](\d+),(\d+),", data))                    # one per recipe, priced or not
+    assert len(ns.Crafts.AllRecipes()) == rows >= 2302 + 192               # every recipe in RecipeData.lua
     ns.recipeCatalog = lua.eval('{ [185] = ";1,100,2,1,a,502:3;9001,100,1,300,t,502:1;", '
                                 '[197] = ";9002,100,1,1,i4306,502:1;" }')
     ns.recipeOther = lua.eval('{ [333] = ";9003,0,e,1,t;", [185] = ";9004,100,r,50,t;" }')
@@ -4558,6 +4610,12 @@ def test_all_recipes_lists_every_recipe_with_a_status_and_who():
     assert st[9004][0] == "unavailable: random output"
     ns.db.craftersV2["Player-1-ME"].profs[185] = 300
     assert ns.Crafts.RecipeStatus(entries[9001])[1] == "learn"                      # can learn it now
+    ns.recipeCatalog = lua.eval('{ [129] = ";10002359,100,1,0,?,502:1;" }')    # Blizzard-only: skill unknown
+    blz = ns.Crafts.AllRecipesFrom(ns.recipeCatalog, lua.table())[1]
+    assert blz.profession == "First Aid" and blz.skill == 0
+    ns.db.craftersV2["Player-1-ME"].profs[129] = 75
+    st = ns.Crafts.RecipeStatus(blz)
+    assert st[1] == "learn" and st[2] == "learn?: You" and st[0].endswith("; skill needed and source not known")
     ns.UI.Show("Professions")
     btn = [f for f in g.STUB.frames.values() if getattr(f, "label", None) is not None
            and f.label._text == "All recipes"][0]

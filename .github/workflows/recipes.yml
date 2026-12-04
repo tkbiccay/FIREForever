@@ -1,0 +1,65 @@
+name: recipes
+
+# Every Forever crafting recipe from Blizzard's Game Data API (tools/blizzard_static.py, about 2,600 requests at 20
+# a second), merged with ForeverDB.net's data into RecipeData.lua (tools/build_recipes.py). Weekly and on demand.
+# The raw API reply is a temporary build input, never committed or cached (Blizzard's 30-day rule). A changed
+# RecipeData.lua goes to the branch data/recipes as a pull request after the tests pass, so recipe changes are
+# reviewed before they reach main. Does nothing without BLIZZARD_CLIENT_ID / BLIZZARD_CLIENT_SECRET.
+on:
+  schedule:
+    - cron: "41 3 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: recipes
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      MARKET_REGION: ${{ vars.MARKET_REGION || 'eu' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Skip without API keys
+        id: keys
+        run: |
+          if [ -z "$BLIZZARD_CLIENT_ID" ] || [ -z "$BLIZZARD_CLIENT_SECRET" ]; then
+            echo "No Blizzard API secrets: nothing to do."; echo "on=false" >> "$GITHUB_OUTPUT"
+          else echo "on=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.keys.outputs.on == 'true'
+        uses: actions/checkout@v7
+      - if: steps.keys.outputs.on == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Fetch recipes and build RecipeData.lua
+        if: steps.keys.outputs.on == 'true'
+        run: |
+          python tools/blizzard_static.py "$RUNNER_TEMP/blizzard-recipes.json"
+          python tools/build_recipes.py "$RUNNER_TEMP/blizzard-recipes.json"
+          rm -f "$RUNNER_TEMP/blizzard-recipes.json"
+      - name: Open a pull request after the tests pass
+        if: steps.keys.outputs.on == 'true'
+        run: |
+          if git diff --quiet -- RecipeData.lua; then echo "RecipeData.lua unchanged"; exit 0; fi
+          git diff --stat -- RecipeData.lua
+          python -m pip install --quiet lupa
+          python tests/run.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B data/recipes
+          git add RecipeData.lua
+          git commit -m "Data: recipes from Blizzard's Game Data API and ForeverDB.net ($(date -u +%F))"
+          git push --force origin data/recipes
+          gh pr view data/recipes --json number >/dev/null 2>&1 || gh pr create --head data/recipes --base main \
+            --title "Data: recipes from Blizzard's Game Data API" \
+            --body "Built by the recipes workflow: RecipeData.lua from Blizzard's static-forever recipes merged with ForeverDB.net. Review the reagent changes before merging." \
+            || echo "Could not open a pull request (Actions may not create PRs here): branch data/recipes is pushed."
