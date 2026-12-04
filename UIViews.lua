@@ -366,11 +366,70 @@ views.Professions = function(content)
     tbl:SetPoint("TOPLEFT", 0, -46)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(r) ns.Crafts.Search(r) end
+    -- "All recipes": every recipe of the game with its status (profit, not profitable, no price, unavailable)
+    -- and who knows it or could learn it. Rows are priced only when shown (the table draws visible rows only).
+    local all = UI.Table(v, { { "Recipe", 160 }, { "Profession", 82 }, { "Skill", 36, "RIGHT" }, { "Who", 92 },
+        { "Status", 186 } })
+    all:SetPoint("TOPLEFT", 0, -46)
+    all:SetPoint("BOTTOMRIGHT", 0, 18)
+    all:Hide()
+    local showAll = false
+    local toggle = UI.Button(v, "All recipes", 96, 18, function(b)
+        showAll = not showAll
+        b.label:SetText(showAll and "Profitable" or "All recipes")
+        v.Refresh()
+    end)
+    toggle:SetPoint("TOPRIGHT", 0, -24)
+    plan:ClearAllPoints() -- the plan line ends where the toggle starts
+    plan:SetPoint("TOPLEFT", 0, -26)
+    plan:SetPoint("RIGHT", toggle, "LEFT", -8, 0)
+    local statusMemo, memoAt = {}, nil
+    all.onClick = function(e)
+        local status, _, who = ns.Crafts.RecipeStatus(e)
+        ns.Print(string.format("%s (%s %d): %s. Who: %s.", e.name or ("recipe " .. e.recipeID),
+            tostring(e.profession), e.skill or 0, status, who))
+    end
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
     local function signed(n) return (n >= 0 and "+" or "-") .. money(math.abs(n)) end
+    local KIND_COLOR = { sure = C.good, profit = C.warn, learn = C.warn }
+    local function refreshAll()
+        if memoAt ~= ns.changes then statusMemo, memoAt = {}, ns.changes end
+        local list = ns.Crafts.AllRecipes()
+        foot:SetText(string.format("%d recipes. Status uses cached prices (an estimate); profit needs a known "
+            .. "recipe. Click a row for details in chat.", #list))
+        all:SetData(list, function(r, e)
+            local m = statusMemo[e.recipeID]
+            if not m then
+                local status, kind, who = ns.Crafts.RecipeStatus(e)
+                m = { status, kind, who }
+                statusMemo[e.recipeID] = m
+            end
+            if e.outputID and ns.Prices.Item(e.outputID) then
+                itemCell(r, e.outputID)
+            else -- no item (an enchantment) or not cached yet: the recipe's name
+                r.icon:SetTexture(nil)
+                r.link = nil
+                r.cells[1]:SetText(e.name or ("recipe " .. e.recipeID))
+            end
+            r.cells[2]:SetText(e.profession or "")
+            r.cells[3]:SetText(e.skill or "")
+            r.cells[4]:SetText(m[3])
+            color(r.cells[4], m[3] == "nobody" and C.dim or m[3]:match("^learn") and C.warn or C.text)
+            r.cells[5]:SetText(m[1])
+            color(r.cells[5], KIND_COLOR[m[2]] or C.dim)
+            r.tip = string.format("%s. Learn: %s. Who: %s.", m[1], e.learn or "?", m[3])
+        end, "No recipe data.")
+    end
     function v.Refresh()
+        tbl:SetShown(not showAll)
+        all:SetShown(showAll)
+        if showAll then
+            plan:SetText("Every recipe in the game. Profitable ones you can make are on the Profitable list.")
+            color(plan, C.dim)
+            return refreshAll()
+        end
         local gold = GetMoney and GetMoney()
         local alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(gold), gold)
         local text = planText(alloc, tot)
