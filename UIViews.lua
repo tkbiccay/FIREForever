@@ -189,7 +189,8 @@ views.Overview = function(content)
         local step = ns.Cycle.Next({ now = time(), lastScan = lastScan, scanning = S.Active(), scanPages = S.pages,
             stopped = stopped, ahOpen = ns.Handoff.ahOpen,
             newMail = okMail and mail and true or false, reposts = reposts, deals = actionable, plan = plan,
-            post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed })
+            post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed,
+            alt = ns.Bags.AltJunk() })
         if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end
         nextStep = step
         cards.next.title:SetText(step.view and "NEXT STEP  >" or "NEXT STEP")

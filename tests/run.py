@@ -3578,6 +3578,14 @@ def test_cycle_next_step_order():
     assert N(**fresh, vendor=dict(n=2, total=500)).step == "vendor"
     r = N(**fresh, listed=7)
     assert r.step == "done" and r.view is None and "7 auctions are up" in r.detail
+    r = N(**fresh, plan=dict(qty=0, crafts=2, cost=0, profit=900, craftCost=0, craftProfit=900))
+    assert (r.step, r.title) == ("craft", "Make 2 crafts") and "in your bags" in r.detail and "+9s" in r.detail
+    r = N(**fresh, plan=dict(qty=0, crafts=2, cost=500, profit=900, craftCost=500, craftProfit=900))
+    assert r.title == "Buy reagents for 2 crafts"
+    r = N(**fresh, alt=dict(who="Banker", vendor=25000))
+    assert (r.step, r.view, r.title) == ("alt", "Portfolio", "Vendor Banker's junk") and "2g 50s" in r.detail
+    assert N(**fresh, alt=dict(who="Banker", vendor=9999)).step == "done"          # under 1 gold: not worth it
+    assert N(**fresh, vendor=dict(n=1, total=5), alt=dict(who="B", vendor=99999)).step == "vendor"   # here first
     assert C.Next(None).step == "scan"
 
 
@@ -4934,6 +4942,20 @@ UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return 
     ns.UI.Show("Portfolio")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
     assert any("Other characters hold about: Banker" in t for t in texts)
+    assert ns.Bags.AltJunk() is None                                         # no grey items held elsewhere
+    real_class, real_vendor = ns.Prices.Class, ns.Prices.Vendor
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = (id == 55 or id == 56) and 0 or 1 } end")
+    ns.Prices.Vendor = lua.eval("function(id) return ({ [55] = 300, [56] = 1000, [100] = 50 })[id] end")
+    ns.db.stock["Player-1-ALT2"] = lua.eval('{ who = "Mule", bags = { [55] = 10 }, bank = { [56] = 2, [100] = 99 } }')
+    ns.db.stock["Player-1-ALT3"] = lua.eval('{ who = "Small", bags = { [55] = 1 } }')
+    j = ns.Bags.AltJunk()
+    assert (j.who, j.vendor) == ("Mule", 10 * 300 + 2 * 1000)                 # greys only, bags and bank
+    ns.db.keep[56] = True
+    assert ns.Bags.AltJunk().vendor == 3000                                   # kept items left out
+    ns.db.keep[56] = None
+    ns.db.stock["Player-1-ALT2"] = None
+    ns.db.stock["Player-1-ALT3"] = None
+    ns.Prices.Class, ns.Prices.Vendor = real_class, real_vendor
     held = ns.Bags.Held(100)
     assert held.mine == 0 and [(o.who, o.n) for o in held.others.values()] == [("Banker", 25)]
     assert ns.Crafts.HeldNote(100) == " (Banker: 25)" and ns.Crafts.HeldNote(999) == ""
