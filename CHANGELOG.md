@@ -10,6 +10,15 @@
   already planned, those listings then set aside), so the margin shown is never inflated; units beyond the
   listings, items on your keep list, or any bag stock while the keep list is unreadable, are never used. Flips
   never take your bag stock.
+- Crafting in the ledger (provisional until check 33): a finished craft moves its reagents' recorded purchase cost
+  (first in, first out) to what it makes. Only certain crafts are recorded: live recipe, fixed output, one item per
+  reagent slot, no optional slot; others are counted as not recorded. An output whose reagents were not all
+  bought, or bought around the same hour without a read time, has an unknown cost: its sales are never counted
+  as profit. Profit from crafted items counts as estimated, not confirmed. Purchases carry the time their mail
+  was read: only that proves a purchase came before a craft. Invoices are dated to the hour, so a reagent sold
+  within two hours of a craft that used it, and reagents bought around a craft whose inputs are uncertain, count
+  as estimated profit, never confirmed. Crafts are recorded from what the game says at that moment, never a
+  remembered recipe.
 
 ## 0.26.1 - 2026-12-04
 

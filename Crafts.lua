@@ -104,28 +104,37 @@ function Crafts.Forget() -- recipes or skills changed: read schematics again
     schematics, Crafts.dirty = {}, true
 end
 
-local function schematic(id)
+-- live = true: read the client now, never the cache (accounting needs what this craft actually used).
+local function schematic(id, live)
     local owner = charKey()
     if schematicOwner ~= owner then schematics, schematicOwner = {}, owner end
-    if schematics[id] then return schematics[id] end
+    if schematics[id] and not live then return schematics[id] end
     local t = api()
     local ok, s = false, nil
     if type(t) == "table" and type(t.GetRecipeSchematic) == "function" then
         ok, s = pcall(t.GetRecipeSchematic, id, false)
     end
     if ok and type(s) == "table" then schematics[id] = s end -- failures are retried next time
+    if live then return ok and type(s) == "table" and s or nil end
     return schematics[id]
 end
 
 local function whole(n) n = tonumber(n) return n and n >= 1 and n == math.floor(n) and n < 2 ^ 31 and n or nil end
 
 -- A table 1..n with no holes (a hole would make ipairs skip a mandatory slot silently).
+-- Every key a whole number 1..n and every index present (the length operator is not trusted: a holed table
+-- with an extra key can match the count).
 local function dense(t)
     if type(t) ~= "table" then return false end
     local n = 0
-    for _ in pairs(t) do n = n + 1 end
-    return n == #t
+    for k in pairs(t) do
+        if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then return false end
+        n = n + 1
+    end
+    for i = 1, n do if t[i] == nil then return false end end
+    return true
 end
+Crafts.Dense = dense
 
 -- What one craft needs and makes: { name, outputID, qty, reagents = { { itemID, qty } } } (repeated reagents
 -- summed), or nil and a reason. Fails closed on anything unknown.
@@ -736,6 +745,90 @@ function Crafts.Prune()
     end
 end
 
+-- Combat secrets: no argument is compared, coerced or joined before each is checked not to be secret and to be
+-- of the expected type (anything else: ignored).
+local function safe(...)
+    local issecret = rawget(_G, "issecretvalue")
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if type(issecret) == "function" then
+            local ok, secret = pcall(issecret, v)
+            if not ok or secret then return false end
+        end
+    end
+    return true
+end
+
+-- Crafting in the ledger: a finished craft of a recipe this character knows (UNIT_SPELLCAST_SUCCEEDED, recipe
+-- ID = spell ID: check 33) moves its reagents' purchase cost to the output. Only recipes whose reagents are
+-- certain are recorded: every slot accepts one item (a slot with alternatives would need the bag change to know
+-- which was used: left out and logged). Output quantity is the recipe's minimum.
+-- Only a recipe whose consumption and output are certain is recorded: the live schematic (never a saved or
+-- catalogue copy), a fixed output quantity (min = max), no optional or special slot (the player may have used
+-- it), and every reagent slot accepting exactly one item. Anything else is skipped and counted (L.craftsSkipped):
+-- its reagents then stay in Stock at their cost, which Profit says.
+function Crafts.CraftEvent(spellID, castGUID, now)
+    if not safe(spellID, castGUID, now) then return nil, "protected value" end
+    if type(spellID) ~= "number" or not whole(spellID) or type(castGUID) ~= "string" or castGUID == ""
+        or type(now) ~= "number" then
+        return nil, "no cast"
+    end
+    local s = schematic(spellID, true)
+    if type(s) ~= "table" then return nil, "no live schematic" end
+    local out, qmin, qmax = whole(s.outputItemID), whole(s.quantityMin), whole(s.quantityMax)
+    if not out then return nil, "no item output" end
+    if not qmin or qmin ~= qmax then return nil, "output quantity varies or is unknown" end
+    local slots = s.reagentSlotSchematics
+    if not dense(slots) or not slots[1] then return nil, "reagent list unreadable" end
+    local E = rawget(_G, "Enum")
+    local basic = type(E) == "table" and E.CraftingReagentType and E.CraftingReagentType.Basic or 0
+    local reagents = {}
+    for _, slot in ipairs(slots) do
+        if type(slot) ~= "table" or not (slot.reagentType == nil or slot.reagentType == basic) then
+            return nil, "an optional or special reagent slot"
+        end
+        local n = whole(slot.quantityRequired)
+        if not n or not dense(slot.reagents) then return nil, "reagent list unreadable" end
+        if #slot.reagents ~= 1 then return nil, "a reagent slot accepts several items" end
+        local r = slot.reagents[1]
+        local id = type(r) == "table" and whole(r.itemID or (type(r.reagent) == "table" and r.reagent.itemID))
+        if not id then return nil, "reagent unknown" end
+        reagents[#reagents + 1] = { item = ns.Prices.Item(id) or ("item " .. id), itemID = id, qty = n }
+    end
+    return { id = "craft|" .. castGUID, kind = "craft", t = math.floor(now), item = ns.Prices.Item(out)
+        or (type(s.name) == "string" and s.name) or ("item " .. out), itemID = out, qty = qmin, gross = 0,
+        reagents = reagents }
+end
+
+-- This character's remembered recipe IDs, so other spells (combat, travel) are ignored at once.
+local function known(spellID)
+    local key = charKey()
+    local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
+    for _, prof in pairs(type(mine) == "table" and mine or {}) do
+        for _, id in ipairs(type(prof) == "table" and type(prof.ids) == "table" and prof.ids or {}) do
+            if id == spellID then return true end
+        end
+    end
+    return false
+end
+
+local function onCast(_, unit, castGUID, spellID)
+    if not safe(unit, castGUID, spellID) then return end
+    if type(unit) ~= "string" or type(castGUID) ~= "string" or type(spellID) ~= "number" then return end
+    if unit ~= "player" or not ns.db or not ns.Ledger or not known(spellID) then return end
+    local ev, why = Crafts.CraftEvent(spellID, castGUID, time and time() or 0)
+    if not ev then
+        local L = ns.db.ledger
+        L.craftsSkipped = (tonumber(L.craftsSkipped) or 0) + 1
+        ns.Changed("ledger")
+        return ns.Log("ledger: craft %s not recorded: %s", tostring(spellID), tostring(why))
+    end
+    local ok, err = ns.Ledger.Add(ns.db, ev)
+    ns.Log("ledger: craft %s x%d recorded: %s", ev.item, ev.qty, tostring(ok == true and "ok" or err or ok))
+    if ok then ns.Changed("ledger") end
+end
+
+ns.RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", onCast)
 ns.RegisterEvent("TRADE_SKILL_SHOW", function() Crafts.Remember() end)
 ns.RegisterEvent("TRADE_SKILL_LIST_UPDATE", function()
     Crafts.Forget()

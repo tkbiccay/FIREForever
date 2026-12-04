@@ -492,6 +492,18 @@ Open and close AH/mail/vendor/crafting windows, including overlap. Profit must c
 
 Check actual skill, item level, eligible variants, materials and yields on the Forever client before enabling funded or destructive advice. Confirm price age and scoped material demand. Equipment remains Check, never a destructive recommendation.
 
+## 33. Crafting in the ledger
+
+1. Buy a few units of a reagent on the AH and collect the mail (Profit lists "Bought").
+2. Craft ONE item of a recipe that uses one kind of item per reagent slot and always makes the same number.
+   `/fireforever debug log`: exactly one `ledger: craft <item> xN recorded: ok`. Then "Create All" for 3: exactly
+   three lines (one per craft). Report if the count differs (event cardinality).
+3. `/dump C_TradeSkillUI.GetRecipeSchematic(<recipe ID>, false).name` matches the craft (recipe ID = spell ID).
+4. Profit: "Crafted" rows (time to the minute), tooltip lists reagents. Stock: the reagent drops by what was used;
+   the crafted item appears with the reagents' cost ("unknown" if any reagent was not bought).
+5. Sell the crafted item and collect the mail: its profit counts as estimated. A recipe with alternative or
+   optional reagents logs `not recorded` and Profit counts it.
+
 ## 34. Account stock
 
 1. On your bank alt, open the bank once, then log out. `/dump FIREForeverDB.stock` (on that alt) lists it with
