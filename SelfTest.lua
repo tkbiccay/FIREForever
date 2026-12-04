@@ -132,6 +132,10 @@ checks[#checks + 1] = { "pending", function()
     for _, n in ipairs({ "GetRecipeSchematic", "GetAllRecipeIDs", "GetRecipeInfo", "GetBaseProfessionInfo" }) do
         parts[#parts + 1] = "C_TradeSkillUI." .. n .. "=" .. tostring(fn(ts, n))
     end
+    local ah = rawget(_G, "C_AuctionHouse")
+    for _, n in ipairs({ "CalculateCommodityDeposit", "CalculateItemDeposit" }) do
+        parts[#parts + 1] = "C_AuctionHouse." .. n .. "=" .. tostring(fn(ah, n))
+    end
     for _, n in ipairs({ "GetProfessions", "GetProfessionInfo", "issecretvalue", "UnitFactionGroup",
         "UnitCastingInfo" }) do
         parts[#parts + 1] = n .. "=" .. tostring(g(n))

@@ -516,3 +516,11 @@ Check actual skill, item level, eligible variants, materials and yields on the F
 Crafting tab, click "All recipes": a list of every recipe (the footer says how many). Scroll quickly through a
 few hundred rows: no stutter. Check one row of each status against the game (a recipe you know shows your name;
 an enchantment shows "unavailable: no item to sell"). Click "Profitable" to go back.
+
+## 36. Deposit quotes from the client
+
+At the AH, click a Sell row (the item goes to the sell slot). `/fireforever debug log` shows
+`post: client deposit quotes for N x item I: 1=A 2=B 3=C`. In the AH sell frame, note the deposit shown for each
+duration (2, 8, 24 hours) for the same stack. Report which of A, B, C matches which duration, or `nil` values.
+`/fireforever selftest` also says whether `C_AuctionHouse.CalculateCommodityDeposit` / `CalculateItemDeposit`
+exist. Once matched, deposits can enter relist and craft -> AH estimates (roadmap stage 1, item 4).

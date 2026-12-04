@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.27.2 - 2026-12-04
+
+- Posting logs the deposit the game quotes for each duration (check 36), and the selftest says whether the
+  deposit API exists: the first step to putting real deposits into relist and craft estimates.
+
 ## 0.27.1 - 2026-12-04
 
 - Ledger compaction never folds a sale from the last two hours of activity, so a craft recorded afterwards can still
