@@ -785,11 +785,16 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be matched, so they are left "
                 .. "out rather than guessed.", open)
         end
-        local provisional = r.provisionalProfit or 0
-        if r.inferredSales > 0 or r.inferredDeposits > 0 then
+        local provisional, mixed = r.provisionalProfit or 0, r.mixedProfit or 0
+        local vendorSales = r.inferredSales - (r.mixedSales or 0)
+        if vendorSales > 0 or r.inferredDeposits > 0 then
             notes[#notes + 1] = string.format("Worked out from bag and gold changes, not confirmed by the game: %d "
-                .. "vendor sales (%s profit) and %s deposits.", r.inferredSales,
-                money(r.inferredProfit - provisional), money(r.inferredDeposits))
+                .. "vendor sales (%s profit) and %s deposits.", vendorSales,
+                money(r.inferredProfit - provisional - mixed), money(r.inferredDeposits))
+        end
+        if (r.mixedSales or 0) > 0 then
+            notes[#notes + 1] = string.format("%d older estimated sales (%s profit): vendor sales from bag changes or "
+                .. "sales near a craft; the older summary does not say which.", r.mixedSales, money(mixed))
         end
         if (r.provisionalSales or 0) > 0 then
             notes[#notes + 1] = string.format("%d sales of crafted items, or of reagents near a craft, are estimated "

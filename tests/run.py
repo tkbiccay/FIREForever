@@ -1369,6 +1369,18 @@ def test_compaction_prunes_live_ids_and_backs_off_when_blocked():
     ids = set(db.ledger.ids.keys())
     assert "craft|Cast-0" not in ids and "craft|Cast-4" in ids                  # old live ids pruned, recent kept
     assert "seller|Ore|x|1|1|0#1" in ids                                        # mail ids: mail-lifetime rule
+    # an id folded while younger than a day is pruned by a later compaction; ids of unfolded events stay
+    lua, L, db, add = ledger_lua()
+    add(id="craft|A", t=10 * D, kind="buy", item="Ore", qty=1, gross=1)
+    add(id="craft|B", t=10 * D + 100, kind="buy", item="Ore", qty=1, gross=1)
+    add(id="craft|C", t=10 * D + 200, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0 and db.ledger.ids["craft|A"] and db.ledger.liveIds["craft|A"]   # too young
+    for i in range(3):
+        add(id="craft|N%d" % i, t=13 * D + i, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0
+    ids = set(db.ledger.ids.keys())
+    assert "craft|A" not in ids and "craft|B" not in ids and "craft|N2" in ids
+    assert "craft|A" not in set(db.ledger.liveIds.keys())
     lua, L, db, add = ledger_lua()
     L.MAX_EVENTS, L.DROP_BATCH = 3, 2
     lua.execute("CALLS = 0")
@@ -1377,6 +1389,21 @@ def test_compaction_prunes_live_ids_and_backs_off_when_blocked():
         add(id="s%d" % i, t=100 + i, kind="sell", item="Ore", qty=1, gross=10, fee=0)
     # over the cap from the 6th event on (7 events): tries at 6, 8, 10, 12 -> 4, not 7
     assert lua.globals().CALLS == 4, lua.globals().CALLS
+
+
+def test_older_summaries_report_estimated_sales_as_mixed_never_split():
+    lua, L, db, add = ledger_lua()
+    db.ledger.base = lua.eval('{ t = 100, lots = {}, deposits = {}, totals = { inferredSales = 3, '
+                              'inferredProfit = 900 } }')                       # written before the split
+    add(id="s", t=200, kind="sell", item="Ore", qty=1, gross=10, fee=0)
+    r = L.Report(db)
+    assert (r.mixedSales, r.mixedProfit, r.inferredSales) == (3, 900, 3)
+    add(id="b2", t=20000, kind="buy", item="Ore", qty=1, gross=1)              # beyond the recent-sale horizon
+    add(id="b3", t=30000, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0
+    r = L.Report(db)
+    assert (r.mixedSales, r.mixedProfit) == (3, 900)                            # carried through compaction
+    assert L.Report(db, 150).mixedSales == 0                                    # a period after the summary
 
 
 def test_net_after_cut_matches_the_invoices():
