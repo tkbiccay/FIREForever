@@ -4586,6 +4586,14 @@ UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return 
     ns.UI.Show("Portfolio")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
     assert any("Other characters hold about: Banker" in t for t in texts)
+    held = ns.Bags.Held(100)
+    assert held.mine == 0 and [(o.who, o.n) for o in held.others.values()] == [("Banker", 25)]
+    assert ns.Crafts.HeldNote(100) == " (Banker: 25)" and ns.Crafts.HeldNote(999) == ""
+    ns.db.stock["Player-1-MAIN"] = lua.eval('{ who = "Main", bags = { [100] = 3, [7] = 1.5 } }')
+    ns.db.stock["Player-1-ODD"] = lua.eval('{ who = "Odd", bags = "broken" }')       # bad snapshots ignored
+    assert ns.Crafts.HeldNote(100) == " (you have 3; Banker: 25)" and ns.Crafts.HeldNote(7) == ""
+    a = lua.eval('{ qty = 2, cost = 100, profit = 50, buys = { [100] = { units = 4, cost = 100 } } }')
+    assert "(you have 3; Banker: 25)" in list(ns.Crafts.ShoppingLines("Stew", a).values())[1]
 
 
 def test_all_recipes_lists_every_recipe_with_a_status_and_who():

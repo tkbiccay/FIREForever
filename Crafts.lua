@@ -591,6 +591,16 @@ function Crafts.ClearShopping(reason)
     if s and s.sig then ns.Print("Shopping list invalidated: " .. reason .. ". Recheck before buying.") end
 end
 
+-- " (you have 12; Alt: 40)" from the account snapshots, so nobody buys what a character already holds; "" if none.
+function Crafts.HeldNote(itemID)
+    local h = ns.Bags and ns.Bags.Held and ns.Bags.Held(itemID)
+    if not h then return "" end
+    local parts = {}
+    if h.mine > 0 then parts[1] = "you have " .. h.mine end
+    for i = 1, math.min(#h.others, 2) do parts[#parts + 1] = h.others[i].who .. ": " .. h.others[i].n end
+    return #parts > 0 and (" (" .. table.concat(parts, "; ") .. ")") or ""
+end
+
 function Crafts.ShoppingLines(name, a)
     local M, ids = ns.Money.Format, {}
     for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
@@ -598,8 +608,8 @@ function Crafts.ShoppingLines(name, a)
     local lines = { string.format("Shopping list: %d x %s", a.qty, tostring(name)) }
     for _, id in ipairs(ids) do
         local b = a.buys[id]
-        lines[#lines + 1] = string.format("  %d x %s, total at most %s", b.units,
-            ns.Prices.Item(id) or ("item " .. id), M(b.cost))
+        lines[#lines + 1] = string.format("  %d x %s, total at most %s%s", b.units,
+            ns.Prices.Item(id) or ("item " .. id), M(b.cost), Crafts.HeldNote(id))
     end
     lines[#lines + 1] = string.format("Total at most %s; margin %s. Buy cheapest first; recheck after a purchase.",
         M(a.cost), M(a.profit))
