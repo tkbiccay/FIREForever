@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.27.1 - 2026-12-04
+
 - Ledger compaction never folds a sale from the last two hours of activity, so a craft recorded afterwards can still
   mark it estimated.
 - Debug log names the bag-reagent valuation correctly (replacement cost at depth); stricter allocation test.
