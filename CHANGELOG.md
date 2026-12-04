@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.25.0 - 2026-12-04
+
 - Market feed runs for real: GitHub's hourly schedule never fired, so each run now polls Blizzard's AH data
   every 15 minutes for about 5.5 hours, then starts the next run itself (the schedule is a backup). Once a UTC
   day (from 05:00) it rebuilds SalesData.lua after 24 observed hours and commits it to main when the tests pass.
