@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.28.1 - 2026-12-04
+
+- `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials
+  you hold (how much Favor a crate gives is not in the data, so it is not compared).
+
 ## 0.28.0 - 2026-12-04
 
 - Merchant's Favor: `/fireforever favor` ranks what your faction's Favor vendors sell by gold per Favor (vendor
