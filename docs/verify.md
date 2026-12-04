@@ -524,3 +524,10 @@ At the AH, click a Sell row (the item goes to the sell slot). `/fireforever debu
 duration (2, 8, 24 hours) for the same stack. Report which of A, B, C matches which duration, or `nil` values.
 `/fireforever selftest` also says whether `C_AuctionHouse.CalculateCommodityDeposit` / `CalculateItemDeposit`
 exist. Once matched, deposits can enter relist and craft -> AH estimates (roadmap stage 1, item 4).
+
+## 37. Merchant's Favor
+
+`/fireforever favor`. Expected: "Merchant's Favor: you hold N" where N matches your currency tab (Merchant's
+Favor), then up to three offers from your faction's Favor vendors with what a vendor pays. At the vendor
+(Redridge for Alliance, near the Crossroads for Horde), check one offer's Favor cost and the item's vendor price.
+Report a wrong balance, a wrong cost, or "you hold an unknown amount".

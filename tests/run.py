@@ -4449,6 +4449,56 @@ def test_quest_reward_panel_prints_the_vendor_pick_and_waits_for_item_data():
     assert printed(lua) == []
 
 
+def test_favor_ranks_offers_by_gold_per_favor_for_your_side_and_balance():
+    lua, ns = new_client()
+    F = ns.Favor
+    offers = F.Offers()
+    assert len(list(offers.values())) == 639 and ns.favorData.currency == 3402      # every recorded offer parsed
+    o = lua.eval("""{ { npc = 1, side = "H", itemID = 10, favor = 30 }, { npc = 1, side = "H", itemID = 11, favor = 60 },
+        { npc = 2, side = "A", itemID = 12, favor = 10 }, { npc = 1, side = "H", itemID = 13, favor = 200 },
+        { npc = 1, side = "H", itemID = 14, favor = 30 } }""")
+    value = lua.eval("""function(id) return ({ [10] = { sure = 300 }, [11] = { sure = 900, est = 5000 },
+        [12] = { sure = 99999 }, [13] = { sure = 100000 }, [14] = nil })[id] end""")
+    r = F.Rank(o, "H", 100, value)
+    sure = [(x.itemID, x.units) for x in r.sure.values()]
+    assert sure == [(11, 1), (10, 3)]                     # 15c then 10c per Favor; other side and 200 Favor out
+    assert [x.itemID for x in r.est.values()] == [11]     # AH only where it beats the vendor
+    assert [x.itemID for x in F.Rank(o, "H", None, value).sure.values()] == [13, 11, 10]   # balance unknown
+    assert len(list(F.Rank(o, "H", 0, value).sure.values())) == 0
+
+
+def test_favor_balance_command_and_next_step():
+    lua, ns = new_client()
+    lua.execute("""
+        C_CurrencyInfo = { GetCurrencyInfo = function(id) if id == 3402 then return { quantity = BAL } end end }
+        BAL = 90
+        UnitFactionGroup = function() return "Horde", "Horde" end""")
+    g = lua.globals()
+    assert ns.Favor.Balance() == 90
+    lua.execute("issecretvalue = function(v) return v == 90 end")
+    assert ns.Favor.Balance() is None                                       # hidden: unknown, never compared
+    lua.execute("issecretvalue = nil")
+    ns.favorData.vendors[1] = "Gor'mak"
+    lua.execute("BAL = 95")
+    lua.eval("function(F) F.Offers = function() return { { npc = 1, side = 'H', itemID = 102, favor = 30 }, "
+             "{ npc = 1, side = 'A', itemID = 101, favor = 5 } } end end")(ns.Favor)
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = 1, bindType = 1 } end")
+    ns.Prices.Vendor = lua.eval("function(id) return ({ [102] = 5000, [101] = 100 })[id] end")
+    g.SlashCmdList["FIREFOREVER"]("favor")
+    out = printed(lua)
+    assert any("you hold 95" in l for l in out), out
+    assert any("Gor'mak: 30 Favor, a vendor pays" in l and "you can buy 3" in l for l in out), out
+    best = ns.Favor.Best()
+    assert best.units == 3 and best.vendor == "Gor'mak" and best.favor == 30
+    lua.execute("BAL = nil")
+    assert ns.Favor.Best() is None                                          # unknown balance: no next step
+    C = ns.Cycle
+    step = C.Next(lua.eval("{ now = 10, lastScan = 9, favor = { units = 3, gold = 5000, favor = 30, "
+                           "name = 'Thing', vendor = 'Gor\\'mak' } }"))
+    assert step.step == "favor" and "+1g 50s" in step.detail
+    assert C.Next(lua.eval("{ now = 10, lastScan = 9, favor = { units = 1, gold = 50, favor = 30 } }")).step == "done"
+
+
 def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     lua, ns = ui_client()
     lua.execute(CRAFT)

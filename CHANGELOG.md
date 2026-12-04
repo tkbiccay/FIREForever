@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.28.0 - 2026-12-04
+
+- Merchant's Favor: `/fireforever favor` ranks what your faction's Favor vendors sell by gold per Favor (vendor
+  price, sure; AH after the cut as an estimate only when tradable and liquid), with how many you can afford. The
+  Overview's next step suggests the best sure offer when it is worth at least 1 gold. Offers come from ForeverDB.net
+  (players' recordings, `tools/build_favor.py`); check 37.
+
 ## 0.27.3 - 2026-12-04
 
 - Next step: "Make N crafts" when every reagent is already in your bags (no more "Buy reagents ... spend 0").

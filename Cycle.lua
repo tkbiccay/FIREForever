@@ -17,11 +17,13 @@ Cycle.ALT_MIN = 10000      -- another character's vendor value worth a log-in (1
 
 -- s: { now, lastScan, scanning, scanPages, stopped, ahOpen, newMail, reposts, deals,
 --      plan = { qty, crafts, cost, profit, craftCost, craftProfit }, post = { n, total }, vendor = { n, total },
---      listed, alt = { who, vendor } (the other character holding the most junk vendor value, if any) }
+--      listed, alt = { who, vendor } (the other character holding the most junk vendor value, if any),
+--      favor = { units, gold, favor, name, vendor } (the best sure Merchant's Favor offer you can afford) }
 -- (missing numbers count as 0). lastScan: when the last COMPLETE scan finished. stopped: why the latest
 -- scan stopped early, if it is newer than the last complete one.
 -- Returns { step, view, title, detail } where step is one of "scanning", "repost", "collect", "scan",
--- "buy", "craft", "depth", "post", "vendor", "alt", "done", and view the tab that does it (nil: nothing to open).
+-- "buy", "craft", "depth", "post", "vendor", "favor", "alt",
+-- "done", and view the tab that does it (nil: nothing to open).
 function Cycle.Next(s)
     s = s or {}
     local plan, post, vendor = s.plan or {}, s.post or {}, s.vendor or {}
@@ -77,6 +79,13 @@ function Cycle.Next(s)
     if (vendor.n or 0) > 0 then
         return { step = "vendor", view = "Sell", title = string.format("Vendor %d items", vendor.n),
             detail = string.format("Worth %s at any vendor.", ns.Money.Format(vendor.total)) }
+    end
+    local fav = s.favor
+    if type(fav) == "table" and (fav.units or 0) * (fav.gold or 0) >= Cycle.ALT_MIN then
+        return { step = "favor", title = "Spend your Merchant's Favor",
+            detail = string.format("Buy %d x %s from %s (%d Favor each); a vendor pays %s each: +%s, sure. "
+                .. "/fireforever favor for more.", fav.units, tostring(fav.name), tostring(fav.vendor), fav.favor,
+                ns.Money.Format(fav.gold), ns.Money.Format(fav.units * fav.gold)) }
     end
     local alt = s.alt
     if type(alt) == "table" and (alt.vendor or 0) >= Cycle.ALT_MIN then
