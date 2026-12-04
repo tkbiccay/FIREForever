@@ -2509,6 +2509,106 @@ def test_direct_flips_and_crafts_never_count_the_same_listing_twice():
     assert alloc["craft:1"] is None and alloc["vendor:7"].qty == 2
 
 
+def test_crafts_use_reagents_in_bags_before_buying_and_value_them_at_replacement_cost():
+    lua, D = deals_rt()
+    books = lua.eval("{ [7] = { { unitPrice = 10, quantity = 6 } }, [8] = { { unitPrice = 4, quantity = 100 } } }")
+    plans = lua.eval("""{
+      { key = "craft:1", kind = "craft", sure = true, reagents = { { itemID = 7, qty = 3 }, { itemID = 8, qty = 1 } },
+        revenue = 90, minProfit = 1 },                                           -- 34 a craft at market
+      { key = "vendor:7", kind = "vendor", itemID = 7, maxUnit = 14, netSell = 15 },
+    }""")
+    alloc, tot = D.Allocate(plans, 100000, 0, 100, books, lua.eval("{ [7] = 4, [9] = 50 }"))
+    a = alloc["craft:1"]
+    # craft 1 from bags (3 listed units set aside as their mark), craft 2 = 1 from bags + 2 bought; the book is
+    # then used up: the 4 bag units hold 4 of its 6 units, so nothing is left for a third craft or the flip
+    assert a.qty == 2 and a.used[7] == 4 and a.buys[7].units == 2 and a.buys[8].units == 2
+    assert a.cost == 2 * 10 + 2 * 4 and tot.cost == a.cost                  # gold only for what is bought
+    assert a.profit == 2 * (90 - 34) and a.used[9] is None                  # bag units valued at 10 each
+    assert alloc["vendor:7"] is None                                        # held units never feed a flip
+    alloc, tot = D.Allocate(plans, 0, 0, 100, books, lua.eval("{ [7] = 6, [8] = 2 }"))
+    assert alloc["craft:1"].qty == 2 and tot.cost == 0 and alloc["craft:1"].buys[7] is None   # no gold needed
+    alloc, _ = D.Allocate(plans, 0, 0, 100, lua.eval("{ [8] = { { unitPrice = 4, quantity = 9 } } }"),
+                          lua.eval("{ [7] = 6, [8] = 2 }"))
+    assert alloc["craft:1"] is None                                         # no listing: no value, not used
+    low = lua.eval("""{ { key = "craft:2", kind = "craft", sure = true, reagents = { { itemID = 7, qty = 3 } },
+        revenue = 25, minProfit = 1 } }""")
+    alloc, _ = D.Allocate(low, 100000, 0, 100, books, lua.eval("{ [7] = 3 }"))
+    assert alloc["craft:2"] is None                                         # 30 of reagents for 25: never planned
+
+
+def _alloc_invariants(lua, alloc, tot, books, held, gold, reserve):
+    used, bought, spent = {}, {}, 0
+    for a in alloc.values():
+        assert a.cost == sum(b.cost for b in (a.buys or lua.table()).values())   # cost is exactly what is bought
+        spent += a.cost
+        for k, n in (a.used or lua.table()).items(): used[k] = used.get(k, 0) + n
+        for k, b in (a.buys or lua.table()).items(): bought[k] = bought.get(k, 0) + b.units
+    for k, n in used.items(): assert n <= held[k]
+    for k in set(bought) | set(used):                                      # a listed unit is bought or set aside
+        assert bought.get(k, 0) + used.get(k, 0) <= sum(l.quantity for l in books[k].values())
+    assert spent == tot.cost and tot.left == max(0, gold - reserve) - tot.cost >= 0
+
+
+def test_held_reagents_are_valued_at_depth_shared_fairly_and_respect_gold():
+    lua, D = deals_rt()
+    craft = lambda key, rev, regs: ('{ key = "%s", kind = "craft", sure = true, revenue = %d, minProfit = 1, '
+                                    'reagents = { %s } }' % (key, rev, regs))
+    shallow = lua.eval("{ [7] = { { unitPrice = 1, quantity = 1 }, { unitPrice = 100, quantity = 100 } } }")
+    held = lua.eval("{ [7] = 10 }")
+    plans = lua.eval("{ %s }" % craft("craft:1", 50, "{ itemID = 7, qty = 10 }"))
+    alloc, tot = D.Allocate(plans, 100000, 0, 100, shallow, held)
+    assert alloc["craft:1"] is None                                       # replacing 10 costs 901, not 10
+    plans = lua.eval("{ %s }" % craft("craft:1", 1000, "{ itemID = 7, qty = 10 }"))
+    alloc, tot = D.Allocate(plans, 100000, 0, 100, shallow, held)
+    a = alloc["craft:1"]                       # from bags (901 at depth); buying 10 more would cost 1,000: no
+    assert (a.qty, a.used[7], a.buys[7], a.cost, a.profit) == (1, 10, None, 0, 1000 - 901)
+    # Two recipes and a direct flip competing for 5 bag units and one book.
+    books = lua.eval("{ [7] = { { unitPrice = 10, quantity = 4 }, { unitPrice = 20, quantity = 4 } },"
+                     " [8] = { { unitPrice = 5, quantity = 2 } } }")
+    held = lua.eval("{ [7] = 5, [8] = 1 }")
+    plans = lua.eval("{ %s, %s, %s }" % (craft("craft:a", 80, "{ itemID = 7, qty = 3 }"),
+        craft("craft:b", 70, "{ itemID = 7, qty = 2 }, { itemID = 8, qty = 1 }"),
+        '{ key = "vendor:7", kind = "vendor", itemID = 7, maxUnit = 30, netSell = 31 }'))
+    for gold, reserve in ((100000, 0), (100, 30), (30, 30), (29, 0), (0, 0)):
+        alloc, tot = D.Allocate(plans, gold, reserve, 100, books, held)
+        _alloc_invariants(lua, alloc, tot, {7: books[7], 8: books[8]}, {7: 5, 8: 1}, gold, reserve)
+        assert held[7] == 5 and books[7][1].quantity == 4                  # inputs never changed
+    alloc, tot = D.Allocate(plans, 0, 0, 100, books, held)                # no gold: bag-only crafts still planned
+    assert tot.cost == 0 and sum(a.qty for a in alloc.values()) >= 1
+    one = lua.eval("{ %s }" % craft("craft:m", 200, "{ itemID = 7, qty = 6 }"))  # 5 from bags + 1 bought at 10c
+    alloc, tot = D.Allocate(one, 10, 0, 100, books, held)
+    m = alloc["craft:m"]                                                  # bag units valued 3 x 10 + 2 x 20
+    assert m.cost == 10 and m.used[7] == 5 and m.profit == 200 - 10 - 70 and tot.left == 0   # exact gold
+    alloc, tot = D.Allocate(one, 9, 0, 100, books, held)
+    assert alloc["craft:m"] is None and tot.left == 9                     # one copper short: nothing taken
+    alloc, tot = D.Allocate(one, 15, 5, 100, books, held)
+    assert alloc["craft:m"].cost == 10 and tot.left == 0                  # reserve kept exactly
+    alloc, tot = D.Allocate(one, 14, 5, 100, books, held)
+    assert alloc["craft:m"] is None
+
+
+def test_held_replacement_depth_is_never_bought_again_by_a_later_plan():
+    lua, D = deals_rt()
+    books = lua.eval("{ [7] = { { unitPrice = 1, quantity = 1 }, { unitPrice = 100, quantity = 1 } } }")
+    held = lua.eval("{ [7] = 1 }")
+    craft = ('{ key = "craft:1", kind = "craft", sure = true, revenue = 50, minProfit = 1, maxCrafts = 1, '
+             'reagents = { { itemID = 7, qty = 1 } } }')
+    # held first, then a direct flip: the 1c listing already marks the bag unit, so the flip cannot buy it
+    plans = lua.eval('{ %s, { key = "vendor:7", kind = "vendor", itemID = 7, maxUnit = 1, netSell = 2 } }' % craft)
+    alloc, tot = D.Allocate(plans, 1, 0, 100, books, held)
+    assert alloc["craft:1"].used[7] == 1 and alloc["craft:1"].profit == 49
+    assert alloc["vendor:7"] is None and tot.cost == 0 and tot.left == 1 and tot.profit == 49
+    # held first, then a craft from the AH only: it pays the 100c unit, not the 1c one
+    two = lua.eval('{ %s, %s }' % (craft, craft.replace("craft:1", "craft:2").replace("revenue = 50",
+                                                                                      "revenue = 150")))
+    alloc, tot = D.Allocate(two, 1000, 0, 100, books, held)
+    got = {k: (a.cost, a.profit, (a.used or lua.table())[7]) for k, a in alloc.items()}
+    assert sum(1 for c, p, u in got.values() if u == 1 and c == 0) == 1   # one craft from the bag unit
+    assert all(p > 0 and (u == 1 or c == 100) for c, p, u in got.values())  # the other pays 100c, never 1c
+    assert tot.cost == sum(c for c, _, _ in got.values())
+    assert books[7][1].quantity == 1 and held[7] == 1                     # inputs unchanged
+
+
 def test_craft_search_uses_the_guarded_handoff_and_forgotten_professions_drop():
     lua, ns = ui_client()
     lua.execute(CRAFT + """
@@ -2565,6 +2665,7 @@ def shared_client(full="true"):
 
 def test_plan_shares_one_complete_snapshot_between_a_deal_and_a_craft():
     lua, ns, g = shared_client()
+    ns.Bags.Counts = lua.eval("function() return nil end")               # bag reagents: own tests
     alloc, tot = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
     craft, vendor = alloc["craft:9"], alloc["vendor:100"]
     units = craft.buys[100].units + (vendor.qty if vendor else 0)
@@ -4906,6 +5007,19 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
     assert ns.Crafts.shopping.sig and "total at most" in ns.Crafts.shopping.sig
     assert "Total at most" in ns.Crafts.shopping.sig
+    assert "From your bags" not in ns.Crafts.shopping.sig
+    ns.Bags.Counts = lua.eval("function() return { [501] = 2 } end")
+    ns.db.keep[501] = True
+    assert "From your bags" not in "\n".join(list(ns.Crafts.ShoppingLines("Stew", ns.Depth.Plan(
+        ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]).values()))           # kept items are never used
+    ns.db.keep[501] = None
+    a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
+    assert a.used[501] == 2 and "From your bags (do not buy): 2 x" in ns.Crafts.ShoppingLines("Stew", a)[2]
+    ns.db.keepUnreadable = True                                               # damaged keep list: use nothing
+    a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
+    assert not a.used[501] and a.buys[501]
+    ns.db.keepUnreadable = None
+    ns.Bags.Counts = lua.eval("function() return nil end")                  # unreadable bags: buy as before
     assert "each" not in ns.Crafts.shopping.sig
     before = len(printed(lua))
     ns.Crafts.Shopping()

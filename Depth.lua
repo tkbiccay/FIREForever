@@ -299,8 +299,21 @@ function Depth.Plan(rows, gold)
             if complete then plans[#plans + 1] = p end
         end
     end
+    -- Reagents already in this character's bags (crafts are planned for this character only), minus the keep list.
+    local held = {}
+    local counts = ns.Bags and ns.Bags.Counts and ns.Bags.Counts()
+    if ns.db and ns.db.keepUnreadable then -- a damaged keep list protects everything until it is reset
+        counts = nil
+        ns.Log("plan: keep list unreadable, bag reagents not used until /fireforever keep reset")
+    end
+    for id, n in pairs(type(counts) == "table" and counts or {}) do
+        if books[id] and not (ns.db and type(ns.db.keep) == "table" and ns.db.keep[id]) then
+            held[id] = n
+            ns.Log("plan: %d of item %d in bags count before buying (valued at its cheapest listing)", n, id)
+        end
+    end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
-    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books)
+    return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books, held)
 end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", Depth.OnCommodityResults)

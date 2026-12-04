@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.27.0 - 2026-12-04
+
+- Crafts use what is already in your bags: the buy plan counts reagents in the crafting character's bags before
+  buying, so the shopping list asks for fewer (or none) and says "From your bags (do not buy): 4 x Mageweave".
+  Bag units cost no gold but are valued at what replacing them would cost (the next listings after everything
+  already planned, those listings then set aside), so the margin shown is never inflated; units beyond the
+  listings, items on your keep list, or any bag stock while the keep list is unreadable, are never used. Flips
+  never take your bag stock.
 - Crafting in the ledger (provisional until check 33): a finished craft moves its reagents' recorded purchase cost
   (first in, first out) to what it makes. Only certain crafts are recorded: live recipe, fixed output, one item per
   reagent slot, no optional slot; others are counted as not recorded. An output whose reagents were not all

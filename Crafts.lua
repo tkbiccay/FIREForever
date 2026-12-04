@@ -615,6 +615,12 @@ function Crafts.ShoppingLines(name, a)
     for id in pairs(a.buys or {}) do ids[#ids + 1] = id end
     table.sort(ids)
     local lines = { string.format("Shopping list: %d x %s", a.qty, tostring(name)) }
+    local used = {}
+    for id, n in pairs(a.used or {}) do
+        used[#used + 1] = string.format("%d x %s", n, ns.Prices.Item(id) or ("item " .. id))
+    end
+    table.sort(used)
+    if #used > 0 then lines[#lines + 1] = "  From your bags (do not buy): " .. table.concat(used, ", ") end
     for _, id in ipairs(ids) do
         local b = a.buys[id]
         lines[#lines + 1] = string.format("  %d x %s, total at most %s%s", b.units,
