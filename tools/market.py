@@ -15,7 +15,9 @@ import base64, datetime, gzip, json, os, sys, time, urllib.error, urllib.parse, 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEEP_DAYS = 21          # inside Blizzard's 30-day limit
-MIN_HOURS = 72          # observed hours before our own estimate replaces the ForeverDB.net snapshot
+MIN_HOURS = 24          # observed hours before our own estimate replaces the ForeverDB.net snapshot (the addon
+                        # refuses sales data older than 3 days, so the feed must refresh daily)
+POLL = 15 * 60          # loop: seconds between checks (unchanged houses cost one 304 reply)
 # Forever's auction houses ([addon] Goonberg Terminal's published collector, 2026-12-03; the first run checks
 # each house's name): one set per ruleset, same ids in every region. N = the neutral (Blackwater) house.
 RULESETS = {"PvP": (1, {"A": 110, "H": 113, "N": 116}), "Normal": (2, {"A": 111, "H": 114, "N": 117}),
@@ -209,6 +211,29 @@ def save(path, state):
         json.dump(state, f, separators=(",", ":"))
 
 
+def loop(state_path, region, ruleset, minutes):
+    """Snapshot every POLL seconds for `minutes`, saving the state after each snapshot; build SalesData.lua once a
+    UTC day (from 05:00). GitHub's hourly schedule is unreliable, so the workflow runs this and chains itself."""
+    end = time.time() + minutes * 60
+    built = False
+    while True:
+        try:
+            snapshot(state_path, region, ruleset)
+        except Exception as e:  # one failed poll (network, API) must not end the loop
+            print("snapshot failed: %s" % e)
+        state = load(state_path)
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        if datetime.datetime.now(datetime.timezone.utc).hour >= 5 and state.get("built") != today:
+            if build(state_path, region, ruleset):
+                state = load(state_path)
+                state["built"] = today
+                save(state_path, state)
+                built = True
+        if time.time() + POLL > end:
+            return built
+        time.sleep(POLL)
+
+
 if __name__ == "__main__":
     cmd, path = sys.argv[1], sys.argv[2]
     region = os.environ.get("MARKET_REGION") or "eu"
@@ -217,5 +242,7 @@ if __name__ == "__main__":
         snapshot(path, region, ruleset)
     elif cmd == "build":
         build(path, region, ruleset)
+    elif cmd == "loop":
+        loop(path, region, ruleset, float(sys.argv[3]) if len(sys.argv) > 3 else 330)
     else:
-        raise SystemExit("usage: market.py snapshot|build <state.json.gz>")
+        raise SystemExit("usage: market.py snapshot|build|loop <state.json.gz> [minutes]")
