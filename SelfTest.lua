@@ -123,6 +123,53 @@ checks[#checks + 1] = { "api", function()
     return "INFO", table.concat(parts, " ")
 end }
 
+-- Facts behind the pending in-game checks (22-35), gathered without any click, so one selftest answers most of
+-- what docs/verify.md asks. Read-only.
+checks[#checks + 1] = { "pending", function()
+    local parts = {}
+    local function g(name) return type(rawget(_G, name)) == "function" end
+    local ts = rawget(_G, "C_TradeSkillUI")
+    for _, n in ipairs({ "GetRecipeSchematic", "GetAllRecipeIDs", "GetRecipeInfo", "GetBaseProfessionInfo" }) do
+        parts[#parts + 1] = "C_TradeSkillUI." .. n .. "=" .. tostring(fn(ts, n))
+    end
+    for _, n in ipairs({ "GetProfessions", "GetProfessionInfo", "issecretvalue", "UnitFactionGroup",
+        "UnitCastingInfo" }) do
+        parts[#parts + 1] = n .. "=" .. tostring(g(n))
+    end
+    if g("UnitFactionGroup") then
+        local ok, f = pcall(UnitFactionGroup, "player")
+        parts[#parts + 1] = "faction=" .. tostring(ok and f)
+    end
+    local enum = rawget(_G, "Enum")
+    local bi = type(enum) == "table" and type(enum.BagIndex) == "table" and enum.BagIndex or nil
+    parts[#parts + 1] = string.format("BagIndex.Bank=%s NUM_BANKBAGSLOTS=%s", tostring(bi and bi.Bank),
+        tostring(rawget(_G, "NUM_BANKBAGSLOTS")))
+    local f = CreateFrame("Frame")
+    local known = {}
+    for _, e in ipairs({ "UNIT_SPELLCAST_SUCCEEDED", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE",
+        "BANKFRAME_OPENED", "UPDATE_PENDING_MAIL", "QUEST_COMPLETE", "COMMODITY_SEARCH_RESULTS_UPDATED" }) do
+        known[#known + 1] = e .. "=" .. tostring(pcall(f.RegisterEvent, f, e))
+    end
+    f:UnregisterAllEvents()
+    parts[#parts + 1] = "events: " .. table.concat(known, " ")
+    local function count(t)
+        local n = 0
+        for _ in pairs(type(t) == "table" and t or {}) do n = n + 1 end
+        return n
+    end
+    parts[#parts + 1] = string.format("recipes: catalog lines=%d names=%d all=%s", count(ns.recipeCatalog),
+        count(ns.recipeNames), tostring(ns.Crafts and ns.Crafts.AllRecipes and #ns.Crafts.AllRecipes()))
+    local sd = type(ns.salesData) == "table" and ns.salesData or {}
+    parts[#parts + 1] = string.format("sales: region=%s ruleset=%s at=%s source=%s", tostring(sd.region),
+        tostring(sd.ruleset), tostring(sd.at), tostring(sd.source))
+    local db = type(ns.db) == "table" and ns.db or {}
+    local led = type(db.ledger) == "table" and db.ledger or {}
+    parts[#parts + 1] = string.format("saved: stock chars=%d crafters=%d recipe chars=%d keep=%d ledger events=%d "
+        .. "crafts skipped=%s", count(db.stock), count(db.craftersV2), count(db.recipes), count(db.keep),
+        count(led.events), tostring(led.craftsSkipped))
+    return "INFO", table.concat(parts, " ")
+end }
+
 -- Raw fields of the first owned auction (needs the AH Auctions tab opened once this session).
 checks[#checks + 1] = { "owned", function()
     local O = ns.Owned

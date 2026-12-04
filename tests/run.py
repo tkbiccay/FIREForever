@@ -2809,6 +2809,8 @@ def test_selftest_all_pass_on_a_good_client():
     assert "INFO price 100: auction=12s 34c age=3d vendor=2s 50c quality=1 equip= class=7 bind=0 bound=unknown guard=review (binding unknown)" in report
     assert "INFO price 6: auction=12s 34c age=3d vendor=no vendor price" in report
     assert report.count("INFO price 100") == 1  # duplicates skipped
+    assert "INFO pending: C_TradeSkillUI.GetRecipeSchematic=" in report
+    assert "recipes: catalog lines=" in report and "events: UNIT_SPELLCAST_SUCCEEDED=true" in report
     assert ns.db.selftest.report == report
 
 
@@ -2819,6 +2821,7 @@ def test_selftest_bare_client_fails_cleanly():
     assert "FAIL build:" in report and "expected 16000-16999" in report
     assert "FAIL auctionator: Auctionator not loaded" in report
     assert "INFO prices: no bag items found" in report
+    assert "INFO pending: " in report and "saved: stock chars=" in report    # never fails on a bare client
     assert failed >= 3
 
 
