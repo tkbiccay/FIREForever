@@ -2598,14 +2598,14 @@ def test_held_replacement_depth_is_never_bought_again_by_a_later_plan():
     alloc, tot = D.Allocate(plans, 1, 0, 100, books, held)
     assert alloc["craft:1"].used[7] == 1 and alloc["craft:1"].profit == 49
     assert alloc["vendor:7"] is None and tot.cost == 0 and tot.left == 1 and tot.profit == 49
-    # held first, then a craft from the AH only: it pays the 100c unit, not the 1c one
-    two = lua.eval('{ %s, %s }' % (craft, craft.replace("craft:1", "craft:2").replace("revenue = 50",
-                                                                                      "revenue = 150")))
+    # held first, then a craft from the AH only: both are planned, the AH-only one pays the 100c unit, never 1c
+    two = lua.eval('{ %s, %s }' % (craft.replace("revenue = 50", "revenue = 150"),
+                                   craft.replace("craft:1", "craft:2").replace("revenue = 50", "revenue = 120")))
     alloc, tot = D.Allocate(two, 1000, 0, 100, books, held)
-    got = {k: (a.cost, a.profit, (a.used or lua.table())[7]) for k, a in alloc.items()}
-    assert sum(1 for c, p, u in got.values() if u == 1 and c == 0) == 1   # one craft from the bag unit
-    assert all(p > 0 and (u == 1 or c == 100) for c, p, u in got.values())  # the other pays 100c, never 1c
-    assert tot.cost == sum(c for c, _, _ in got.values())
+    got = sorted((a.cost, (a.used or lua.table())[7]) for a in alloc.values())
+    assert len(list(alloc.items())) == 2 and got == [(0, 1), (100, None)] and tot.cost == 100
+    assert {k: a.profit for k, a in alloc.items()} in ({"craft:1": 149, "craft:2": 20},
+                                                       {"craft:1": 50, "craft:2": 119})
     assert books[7][1].quantity == 1 and held[7] == 1                     # inputs unchanged
 
 

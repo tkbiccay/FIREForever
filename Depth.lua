@@ -309,7 +309,8 @@ function Depth.Plan(rows, gold)
     for id, n in pairs(type(counts) == "table" and counts or {}) do
         if books[id] and not (ns.db and type(ns.db.keep) == "table" and ns.db.keep[id]) then
             held[id] = n
-            ns.Log("plan: %d of item %d in bags count before buying (valued at its cheapest listing)", n, id)
+            ns.Log("plan: %d of item %d in bags count before buying (valued at replacement cost: the next "
+                .. "listings after every planned unit, then set aside)", n, id)
         end
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
