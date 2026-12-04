@@ -190,7 +190,7 @@ views.Overview = function(content)
             stopped = stopped, ahOpen = ns.Handoff.ahOpen,
             newMail = okMail and mail and true or false, reposts = reposts, deals = actionable, plan = plan,
             post = { n = postN, total = ah }, vendor = { n = vendorN, total = vendor }, listed = listed,
-            alt = ns.Bags.AltJunk() })
+            alt = ns.Bags.AltJunk(), favor = ns.Favor.Best() })
         if not nextStep or nextStep.step ~= step.step then ns.Log("cycle: next step %s", step.step) end
         nextStep = step
         cards.next.title:SetText(step.view and "NEXT STEP  >" or "NEXT STEP")
