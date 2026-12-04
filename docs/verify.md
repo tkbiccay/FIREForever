@@ -501,3 +501,10 @@ Check actual skill, item level, eligible variants, materials and yields on the F
    the crafted item appears with the reagents' cost ("unknown" if any reagent was not bought).
 5. Sell the crafted item and collect the mail: its profit counts as estimated. A recipe with alternative or
    optional reagents logs `not recorded` and Profit counts it.
+
+## 34. Account stock
+
+1. On your bank alt, open the bank once, then log out. `/dump FIREForeverDB.stock` (on that alt) lists it with
+   `bags` and `bank` counts. If `bank` is missing, run `/dump C_Container.GetContainerNumSlots(-1),
+   C_Container.GetContainerNumSlots(5)` at the bank and report the numbers (the bank bag IDs are a classic guess).
+2. Log in on another character: Stock's first line ends with `Other characters hold about: <alt> ...`.
