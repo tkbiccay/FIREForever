@@ -14,7 +14,9 @@ or FIREForever will not load.
 
 ## Quick path: one command
 
-Checks 1 to 6 are automated. After deploying and logging in:
+Checks 1 to 6 are automated, and the report's `pending` line answers the API and data parts of checks 25, 26,
+28, 33, 34 and 35 (crafting API, cast and bank events, faction, recipe and sales data, saved characters). Best
+run after opening a profession window, your bank and the AH once. After deploying and logging in:
 
 1. `/fireforever selftest`, then `/reload`, then `/fireforever selftest` again
    (the second run confirms saved data survives a reload).

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.26.1 - 2026-12-04
+
+- `/fireforever selftest` also reports what the pending in-game checks need (crafting API, cast and bank events,
+  faction, recipe and sales data loaded, characters saved), so one report answers most of them.
+
 ## 0.26.0 - 2026-12-04
 
 - Shopping lists say what you already hold: each reagent line ends with "(you have 12; Banker: 40)" from the
