@@ -730,20 +730,28 @@ views.Reports = function(content)
         if skippedVendor > 0 then
             notes[#notes + 1] = string.format("%d vendor sales could not be read and were left out.", skippedVendor)
         end
+        if (r.craftsUnmatched or 0) > 0 then
+            notes[#notes + 1] = string.format("%d crafts used reagents with no recorded purchase (farmed or older): "
+                .. "those count at no cost, so the crafts' profit is high by their value.", r.craftsUnmatched)
+        end
         notes[#notes + 1] = "Each sale is matched to your earliest AH purchase of the same item, on any character; "
-            .. "farmed or crafted copies count against those purchases too."
+            .. "farmed copies count against those purchases too. A craft carries its reagents' cost to what it makes."
         lines[4]:SetText(table.concat(notes, " "))
         tbl:SetData(ns.Ledger.Recent(ns.db, 200), function(row, e)
             ledgerItemCell(row, e)
             row.cells[2]:SetText(e.void and "Cancelled" or e.kind == "buy" and "Bought" or e.kind == "deposit"
-                and "Deposit" or "Sold")
+                and "Deposit" or e.kind == "craft" and "Crafted" or "Sold")
             color(row.cells[2], e.void and C.dim or e.kind == "sell" and C.accent or e.kind == "deposit" and C.bad
                 or C.dim)
             row.cells[3]:SetText(e.qty)
             local amount = e.kind == "sell" and e.fee and (e.gross - e.fee) or e.gross
-            row.cells[4]:SetText((e.kind == "deposit" and "-" or "") .. money(amount))
+            row.cells[4]:SetText(e.kind == "craft" and "" or ((e.kind == "deposit" and "-" or "") .. money(amount)))
             row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
-            row.tip = e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
+            local used = {}
+            for _, g in ipairs(e.kind == "craft" and e.reagents or {}) do used[#used + 1] = g.qty .. " x " .. g.item end
+            row.tip = e.kind == "craft" and ("Made from " .. table.concat(used, ", ") .. ". Their purchase cost "
+                .. "becomes this item's cost, counted when it sells.")
+                or e.void and ("Not counted: " .. tostring(e.void) .. ".") or e.kind == "sell" and string.format(
                 "Sold for %s, AH cut %s. Times are approximate (from the mail).", money(e.gross),
                 e.fee and money(e.fee) or "unknown") or nil
         end, "No AH purchases or sales yet. After buying or selling on the AH, open your mailbox: FIREForever "

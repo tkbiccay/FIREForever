@@ -614,6 +614,49 @@ function Crafts.Prune()
     end
 end
 
+-- Crafting in the ledger: a finished craft of a recipe this character knows (UNIT_SPELLCAST_SUCCEEDED, recipe
+-- ID = spell ID: check 33) moves its reagents' purchase cost to the output. Only recipes whose reagents are
+-- certain are recorded: every slot accepts one item (a slot with alternatives would need the bag change to know
+-- which was used: left out and logged). Output quantity is the recipe's minimum.
+function Crafts.CraftEvent(spellID, castGUID, now)
+    if not whole(spellID) or type(castGUID) ~= "string" or castGUID == "" then return nil, "no cast" end
+    local rec, why = Crafts.Recipe(spellID)
+    if not rec then return nil, why end
+    local reagents = {}
+    for _, slot in ipairs(rec.slots) do
+        if #slot.ids ~= 1 then return nil, "a reagent slot accepts several items" end
+        local id = slot.ids[1]
+        reagents[#reagents + 1] = { item = ns.Prices.Item(id) or ("item " .. id), itemID = id, qty = slot.qty }
+    end
+    return { id = "craft|" .. castGUID, kind = "craft", t = now, item = ns.Prices.Item(rec.outputID)
+        or rec.name or ("item " .. rec.outputID), itemID = rec.outputID, qty = rec.qty, gross = 0,
+        reagents = reagents }
+end
+
+-- This character's remembered recipe IDs, so other spells (combat, travel) are ignored at once.
+local function known(spellID)
+    local issecret = rawget(_G, "issecretvalue")
+    if type(issecret) == "function" and issecret(spellID) then return false end -- combat secrets: never read
+    local key = charKey()
+    local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
+    for _, prof in pairs(type(mine) == "table" and mine or {}) do
+        for _, id in ipairs(type(prof) == "table" and type(prof.ids) == "table" and prof.ids or {}) do
+            if id == spellID then return true end
+        end
+    end
+    return false
+end
+
+local function onCast(_, unit, castGUID, spellID)
+    if unit ~= "player" or not ns.db or not ns.Ledger or not known(spellID) then return end
+    local ev, why = Crafts.CraftEvent(spellID, castGUID, time and time() or 0)
+    if not ev then return ns.Log("ledger: craft %s not recorded: %s", tostring(spellID), tostring(why)) end
+    local ok, err = ns.Ledger.Add(ns.db, ev)
+    ns.Log("ledger: craft %s x%d recorded: %s", ev.item, ev.qty, tostring(ok == true and "ok" or err or ok))
+    if ok then ns.Changed("ledger") end
+end
+
+ns.RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", onCast)
 ns.RegisterEvent("TRADE_SKILL_SHOW", function() Crafts.Remember() end)
 ns.RegisterEvent("TRADE_SKILL_LIST_UPDATE", function()
     Crafts.Forget()

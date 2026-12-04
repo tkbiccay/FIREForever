@@ -489,3 +489,13 @@ Open and close AH/mail/vendor/crafting windows, including overlap. Profit must c
 ## 32. Disenchant seed model
 
 Check actual skill, item level, eligible variants, materials and yields on the Forever client before enabling funded or destructive advice. Confirm price age and scoped material demand. Equipment remains Check, never a destructive recommendation.
+
+## 33. Crafting in the ledger
+
+1. Buy a few units of a reagent on the AH and collect them from the mail (Profit lists "Bought").
+2. Open the profession and craft one item that uses only that kind of reagent per slot.
+3. Profit tab: a "Crafted" row; its tooltip lists the reagents. Stock: the reagent's quantity drops by what the
+   craft used, and the crafted item appears with the reagents' cost. `/fireforever debug log` shows
+   `ledger: craft <item> x1 recorded: ok`. If nothing is logged, run `/dump C_TradeSkillUI.GetRecipeSchematic(<recipe
+   ID>, false).name` and report whether the recipe ID equals the craft's spell ID.
+4. Sell the crafted item on the AH and collect the mail: its sale shows profit against the reagents' cost.

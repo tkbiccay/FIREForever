@@ -34,7 +34,8 @@ local function int(n) return type(n) == "number" and n == math.floor(n) and n > 
 
 -- One total order for events and refunds: time, then kind, then record order (a missing n counts as 0), then
 -- id. Every key is total, so the order is the same however the list was built (and after a checkpoint).
-local RANK = { buy = 1, deposit = 2, sell = 3, refund = 4 }
+-- A craft (1.5) uses what was bought before it at the same second and comes before deposits and sales.
+local RANK = { buy = 1, craft = 1.5, deposit = 2, sell = 3, refund = 4 }
 local function earlier(a, b)
     if a.t ~= b.t then return a.t < b.t end
     local ra, rb = RANK[a.kind] or 5, RANK[b.kind] or 5
@@ -77,7 +78,10 @@ local function identity(L)
             if type(set) == "table" then for id in pairs(set) do note(name, id) end end
         end
     end
-    for _, e in ipairs(L.events) do if e.itemID then note(e.item, e.itemID) end end
+    for _, e in ipairs(L.events) do
+        if e.itemID then note(e.item, e.itemID) end
+        for _, r in ipairs(e.kind == "craft" and e.reagents or {}) do note(r.item, r.itemID) end
+    end
     return function(e)
         if e.itemID then return e.itemID end
         local n, only = 0, nil
@@ -112,8 +116,11 @@ local function pos(n) return int(n) and n > 0 end
 local function array(t, ok)
     if type(t) ~= "table" then return false end
     local n = 0
-    for _ in pairs(t) do n = n + 1 end
-    if n ~= #t then return false end
+    for k in pairs(t) do
+        if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then return false end
+        n = n + 1
+    end
+    for i = 1, n do if t[i] == nil then return false end end
     for _, v in ipairs(t) do if not ok(v) then return false end end
     return true
 end
@@ -224,6 +231,22 @@ local function fold(L, toT, each, key, list)
             x.matched, x.cost = 0, 0
             if k ~= nil and s.lots[k] then x.matched, x.cost = consume(s.lots[k], e.qty) end
             x.keyless = k == nil
+        elseif e.kind == "craft" then
+            -- Reagents leave their lots (FIFO, like a sale); the output becomes a lot costing what the reagents
+            -- with a recorded purchase cost. Reagents without one (farmed, older) count at no cost: x.unmatched.
+            x.cost, x.unmatched = 0, 0
+            for _, r in ipairs(e.reagents) do
+                local rk = key(r)
+                local m, c = 0, 0
+                if rk ~= nil and s.lots[rk] then m, c = consume(s.lots[rk], r.qty) end
+                x.cost, x.unmatched = x.cost + c, x.unmatched + r.qty - m
+            end
+            local k = key(e)
+            if k ~= nil then
+                s.lots[k] = s.lots[k] or {}
+                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = x.cost, t = e.t, n = e.n or 0 }
+                s.labels[k] = e.item
+            end
         elseif e.kind == "deposit" then
             s.deposits[#s.deposits + 1] = { t = e.t, left = e.gross }
         else -- refund: oldest outstanding deposits paid within the window first (pooled cash, no identity)
@@ -245,7 +268,7 @@ end
 
 local TOTALS = { "profit", "proceeds", "cogs", "fees", "sales", "units", "unknownUnits", "unknownProceeds",
     "unresolvedSales", "inferredSales", "inferredProfit", "buys", "spent", "depositsPaid", "depositsRefunded",
-    "unmatchedRefunds", "inferredDeposits" }
+    "unmatchedRefunds", "inferredDeposits", "crafts", "craftsUnmatched" }
 
 local function newTotals()
     local r = { items = {} }
@@ -255,6 +278,11 @@ end
 
 -- Add one item of the stream to the totals r (profit here is before deposits).
 local function accumulate(r, e, x)
+    if e.kind == "craft" then -- not income: the cost moves to the output and counts when it sells
+        r.crafts = r.crafts + 1
+        if x.unmatched > 0 then r.craftsUnmatched = r.craftsUnmatched + 1 end
+        return
+    end
     if e.kind == "buy" then
         r.buys, r.spent = r.buys + 1, r.spent + e.gross
     elseif e.kind == "deposit" then
@@ -295,7 +323,18 @@ function Ledger.Add(db, ev)
     local L = db.ledger
     if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
     if L.ids[ev.id] then return false end
-    if ev.kind ~= "buy" and ev.kind ~= "sell" and ev.kind ~= "deposit" then return nil, "bad kind" end
+    if ev.kind ~= "buy" and ev.kind ~= "sell" and ev.kind ~= "deposit" and ev.kind ~= "craft" then
+        return nil, "bad kind"
+    end
+    local reagents
+    if ev.kind == "craft" then -- output: item, itemID, qty; gross 0; reagents: { { item, itemID, qty } }
+        if not int(ev.itemID) or ev.itemID < 1 or ev.gross ~= 0 then return nil, "bad craft" end
+        if not array(ev.reagents, function(r)
+            return type(r) == "table" and type(r.item) == "string" and pos(r.itemID) and pos(r.qty)
+        end) or #ev.reagents == 0 then return nil, "bad reagents" end
+        reagents = {}
+        for i, r in ipairs(ev.reagents) do reagents[i] = { item = r.item, itemID = r.itemID, qty = r.qty } end
+    end
     if type(ev.item) ~= "string" or not int(ev.t) then return nil, "no item or time" end
     if not int(ev.qty) or ev.qty < 1 or not int(ev.gross) or ev.gross < 0 then return nil, "bad qty or amount" end
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
@@ -307,7 +346,7 @@ function Ledger.Add(db, ev)
     if ev.kind ~= "sell" then fee = 0 end
     local e = { id = ev.id, t = ev.t, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
         qty = ev.qty, gross = ev.gross, fee = fee, qtyFrom = ev.qtyFrom, inferred = ev.inferred and true or nil,
-        deposit = ev.deposit and ev.deposit > 0 and ev.deposit or nil, arrived = ev.arrived }
+        deposit = ev.deposit and ev.deposit > 0 and ev.deposit or nil, arrived = ev.arrived, reagents = reagents }
     L.ids[ev.id] = true
     Ledger.lastDropped = 0
     local base = checkpoint(L)

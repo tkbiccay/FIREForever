@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Crafting in the ledger: a finished craft of a recipe you know moves its reagents' purchase cost (first in,
+  first out) to what it makes, so a crafted item's sale shows real profit and used reagents leave Stock. Reagents
+  with no recorded purchase count at no cost and are flagged in Profit. Recipes whose slots accept several items
+  are not recorded yet (logged). Profit lists crafts as "Crafted" (check 33).
 ## 0.25.0 - 2026-12-04
 
 - Market feed runs for real: GitHub's hourly schedule never fired, so each run now polls Blizzard's AH data

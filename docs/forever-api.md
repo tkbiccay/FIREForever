@@ -149,3 +149,4 @@ Not from `CLAUDE.md`; standard addon APIs that `Core.lua` depends on.
 | `GetTime()` and `time()` supply monotonic and epoch seconds; trading windows emit SHOW/CLOSED events. | Unverified | 2026-12-03 | 31 |
 
 | Disenchant skill thresholds and yield table are unverified Forever seed values from Disenchantry. | [addon] / Unverified | 2026-12-03 | 32 |
+| `UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID)` fires once per finished craft, and a recipe's ID (C_TradeSkillUI) equals its craft spell's ID. Crafts.lua records crafts in the ledger relying on this. | Unverified | 2026-12-04 | 33 |
