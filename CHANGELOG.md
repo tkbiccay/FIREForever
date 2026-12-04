@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Ledger compaction never folds a sale from the last two hours of activity, so a craft recorded afterwards can still
+  mark it estimated.
+
 ## 0.27.0 - 2026-12-04
 
 - Crafts use what is already in your bags: the buy plan counts reagents in the crafting character's bags before
