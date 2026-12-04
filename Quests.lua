@@ -15,10 +15,11 @@ local pending = false -- the panel is open and a choice still lacks item data
 local function choiceID(i)
     local okL, link = false, nil
     if type(GetQuestItemLink) == "function" then okL, link = pcall(GetQuestItemLink, "choice", i) end
-    local id = okL and type(link) == "string" and link:match("item:(%d+)")
+    local id = okL and not ns.Hidden(link) and type(link) == "string" and link:match("item:(%d+)")
     if id then return tonumber(id), link end
     local ok, _, _, _, _, _, itemID = pcall(GetQuestItemInfo, "choice", i)
-    return ok and tonumber(itemID) or nil, nil
+    if not ok or ns.Hidden(itemID) then return nil, nil end
+    return tonumber(itemID), nil
 end
 
 -- Reads the choices and prints the advice. Returns "ok", "none" (fewer than two choices), "wait" (item data
@@ -29,7 +30,7 @@ function Quests.Advise()
         return "none"
     end
     local okN, nChoices = pcall(GetNumQuestChoices)
-    local n = okN and tonumber(nChoices) or 0
+    local n = okN and not ns.Hidden(nChoices) and tonumber(nChoices) or 0
     if n < 2 then return "none" end
     local today = ns.Flips.Today()
     local choices, links = {}, {}

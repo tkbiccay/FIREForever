@@ -43,10 +43,11 @@ function Crafts.ReadOpenProfession()
     local okB, base = pcall(t.GetBaseProfessionInfo)
     if not okB or type(base) ~= "table" or not base.professionID or base.professionID == 0 then return nil end
     -- someone else's (linked or guild) window, or a probe that fails: not this character's recipes
-    for _, probe in ipairs({ t.IsTradeSkillLinked, t.IsTradeSkillGuild }) do
+    for _, name in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild" }) do -- each checked on its own
+        local probe = t[name]
         if type(probe) == "function" then
             local okP, other = pcall(probe)
-            if not okP or other ~= false and other ~= nil then return nil end
+            if not okP or ns.Hidden(other) or (other ~= false and other ~= nil) then return nil end
         end
     end
     local ok, ids = pcall(t.GetAllRecipeIDs)

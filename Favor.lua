@@ -175,7 +175,12 @@ ns.AddCommand("favor", "- what to buy with Merchant's Favor for the most gold", 
             M(math.floor(o.perFavor * 10)), o.units and (", you can buy " .. o.units) or ""))
     end
     local e = r.est[1]
-    if e and (not r.sure[1] or e.perFavor > r.sure[1].perFavor) then
+    -- The AH alternative is named only if it beats the best vendor offer by the same measure the list uses: the
+    -- total gold the balance buys when the balance is known, gold per Favor otherwise.
+    local s1 = r.sure[1]
+    local better = e and (not s1 or (e.total and s1.total and e.total > s1.total)
+        or (not (e.total and s1.total) and e.perFavor > s1.perFavor))
+    if better then
         ns.Print(("  Or %s at %s: %d Favor, may fetch %s on the AH after the cut (est.)"):format(
             ns.Prices.Item(e.itemID) or ("item " .. e.itemID), vendorName(e.npc), e.favor, M(e.gold)))
     end
