@@ -127,11 +127,20 @@ end
 -- noVendor: skip the vendor check (item not cached; asking would send a server request).
 -- Per item: a revision bumped by every fresh evaluation, and when the newest observation was made. A deferred
 -- relist job runs only if no evaluation came after it; an observation older than the newest is never applied.
-Flips.obsRev, Flips.obsAt = {}, {}
+-- Live AH results beat cached (Auctionator) prices: a cached observation is refused at or before the newest live
+-- one, and for LIVE_WINS seconds after a live one even if newer (live evidence, deal or not, is still current).
+Flips.obsRev, Flips.obsAt, Flips.liveAt = {}, {}, {}
+Flips.LIVE_WINS = 1800
 function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey, source, noVendor)
-    local at = seenAt or (time and time() or 0)
+    local now = time and time() or 0
+    local at = seenAt or now
     if not Flips.replaying then
         if Flips.obsAt[itemID] and at < Flips.obsAt[itemID] then return "older than a newer observation" end
+        local live = Flips.liveAt[itemID]
+        if source ~= nil and live and (at <= live or now - live <= Flips.LIVE_WINS) then
+            return "live listings seen more recently"
+        end
+        if source == nil then Flips.liveAt[itemID] = at end
         Flips.obsAt[itemID] = at
         Flips.obsRev[itemID] = (Flips.obsRev[itemID] or 0) + 1
     end

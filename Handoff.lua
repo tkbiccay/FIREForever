@@ -40,11 +40,28 @@ function Handoff.Search(itemID, name)
     return Handoff.SearchNames({ name })
 end
 
+-- Whether an item may sit in the AH Sell slot, apart from the price advice (which ends when its listings are
+-- read). True while an item FIREForever placed is still locked in its bag slot, or while the AH shows a Sell tab
+-- (a hand-placed item cannot be told apart: conservative), or when the tab cannot be told.
+Handoff.held = nil -- { itemID, slot } placed by a Sell click
+function Handoff.SellSlotBusy()
+    local h = Handoff.held
+    if h then
+        local okI, info = pcall(C_Container.GetContainerItemInfo, h.slot[1], h.slot[2])
+        if okI and type(info) == "table" and info.isLocked == true then return true end
+        Handoff.held = nil -- released: back in the bag, posted or moved
+    end
+    local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
+    if type(f) ~= "table" or type(modes) ~= "table" then return false end -- no AH frame: nothing can be held
+    if f.displayMode == nil then return true end
+    return f.displayMode == modes.CommoditiesSell or f.displayMode == modes.ItemSell
+end
+
 -- Why no AH query may be started now (nil: it may). Fails closed: one-click scan running (its request may still
--- be out), an item in the Sell slot (its listing query shares the throttle), or the AH not provably ready.
+-- be out), an item possibly in the Sell slot (its listing query shares the throttle), or the AH not provably ready.
 function Handoff.Busy()
     if ns.Scan and ns.Scan.Active() then return "a scan is running" end
-    if Handoff.posting and Handoff.Posting(Handoff.posting.itemID) then return "an item is in the Sell slot" end
+    if Handoff.SellSlotBusy() then return "an item may be in the Sell slot: use the Buy tab" end
     local cah = rawget(_G, "C_AuctionHouse")
     local ready = type(cah) == "table" and cah.IsThrottledMessageSystemReady
     if type(ready) ~= "function" then return "AH readiness unknown" end
@@ -298,11 +315,11 @@ function Handoff.Sell(row)
         if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
         lastClick.id, lastClick.at = row.itemID, now
     end
-    Handoff.posting = nil -- a new Sell click (not a double click) replaces any earlier post advice
     local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
         money(ns.Deals.Net(row.unit)), row.stale and ", price may be stale" or "")
     local s, why = sellableSlot(row)
     if not s then
+        Handoff.posting = nil -- this click replaces any earlier post advice
         ns.Bags.dirty = true
         ns.Changed("sell")
         if why == "unknown" then
@@ -319,10 +336,12 @@ function Handoff.Sell(row)
         if not (ok and r == true) then busy = "the AH is busy" end
     end
     if busy then -- placing the item makes the client query its listings: never while another query may be out
-        return say("Not now (%s): click %s again in a moment. %s.", busy, name, price)
+        return say("Not now (%s): click %s again in a moment. %s.", busy, name, price) -- earlier advice kept
     end
+    Handoff.posting = nil -- a new Sell click (not a double click) replaces any earlier post advice
     local placed, reason = toSellSlot(s)
     if placed then
+        Handoff.held = { itemID = row.itemID, slot = s }
         Handoff.posting = { itemID = row.itemID, slot = s, unit = row.unit, at = time and time() or 0 }
         return say("%s is in the AH sell slot. %s. The price to post follows when its listings load.", name,
             price)
@@ -346,6 +365,6 @@ ns.RegisterEvent("PLAYER_LOGIN", function() -- after a /reload with the AH open
     local ah = rawget(_G, "AuctionHouseFrame")
     if type(ah) == "table" and type(ah.IsShown) == "function" then Handoff.ahOpen = ah:IsShown() and true or false end
 end)
-ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting = false, nil end)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting, Handoff.held = false, nil, nil end)
 -- A posted auction ends the advice for it (event name unverified on Forever: harmless if absent).
 ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function() Handoff.posting = nil end)

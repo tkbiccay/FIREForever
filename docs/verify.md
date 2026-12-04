@@ -535,6 +535,6 @@ Report a wrong balance, a wrong cost, or "you hold an unknown amount".
 ## 38. AH busy guards (audit #101)
 
 At the AH, start a one-click Scan, then click a Buy row and a Sell row while it runs: each says "Not now (a scan is
-running)" and nothing is searched or placed. With an item in the Sell slot (after a Sell click), click a Buy row:
-"Not now (an item is in the Sell slot)". After the scan ends, both clicks work as before. Report any search or
+running)" and nothing is searched or placed. With an item in the Sell slot (after a Sell click, also after its price advice is printed, and when you placed it
+by hand on a Sell tab), click a Buy row: "Not now (an item may be in the Sell slot: use the Buy tab)". After the scan ends, both clicks work as before. Report any search or
 item placement that happens while the message says "Not now".

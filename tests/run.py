@@ -887,6 +887,18 @@ def test_deferred_relist_jobs_never_overwrite_a_newer_observation():
     # a cached (older) observation never replaces a live one
     deals = lua.table()
     assert ns.Flips.Evaluate(300, 1, None, ns.Flips.Today(), deals, 1) == "older than a newer observation"
+    # same-second cached price after a live result (deal or not): refused; and while live evidence is current
+    lua.execute("time = function() return 2000000 end")
+    deals = lua.table()
+    ns.Flips.Evaluate(777, 100, None, ns.Flips.Today(), deals, None)                      # live: no deal at 1s
+    assert ns.Flips.Evaluate(777, 1, None, ns.Flips.Today(), deals, 2000000, None, "Auctionator, 0 days old") \
+        == "live listings seen more recently"
+    assert ns.Flips.Evaluate(777, 1, None, ns.Flips.Today(), deals, 2000001, None, "Auctionator, 0 days old") \
+        == "live listings seen more recently"
+    assert "vendor:777" not in [k for k in ns.Flips.found.keys()]
+    lua.execute("time = function() return 2000000 + 1801 end")
+    assert ns.Flips.Evaluate(777, 1, None, ns.Flips.Today(), deals, 2000000 + 1801, None, "Auctionator, 0 days old") \
+        != "live listings seen more recently"                                         # live evidence aged out
 
 
 def test_the_same_deal_is_alerted_once_per_session():
@@ -1795,6 +1807,24 @@ def handoff_client(extra=""):
     return lua, ns, lua.globals()
 
 
+def test_sell_slot_stays_busy_after_the_advice_ends_and_on_a_sell_tab():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    lua.execute("Auctionator.API.v1.MultiSearchExact = function(c, names) SEARCHED = names[1] end")
+    msg = posted(lua, ns, g, ah)                                               # complete read: advice ends
+    assert "POST at" in msg and not ns.Handoff.Posting(ah.itemID)
+    row = lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }")
+    assert "Sell slot" in ns.Handoff.Buy(row) and g.SEARCHED is None           # the item is still selected
+    lua.execute("for k in pairs(LOCKED or {}) do LOCKED[k] = nil end "
+                "local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) "
+                "local i = f(b, s) if type(i) == 'table' then i.isLocked = false end return i end")
+    assert "Searching" in ns.Handoff.Buy(row)                                   # released: searches again
+    lua.execute("AuctionHouseFrameDisplayMode = { Buy = 1, CommoditiesSell = 2, ItemSell = 3 } "
+                "AuctionHouseFrame = AuctionHouseFrame or {} AuctionHouseFrame.displayMode = 2 SEARCHED = nil")
+    assert "Sell slot" in ns.Handoff.Buy(row) and g.SEARCHED is None           # on a Sell tab: maybe placed by hand
+    lua.execute("AuctionHouseFrame.displayMode = 1")
+    assert "Searching" in ns.Handoff.Buy(row)
+
+
 def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
     lua, ns, g = handoff_client("""
         Auctionator.API.v1.MultiSearchExact = function(caller, names) SEARCHED = names[1] end""")
@@ -1816,6 +1846,8 @@ def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
     ns.Scan.state = "idle"
     ns.Handoff.Sell(ah)
     assert ns.Handoff.Posting(ah.itemID)
+    lua.execute("READY = false")
+    assert "the AH is busy" in ns.Handoff.Sell(ah) and ns.Handoff.Posting(ah.itemID)   # refusal keeps the context
 
 
 def test_buy_click_searches_auctionator_only_with_the_ah_open():
@@ -4162,7 +4194,7 @@ def test_post_advice_is_dropped_when_context_changes():
     ns.Handoff.Sell(ah)
     lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function() end } } }")
     msg = ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
-    assert "an item is in the Sell slot" in msg and ns.Handoff.Posting(ah.itemID)   # no search while it is held
+    assert "Sell slot" in msg and ns.Handoff.Posting(ah.itemID)                # no search while it is held
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Handoff.Sell(ah)
     lua.execute("time = function() return 1000000 + 121 end")
