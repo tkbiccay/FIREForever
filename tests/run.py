@@ -152,6 +152,30 @@ def test_old_default_relist_minimum_moves_to_the_new_default_once():
     assert ns2.db.settings.minFlipProfit == 100                    # chosen after the change: kept
 
 
+def test_damaged_saved_ledger_events_are_set_aside_and_reports_marked_incomplete():
+    good = ('{ id = "b", t = 100, n = 1, kind = "buy", item = "Cloth", itemID = 4306, qty = 2, gross = 200, fee = 0 }, '
+            '{ id = "s", t = 200, n = 2, kind = "sell", item = "Cloth", itemID = 4306, qty = 1, gross = 1000, fee = 50 }')
+    bad = ('true, { id = "c", t = 150, n = 3, kind = "craft", item = "Bag", itemID = 1, qty = 1, gross = 0 }, '
+           '{ id = "q", t = 160, n = 4, kind = "buy", item = "Cloth", itemID = 4306, gross = 5 }, '
+           '{ id = "x", t = "noon", n = 5, kind = "sell", item = "Cloth", qty = 1, gross = 1 }, '
+           '{ id = "k", t = 170, n = 6, kind = "gift", item = "Cloth", qty = 1, gross = 1 }')
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = { b = true, s = true, c = true, '
+                'q = true, x = true, k = true }, events = { %s, %s } } } FIREForeverDB.ledger.events[20] = '
+                'FIREForeverDB.ledger.events[1]' % (good, bad))
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 3 and len(list(L.damaged.values())) == 5   # hole at 20 kept dense
+    assert L.ids.b and not L.ids.c and not L.ids.q                       # damaged ids released for a clean copy
+    r = ns.Ledger.Report(ns.db)
+    assert r.incomplete and r.damaged == 5 and r.sales == 1               # replay still works
+    assert any("damaged ledger entries were set aside" in l for l in printed(lua))
+    lua.execute('FIREForeverDB.ledger.events = 5')
+    ns.Ledger.Sanitize(ns.db.ledger)
+    assert len(list(ns.db.ledger.events.values())) == 0                   # a scalar list: set aside, empty list
+
+
 def test_one_failing_event_handler_does_not_stop_the_others():
     lua, ns = new_client()
     lua.execute("ERRS = {} STUB.errorhandler = function(e) ERRS[#ERRS+1] = e end")

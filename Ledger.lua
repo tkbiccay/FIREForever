@@ -391,6 +391,70 @@ end
 -- inferred = true marks an event worked out from indirect evidence: reported apart.
 -- An event dated at or before the checkpoint (a late invoice) cannot be replayed in order: it is kept in
 -- L.late, never counted, and reported as such; its id is known, so it is not imported again.
+-- A stored event is usable for replay: the same rules Add enforces, on what Add stores (time may be the seen time,
+-- craft carries at and its copied reagents, a void reason may be set). Pure.
+local KINDS = { buy = true, sell = true, deposit = true, craft = true }
+function Ledger.StoredOK(e)
+    if type(e) ~= "table" or type(e.id) ~= "string" or not KINDS[e.kind] or type(e.item) ~= "string" then
+        return false
+    end
+    if not int(e.t) or not pos(e.qty) or not int(e.gross) or e.gross < 0 then return false end
+    if e.n ~= nil and not int(e.n) then return false end
+    if e.itemID ~= nil and not pos(e.itemID) then return false end
+    if e.fee ~= nil and (not int(e.fee) or e.fee < 0 or e.fee > e.gross) then return false end
+    if e.deposit ~= nil and not pos(e.deposit) then return false end
+    if e.seen ~= nil and (not int(e.seen) or e.kind ~= "buy") then return false end
+    if e.arrived ~= nil and not int(e.arrived) then return false end
+    if e.void ~= nil and type(e.void) ~= "string" then return false end
+    if e.inferred ~= nil and e.inferred ~= true then return false end
+    if e.kind == "craft" then
+        if not pos(e.itemID) or e.gross ~= 0 or (e.at ~= nil and not int(e.at)) then return false end
+        if not array(e.reagents, function(r)
+            return type(r) == "table" and type(r.item) == "string" and pos(r.itemID) and pos(r.qty)
+        end) or #e.reagents == 0 then return false end
+    elseif e.reagents ~= nil or e.at ~= nil then
+        return false
+    end
+    return true
+end
+
+-- On load: every saved event list becomes dense and holds only usable events. Damaged entries are moved,
+-- untouched, to L.damaged (never replayed, never lost); their ids are released so a clean copy can be
+-- recorded again. Reports stay marked incomplete while L.damaged holds anything. Returns how many were moved.
+function Ledger.Sanitize(L)
+    local moved = 0
+    for _, f in ipairs({ "events", "late" }) do
+        local list = L[f]
+        if list ~= nil then
+            local keys, clean = {}, {}
+            if type(list) == "table" then
+                for k in pairs(list) do keys[#keys + 1] = k end
+                table.sort(keys, function(a, b)
+                    if type(a) == type(b) and type(a) == "number" then return a < b end
+                    return tostring(a) < tostring(b)
+                end)
+            else
+                keys, list = { 1 }, { list }
+            end
+            for _, k in ipairs(keys) do
+                local e = list[k]
+                if type(k) == "number" and Ledger.StoredOK(e) then
+                    clean[#clean + 1] = e
+                else
+                    L.damaged = type(L.damaged) == "table" and L.damaged or {}
+                    L.damaged[#L.damaged + 1] = { from = f, key = tostring(k), event = e }
+                    if type(e) == "table" and type(e.id) == "string" and type(L.ids) == "table" then
+                        L.ids[e.id] = nil
+                    end
+                    moved = moved + 1
+                end
+            end
+            L[f] = clean
+        end
+    end
+    return moved
+end
+
 function Ledger.Add(db, ev)
     local L = db.ledger
     if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
@@ -552,9 +616,10 @@ function Ledger.Report(db, fromT, toT, now)
     r.profit = r.profit - r.netDeposits
     r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
     r.late = type(L.late) == "table" and #L.late or 0
+    r.damaged = type(L.damaged) == "table" and #L.damaged or 0
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))
-    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0) or nil
+    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.damaged > 0) or nil
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end

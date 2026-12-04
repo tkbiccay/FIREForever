@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Damaged saved ledger entries (audit #103) are set aside on load (ledger.damaged, never replayed, never lost);
+  profit reports say how many and stay marked incomplete.
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials

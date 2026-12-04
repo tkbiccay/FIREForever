@@ -218,6 +218,14 @@ function ns.Migrate(db)
         end
         db.ledger = { events = {}, ids = {} }
     end
+    if ns.Ledger then
+        local moved = ns.Ledger.Sanitize(db.ledger)
+        if moved > 0 then
+            ns.Log("SavedVariables: %d damaged ledger entries set aside (ledger.damaged)", moved)
+            ns.Print(string.format("%d damaged ledger entries were set aside; profit reports are marked incomplete.",
+                moved))
+        end
+    end
     if type(db.ui) ~= "table" or type(db.ui.w) ~= "number" or type(db.ui.h) ~= "number" then db.ui = nil end
 end
 
