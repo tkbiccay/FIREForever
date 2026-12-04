@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Crafting in the ledger: a finished craft of a recipe you know moves its reagents' purchase cost (first in,
-  first out) to what it makes, so a crafted item's sale shows real profit and used reagents leave Stock. Reagents
-  with no recorded purchase count at no cost and are flagged in Profit. Recipes whose slots accept several items
-  are not recorded yet (logged). Profit lists crafts as "Crafted" (check 33).
+- Crafting in the ledger (provisional until check 33): a finished craft moves its reagents' recorded purchase cost
+  (first in, first out) to what it makes. Only certain crafts are recorded: live recipe, fixed output, one item per
+  reagent slot, no optional slot; others are counted as not recorded. An output whose reagents were not all
+  bought, or bought around the same hour without a read time, has an unknown cost: its sales are never counted
+  as profit. Profit from crafted items counts as estimated, not confirmed. Purchases carry the time their mail
+  was read, so a craft right after collecting them is ordered correctly.
 - Account stock: each character's bags (and bank, when you open it) are saved, so the Stock tab on any character
   says what the others hold and roughly what it is worth (vendor, or AH after the cut with a fresh price), up to
   three characters. A failed read keeps the last good snapshot (check 34).

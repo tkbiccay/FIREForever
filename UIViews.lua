@@ -625,7 +625,7 @@ views.Portfolio = function(content)
             local id = l.itemID or ns.Prices.IDFromName(l.item)
             local unit, source = unitValue(id, today)
             l.value = unit and unit * l.qty or nil
-            l.net = unit and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
+            l.net = unit and not l.partial and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
             l.source = source
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end
@@ -644,7 +644,8 @@ views.Portfolio = function(content)
         tbl:SetData(rows, function(r, l)
             ledgerItemCell(r, l)
             r.cells[2]:SetText(l.qty)
-            r.cells[3]:SetText(money(l.cost))
+            r.cells[3]:SetText(l.partial and "unknown" or money(l.cost))
+            if l.partial then color(r.cells[3], C.dim) end
             r.cells[4]:SetText(l.value and money(l.value) or "no price")
             if not l.value then color(r.cells[4], C.dim) end
             if l.net then
@@ -739,8 +740,18 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d vendor sales could not be read and were left out.", skippedVendor)
         end
         if (r.craftsUnmatched or 0) > 0 then
-            notes[#notes + 1] = string.format("%d crafts used reagents with no recorded purchase (farmed or older): "
-                .. "those count at no cost, so the crafts' profit is high by their value.", r.craftsUnmatched)
+            notes[#notes + 1] = string.format("%d crafts used reagents with no recorded purchase, or bought around "
+                .. "the same hour: what they made has an unknown cost, so its sales are not counted as profit.",
+                r.craftsUnmatched)
+        end
+        local skippedCrafts = tonumber(L.craftsSkipped) or 0
+        if skippedCrafts > 0 then
+            notes[#notes + 1] = string.format("%d crafts were not recorded (output varies, or a reagent slot takes "
+                .. "several or optional items): their reagents may still show in Stock.", skippedCrafts)
+        end
+        if (r.crafts or 0) > 0 then
+            notes[#notes + 1] = "Profit from selling crafted items is an estimate until crafting records are checked "
+                .. "in game (check 33)."
         end
         notes[#notes + 1] = "Each sale is matched to your earliest AH purchase of the same item, on any character; "
             .. "farmed copies count against those purchases too. A craft carries its reagents' cost to what it makes."
@@ -754,7 +765,9 @@ views.Reports = function(content)
             row.cells[3]:SetText(e.qty)
             local amount = e.kind == "sell" and e.fee and (e.gross - e.fee) or e.gross
             row.cells[4]:SetText(e.kind == "craft" and "" or ((e.kind == "deposit" and "-" or "") .. money(amount)))
-            row.cells[5]:SetText(date and date("%d %b %H:00", e.t) or tostring(e.t))
+            local when = e.kind == "craft" and e.at or e.t
+            row.cells[5]:SetText(date and date(e.kind == "craft" and "%d %b %H:%M" or "%d %b %H:00", when)
+                or tostring(when))
             local used = {}
             for _, g in ipairs(e.kind == "craft" and e.reagents or {}) do used[#used + 1] = g.qty .. " x " .. g.item end
             row.tip = e.kind == "craft" and ("Made from " .. table.concat(used, ", ") .. ". Their purchase cost "

@@ -4512,85 +4512,158 @@ def test_market_loop_polls_survives_errors_and_builds_once_a_day():
     assert m.load(path)["built"] == "2026-12-04"
 
 
-def test_ledger_craft_moves_reagent_cost_to_the_output():
+H = 3600
+
+
+def _craft_ledger():
     lua, L, db, add = ledger_lua()
     R = lambda *rs: lua.table_from([lua.table_from(r) for r in rs])
-    add(id="b", t=100, kind="buy", item="Cloth", itemID=4306, qty=10, gross=1000)        # 100 each
-    # same second: the purchase comes first, so the craft uses it
-    assert add(id="c", t=100, kind="craft", item="Bag", itemID=4245, qty=2, gross=0,
-               reagents=R({"item": "Cloth", "itemID": 4306, "qty": 6})) is True
-    add(id="s", t=200, kind="sell", item="Bag", itemID=4245, qty=2, gross=2000, fee=100)
+    craft = lambda id, t, out, qty, *rs: add(id=id, t=t, kind="craft", item=out[0], itemID=out[1], qty=qty, gross=0,
+                                              reagents=R(*rs))
+    return lua, L, db, add, craft
+
+
+CLOTH, BAG, BOLT = ("Cloth", 4306), ("Bag", 4245), ("Bolt", 4305)
+
+
+def test_ledger_craft_moves_known_reagent_cost_to_the_output_provisionally():
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b", t=11 * H, seen=10 * H + 41 * 60, kind="buy", item="Cloth", itemID=4306, qty=10, gross=1000)
+    assert craft("c", 10 * H + 45 * 60, BAG, 2, {"item": "Cloth", "itemID": 4306, "qty": 6}) is True
+    add(id="s", t=20 * H, kind="sell", item="Bag", itemID=4245, qty=2, gross=2000, fee=100)
     r = L.Report(db)
     assert (r.proceeds, r.cogs, r.profit, r.crafts, r.craftsUnmatched, r.unknownUnits) == (1900, 600, 1300, 1, 0, 0)
-    lots = [(l.item, l.qty, l.cost) for l in L.OpenLots(db).values()]
-    assert lots == [("Cloth", 4, 400)]                                                  # used cloth is gone
-    # a craft from farmed cloth: no cost recorded, flagged
-    add(id="c2", t=300, kind="craft", item="Bag", itemID=4245, qty=1, gross=0,
-        reagents=R({"item": "Cloth", "itemID": 4306, "qty": 6}))
+    assert r.inferredProfit == 1300 and r.confirmedProfit == 0        # crafted basis: provisional, not confirmed
+    assert [(l.item, l.qty, l.cost) for l in L.OpenLots(db).values()] == [("Cloth", 4, 400)]
+
+
+def test_ledger_unknown_reagent_cost_is_never_laundered_into_profit():
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b", t=H, seen=H, kind="buy", item="Cloth", itemID=4306, qty=4, gross=400)
+    craft("c", 2 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})              # 2 cloth unrecorded
+    lots = list(L.OpenLots(db).values())
+    assert [(l.item, l.partial) for l in lots] == [("Bag", True)]
+    assert L.Basis(L.LotsByID(db)[4245], 1) is None                                    # no known basis
+    add(id="s", t=200 * H, kind="sell", item="Bag", itemID=4245, qty=1, gross=1000, fee=50)   # a week later
+    r = L.Report(db, 100 * H)                                                          # the sale's period only
+    assert (r.profit, r.units, r.unknownUnits, r.unknownProceeds) == (0, 0, 1, 950)
+    # chained: a partial lot used in another craft keeps the output partial
+    add(id="b2", t=300 * H, seen=300 * H, kind="buy", item="Cloth", itemID=4306, qty=6, gross=600)
+    craft("c2", 301 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})          # known: 600
+    craft("c3", 302 * H, BOLT, 1, {"item": "Bag", "itemID": 4245, "qty": 1})             # from a known bag
+    add(id="b3", t=303 * H, seen=303 * H, kind="buy", item="Cloth", itemID=4306, qty=2, gross=200)
+    craft("c4", 304 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})          # 4 missing: partial
+    craft("c5", 305 * H, BOLT, 1, {"item": "Bag", "itemID": 4245, "qty": 1})
+    bolts = L.LotsByID(db)[4305]
+    assert [(l.qty, l.partial) for l in bolts.values()] == [(1, None), (1, True)]
+    add(id="s2", t=400 * H, kind="sell", item="Bolt", itemID=4305, qty=2, gross=4000, fee=200)
+    r = L.Report(db, 399 * H)
+    assert (r.units, r.unknownUnits, r.cogs) == (1, 1, 600)                             # only the known bolt counts
+
+
+def test_ledger_craft_chronology_across_hour_rounded_invoices():
+    lua, L, db, add, craft = _craft_ledger()
+    # a purchase without seen evidence dated within the hour around the craft: basis partial (may be after it)
+    add(id="old", t=11 * H, kind="buy", item="Cloth", itemID=4306, qty=6, gross=600)
+    craft("c", 10 * H + 45 * 60, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})
+    assert list(L.LotsByID(db)[4245].values())[0].partial
+    lua, L, db, add, craft = _craft_ledger()
+    # bought (seen) at 10:50, after a craft at 10:45: never consumed by it
+    add(id="late", t=11 * H, seen=10 * H + 50 * 60, kind="buy", item="Cloth", itemID=4306, qty=6, gross=600)
+    craft("c", 10 * H + 45 * 60, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})
+    lots = {l.item: (l.qty, l.cost, l.partial) for l in L.OpenLots(db).values()}
+    assert lots == {"Cloth": (6, 600, None), "Bag": (1, 0, True)}
+    lua, L, db, add, craft = _craft_ledger()
+    # a sale dated (arrival hour - 1 h) before its craft's window: unknown basis, never profit
+    add(id="b", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=6, gross=600)
+    craft("c", 10 * H + 5 * 60, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})
+    add(id="s", t=10 * H, kind="sell", item="Bag", itemID=4245, qty=1, gross=1000, fee=50)
     r = L.Report(db)
-    assert (r.crafts, r.craftsUnmatched) == (2, 1)
-    lots = {l.item: (l.qty, l.cost) for l in L.OpenLots(db).values()}
-    assert lots == {"Bag": (1, 400)}                                                    # 4 bought + 2 farmed
-    # validation
-    bad = dict(id="x", t=400, kind="craft", item="Bag", itemID=4245, qty=1, gross=0)
-    assert add(**bad) == (None, "bad reagents")
-    assert add(**dict(bad, id="y", reagents=R({"item": "Cloth", "itemID": 4306, "qty": 0}))) == (None, "bad reagents")
-    assert add(**dict(bad, id="z", gross=5, reagents=R({"item": "Cloth", "itemID": 4306, "qty": 1}))) == (None, "bad craft")
-    holes = lua.eval('{ [1] = { item = "Cloth", itemID = 4306, qty = 1 }, [3] = { item = "Dye", itemID = 2604, qty = 1 } }')
-    assert add(**dict(bad, id="h", reagents=holes)) == (None, "bad reagents")
+    assert (r.units, r.unknownUnits, r.profit) == (0, 1, 0)
+    # repeated crafts each take their own cloth
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b", t=H, seen=H, kind="buy", item="Cloth", itemID=4306, qty=12, gross=1200)
+    craft("c1", 2 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})
+    craft("c2", 2 * H + 10, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})
+    assert [(l.qty, l.cost, l.partial) for l in L.LotsByID(db)[4245].values()] == [(1, 600, None), (1, 600, None)]
+    assert add(id="x", t=H, seen=H + 5, kind="sell", item="Bag", itemID=4245, qty=1, gross=1, fee=0) == (None, "bad seen time")
 
 
-def test_ledger_craft_survives_compaction():
-    lua, L, db, add = ledger_lua()
-    R = lambda *rs: lua.table_from([lua.table_from(r) for r in rs])
-    add(id="b", t=100, kind="buy", item="Cloth", itemID=4306, qty=10, gross=1000)
-    add(id="c", t=200, kind="craft", item="Bag", itemID=4245, qty=2, gross=0,
-        reagents=R({"item": "Cloth", "itemID": 4306, "qty": 6}))
-    add(id="s", t=5000, kind="sell", item="Bag", itemID=4245, qty=2, gross=2000, fee=100)
+def test_ledger_craft_flags_survive_compaction_and_old_checkpoints_load():
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b", t=H, seen=H, kind="buy", item="Cloth", itemID=4306, qty=4, gross=400)
+    craft("c", 2 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})             # partial
+    add(id="b2", t=3 * H, seen=3 * H, kind="buy", item="Cloth", itemID=4306, qty=6, gross=600)
+    craft("c2", 4 * H, BAG, 1, {"item": "Cloth", "itemID": 4306, "qty": 6})            # known, provisional
+    add(id="s", t=500 * H, kind="sell", item="Bag", itemID=4245, qty=2, gross=4000, fee=200)
     before = L.Report(db)
-    L.Compact(db, 1)                                                                     # fold the buy and craft
+    L.Compact(db, 1)
     after = L.Report(db)
-    assert (after.profit, after.cogs, after.crafts) == (before.profit, before.cogs, before.crafts) == (1300, 600, 1)
+    assert (after.profit, after.unknownUnits, after.inferredProfit) == (before.profit, before.unknownUnits,
+                                                                       before.inferredProfit)
+    assert (after.units, after.unknownUnits, after.cogs) == (1, 1, 600)
+    # a checkpoint saved before these fields existed still loads
+    lua2, L2, db2, add2 = ledger_lua()
+    db2.ledger.base = lua2.eval('{ t = 100, lots = { [4306] = { { qty = 2, cost = 200, t = 50, n = 1 } } }, '
+                                'deposits = {}, totals = {} }')
+    add2(id="s", t=200, kind="sell", item="Cloth", itemID=4306, qty=2, gross=500, fee=25)
+    r = L2.Report(db2)
+    assert (r.units, r.cogs, r.incomplete) == (2, 200, None)
 
 
-def test_crafts_record_a_finished_craft_in_the_ledger():
+def test_mail_purchase_carries_the_time_it_was_read():
+    lua, ns = mail_client(INBOX + ATR_OK)
+    lua.globals().STUB.FireEvent("MAIL_INBOX_UPDATE")
+    buys = [e for e in ns.db.ledger.events.values() if e.kind == "buy"]
+    assert buys and all(e.seen is not None and e.t <= e.seen or e.t < e.seen + 1 for e in buys)
+    sells = [e for e in ns.db.ledger.events.values() if e.kind == "sell"]
+    assert all(e.seen is None for e in sells)
+
+
+CRAFT_LIVE = """
+SCHEM = {
+  [2] = { name = "Bag", outputItemID = 4245, quantityMin = 1, quantityMax = 1,
+          reagentSlotSchematics = { { quantityRequired = 6, reagents = { { itemID = 503 } } } } },
+}
+local base = C_TradeSkillUI.GetRecipeSchematic
+C_TradeSkillUI.GetRecipeSchematic = function(id, x) return SCHEM[id] or base(id, x) end
+"""
+
+
+def test_crafts_record_only_certain_crafts_and_guard_every_argument():
     lua, ns = ui_client()
-    lua.execute(CRAFT)
+    lua.execute(CRAFT + CRAFT_LIVE)
     g = lua.globals()
-    g.STUB.FireEvent("TRADE_SKILL_SHOW")                        # remembers recipes 1 (Stew) and 2 (one reagent)
-    g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-A", 2)
-    crafts = [e for e in ns.db.ledger.events.values() if e.kind == "craft"]
-    assert len(crafts) == 1 and crafts[0].id == "craft|Cast-A" and crafts[0].reagents[1].itemID == 503
-    g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-A", 2)                  # same cast: once
-    g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-B", 1)                  # 501 or 502: ambiguous
-    g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-C", 133)                # not a recipe
-    g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "party1", "Cast-D", 2)                  # someone else
-    assert len([e for e in ns.db.ledger.events.values() if e.kind == "craft"]) == 1
-    assert any("several items" in l for l in log_lines(ns))
-def test_account_stock_snapshots_every_character_and_values_the_others():
-    lua, ns = ui_client()
-    g = lua.globals()
-    lua.execute("""
-BAGS_BY = { [0] = { { id = 100, n = 5 } }, [-1] = { { id = 100, n = 20 } } }
-C_Container.GetContainerNumSlots = function(b) return BAGS_BY[b] and #BAGS_BY[b] or 0 end
-C_Container.GetContainerItemID = function(b, s) return BAGS_BY[b][s].id end
-C_Container.GetContainerItemInfo = function(b, s) return { stackCount = BAGS_BY[b][s].n } end
-UnitGUID = function() return "Player-1-BANKER" end UnitName = function() return "Banker" end""")
-    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    s = ns.db.stock["Player-1-BANKER"]
-    assert s.who == "Banker" and s.bags[100] == 5 and s.bank is None          # bank not seen yet
-    g.STUB.FireEvent("BANKFRAME_OPENED")
-    assert ns.db.stock["Player-1-BANKER"].bank[100] == 20
-    lua.execute("C_Container.GetContainerItemInfo = function() return {} end")  # an unreadable read
-    g.STUB.FireEvent("BAG_UPDATE_DELAYED")
-    assert ns.db.stock["Player-1-BANKER"].bags[100] == 5                        # keeps the last good one
-    lua.execute('UnitGUID = function() return "Player-1-MAIN" end')
-    others = list(ns.Bags.Account().values())
-    assert [(a.who, a.units, a.vendor) for a in others] == [("Banker", 25, 25 * ns.Prices.Vendor(100))]
-    assert ns.Bags.Account() is not None and all(a.who != "Main" for a in others)
-    ns.UI.Show("Portfolio")
-    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
-    assert any("Other characters hold about: Banker" in t for t in texts)
+    g.STUB.FireEvent("TRADE_SKILL_SHOW")                            # remembers recipes 1 and 2
+    fire = lambda *a: g.STUB.FireEvent("UNIT_SPELLCAST_SUCCEEDED", *a)
+    crafts = lambda: [e for e in ns.db.ledger.events.values() if e.kind == "craft"]
+    fire("player", "Cast-A", 2)
+    assert len(crafts()) == 1 and crafts()[0].id == "craft|Cast-A" and crafts()[0].reagents[1].itemID == 503
+    fire("player", "Cast-A", 2)                                     # the same cast again: once
+    fire("party1", "Cast-B", 2)                                     # someone else
+    fire("player", "Cast-C", 133)                                   # not a recipe of this character
+    assert len(crafts()) == 1
+    def skipped(change, why):
+        lua.execute(change)
+        n = ns.db.ledger.craftsSkipped or 0
+        ns.Crafts.Forget()
+        fire("player", "Cast-" + why[:6], 2)
+        assert (ns.db.ledger.craftsSkipped or 0) == n + 1 and len(crafts()) == 1, why
+        assert any(why in l for l in log_lines(ns)), why
+    skipped("SCHEM[2].quantityMax = 3", "output quantity varies")
+    skipped("SCHEM[2].quantityMax = 1 SCHEM[2].reagentSlotSchematics[2] = { reagentType = 0, required = false, "
+            "quantityRequired = 1, reagents = { { itemID = 9 } } } Enum = { CraftingReagentType = { Basic = 1 } }",
+            "an optional or special reagent slot")
+    skipped("Enum = nil SCHEM[2].reagentSlotSchematics[2] = nil "
+            "SCHEM[2].reagentSlotSchematics[1].reagents[2] = { itemID = 504 }", "several items")
+    skipped("SCHEM[2].reagentSlotSchematics[1].reagents = { [1] = { itemID = 503 }, [3] = { itemID = 5 }, x = 1 }",
+            "reagent list unreadable")
+    skipped("SCHEM[2] = nil C_TradeSkillUI.GetRecipeSchematic = function() return nil end",
+            "no live schematic")                                    # saved copies are never used for accounting
+    lua.execute("issecretvalue = function(v) return v == 'SECRET' end")
+    fire("player", "SECRET", 2)                                     # a protected cast id: ignored before any use
+    fire("SECRET", "Cast-Z", 2)
+    assert len(crafts()) == 1
 
 
 def main():

@@ -225,6 +225,9 @@ function Mail.Scan()
                 complete = false -- a settled invoice that could not be read this time: absence proves nothing
             end
             if ev then
+                -- A purchase invoice read now happened no later than now (its hour-rounded date may be later):
+                -- evidence the ledger uses to order it before crafts (Ledger.Add).
+                if ev.kind == "buy" and type(now) == "number" then ev.seen = math.floor(now) end
                 local res, bad = ns.Ledger.Add(ns.db, ev)
                 if res == nil then complete = false end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events

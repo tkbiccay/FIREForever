@@ -29,6 +29,7 @@ ns.Ledger = Ledger
 Ledger.MAX_EVENTS = 5000   -- beyond this the oldest are folded into a checkpoint (Ledger.Compact)
 Ledger.DROP_BATCH = 500
 Ledger.REFUND_WINDOW = 28 * 3600 -- longest auction (24 h) + mail delay + slack
+Ledger.CRAFT_WINDOW = 3600 -- invoice times are hour-rounded (and a sale's assumes a 1-hour mail delay)
 
 local function int(n) return type(n) == "number" and n == math.floor(n) and n > -2 ^ 53 and n < 2 ^ 53 end
 
@@ -52,18 +53,30 @@ local function ordered(events)
     return list
 end
 
--- Take up to qty units from an item's FIFO lots. Returns matched units and their exact cost.
-local function consume(lots, qty)
+-- Take up to qty units from an item's FIFO lots. Returns matched units (with a known cost) and their exact cost,
+-- and p = { taken, craftUnits, craftCost, loose }: taken counts every unit removed, including units of a partial
+-- lot (cost not fully known: never counted as known basis, never assumed free); craftUnits/craftCost the known
+-- units that came from a craft (provisional basis); loose = a lot without seen-time evidence dated after
+-- `after` was used (chronology uncertain). A lot with seen-time evidence dated after `upto` is never taken (it
+-- was bought after the craft that is consuming).
+local function consume(lots, qty, after, upto)
     local matched, cost = 0, 0
+    local p = { taken = 0, craftUnits = 0, craftCost = 0, loose = false }
     while qty > 0 and lots[1] do
         local lot = lots[1]
+        if upto and lot.exact and (lot.t or 0) > upto then break end
         local take = math.min(qty, lot.qty)
         local part = (take == lot.qty) and lot.cost or math.floor(lot.cost * take / lot.qty)
-        matched, cost, qty = matched + take, cost + part, qty - take
+        if not lot.partial then
+            matched, cost = matched + take, cost + part
+            if lot.craft then p.craftUnits, p.craftCost = p.craftUnits + take, p.craftCost + part end
+        end
+        if after and not lot.exact and (lot.t or 0) > after then p.loose = true end
+        p.taken, qty = p.taken + take, qty - take
         lot.qty, lot.cost = lot.qty - take, lot.cost - part
         if lot.qty == 0 then table.remove(lots, 1) end
     end
-    return matched, cost
+    return matched, cost, p
 end
 
 -- The key function over all events and the checkpoint; also idsOf[name] = { [itemID] = true }.
@@ -132,6 +145,8 @@ local function checkpoint(L)
     local function lotOK(lot)
         return type(lot) == "table" and pos(lot.qty) and int(lot.cost) and lot.cost >= 0
             and (lot.t == nil or (int(lot.t) and lot.t <= b.t)) and (lot.n == nil or int(lot.n))
+            and (lot.partial == nil or lot.partial == true) and (lot.craft == nil or lot.craft == true)
+            and (lot.exact == nil or lot.exact == true)
     end
     for k, l in pairs(b.lots) do
         if (type(k) ~= "number" and type(k) ~= "string") or not array(l, lotOK) then return nil, "damaged" end
@@ -197,7 +212,8 @@ local function fold(L, toT, each, key, list)
             s.lots[k2] = dest
             local merge = #dest > 0
             for _, lot in ipairs(l) do
-                dest[#dest + 1] = { qty = lot.qty, cost = lot.cost, t = lot.t or base.t, n = lot.n or 0 }
+                dest[#dest + 1] = { qty = lot.qty, cost = lot.cost, t = lot.t or base.t, n = lot.n or 0,
+                    partial = lot.partial, craft = lot.craft, exact = lot.exact }
             end
             if merge then
                 table.sort(dest, function(x, y)
@@ -222,29 +238,42 @@ local function fold(L, toT, each, key, list)
             local k = key(e)
             if k ~= nil then
                 s.lots[k] = s.lots[k] or {}
-                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = e.gross, t = e.t, n = e.n or 0 }
+                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = e.gross, t = e.t, n = e.n or 0,
+                    exact = e.seen and true or nil }
                 s.labels[k] = e.item
             end
             x.keyless = k == nil
         elseif e.kind == "sell" then
             local k = key(e)
-            x.matched, x.cost = 0, 0
-            if k ~= nil and s.lots[k] then x.matched, x.cost = consume(s.lots[k], e.qty) end
+            x.matched, x.cost, x.craftUnits, x.craftCost = 0, 0, 0, 0
+            if k ~= nil and s.lots[k] then
+                local p
+                x.matched, x.cost, p = consume(s.lots[k], e.qty)
+                x.craftUnits, x.craftCost = p.craftUnits, p.craftCost
+            end
             x.keyless = k == nil
         elseif e.kind == "craft" then
             -- Reagents leave their lots (FIFO, like a sale); the output becomes a lot costing what the reagents
             -- with a recorded purchase cost. Reagents without one (farmed, older) count at no cost: x.unmatched.
-            x.cost, x.unmatched = 0, 0
+            -- The output's basis is partial (unknown, never a known cost) when any reagent had no known cost or a
+            -- purchase it used may have happened after the craft (an hour-rounded invoice without seen-time
+            -- evidence dated within CRAFT_WINDOW before it). Every crafted lot is provisional (craft = true).
+            x.cost, x.unmatched, x.loose = 0, 0, false
             for _, r in ipairs(e.reagents) do
                 local rk = key(r)
-                local m, c = 0, 0
-                if rk ~= nil and s.lots[rk] then m, c = consume(s.lots[rk], r.qty) end
+                local m, c, p = 0, 0, nil
+                if rk ~= nil and s.lots[rk] then
+                    m, c, p = consume(s.lots[rk], r.qty, e.at - Ledger.CRAFT_WINDOW, e.at)
+                end
                 x.cost, x.unmatched = x.cost + c, x.unmatched + r.qty - m
+                x.loose = x.loose or (p ~= nil and p.loose)
             end
             local k = key(e)
             if k ~= nil then
                 s.lots[k] = s.lots[k] or {}
-                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = x.cost, t = e.t, n = e.n or 0 }
+                -- dated when it was made (to the second: exact), so a later craft can tell it was there
+                s.lots[k][#s.lots[k] + 1] = { qty = e.qty, cost = x.cost, t = e.at, n = e.n or 0, craft = true,
+                    exact = true, partial = (x.unmatched > 0 or x.loose) or nil }
                 s.labels[k] = e.item
             end
         elseif e.kind == "deposit" then
@@ -280,7 +309,7 @@ end
 local function accumulate(r, e, x)
     if e.kind == "craft" then -- not income: the cost moves to the output and counts when it sells
         r.crafts = r.crafts + 1
-        if x.unmatched > 0 then r.craftsUnmatched = r.craftsUnmatched + 1 end
+        if x.unmatched > 0 or x.loose then r.craftsUnmatched = r.craftsUnmatched + 1 end
         return
     end
     if e.kind == "buy" then
@@ -307,6 +336,9 @@ local function accumulate(r, e, x)
             r.proceeds, r.cogs, r.profit = r.proceeds + known, r.cogs + x.cost, r.profit + known - x.cost
             if inferred(e) then
                 r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + known - x.cost
+            elseif (x.craftUnits or 0) > 0 then -- basis from a recorded craft: provisional, not confirmed
+                local part = math.floor(proceeds * x.craftUnits / e.qty)
+                r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + part - x.craftCost
             end
             local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
             it.profit, it.units = it.profit + known - x.cost, it.units + m
@@ -335,6 +367,7 @@ function Ledger.Add(db, ev)
         reagents = {}
         for i, r in ipairs(ev.reagents) do reagents[i] = { item = r.item, itemID = r.itemID, qty = r.qty } end
     end
+    if ev.seen ~= nil and (not int(ev.seen) or ev.kind ~= "buy") then return nil, "bad seen time" end
     if type(ev.item) ~= "string" or not int(ev.t) then return nil, "no item or time" end
     if not int(ev.qty) or ev.qty < 1 or not int(ev.gross) or ev.gross < 0 then return nil, "bad qty or amount" end
     if ev.fee ~= nil and (not int(ev.fee) or ev.fee < 0 or ev.fee > ev.gross) then return nil, "bad fee" end
@@ -344,7 +377,15 @@ function Ledger.Add(db, ev)
     L.n = (int(L.n) and L.n or #L.events) + 1
     local fee = ev.fee -- nil on a sale: AH cut unknown
     if ev.kind ~= "sell" then fee = 0 end
-    local e = { id = ev.id, t = ev.t, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
+    -- Chronology across precisions: invoices are dated to the hour, crafts to the second. A purchase seen (read
+    -- from the mail) at a known second happened no later than that: its time is the earlier of the two. A craft
+    -- is replayed CRAFT_WINDOW after it happened, so every purchase recorded by then can be the one it used
+    -- (purchases without seen evidence dated within the window make its basis partial), and a sale dated before
+    -- that cannot use its output (it falls to unknown basis: never profit by assumption).
+    local t, at = ev.t, nil
+    if ev.kind == "buy" and ev.seen and ev.seen < t then t = ev.seen end
+    if ev.kind == "craft" then at, t = ev.t, ev.t + Ledger.CRAFT_WINDOW end
+    local e = { id = ev.id, t = t, at = at, seen = ev.seen, n = L.n, kind = ev.kind, item = ev.item, itemID = ev.itemID,
         qty = ev.qty, gross = ev.gross, fee = fee, qtyFrom = ev.qtyFrom, inferred = ev.inferred and true or nil,
         deposit = ev.deposit and ev.deposit > 0 and ev.deposit or nil, arrived = ev.arrived, reagents = reagents }
     L.ids[ev.id] = true
@@ -529,7 +570,7 @@ end
 function Ledger.Basis(lots, qty)
     if type(lots) ~= "table" or not lots[1] or type(qty) ~= "number" or qty < 1 then return nil end
     local copy = {}
-    for i, l in ipairs(lots) do copy[i] = { qty = l.qty, cost = l.cost } end
+    for i, l in ipairs(lots) do copy[i] = { qty = l.qty, cost = l.cost, partial = l.partial, craft = l.craft } end
     local matched, cost = consume(copy, qty)
     if matched == 0 then return nil end
     return cost, matched
@@ -541,11 +582,14 @@ function Ledger.OpenLots(db)
     local s = fold(db.ledger, nil)
     local out = {}
     for k, l in pairs(s.lots) do
-        local qty, cost = 0, 0
-        for _, lot in ipairs(l) do qty, cost = qty + lot.qty, cost + lot.cost end
-        if qty > 0 then
+        local qty, cost, partial = 0, 0, nil
+        for _, lot in ipairs(l) do
+            qty, cost = qty + lot.qty, cost + lot.cost
+            if lot.partial then partial = true end
+        end
+        if qty > 0 then -- partial: part of this cost is unknown (a craft whose reagents were not all bought)
             out[#out + 1] = { item = s.labels[k] or tostring(k), itemID = type(k) == "number" and k or nil,
-                qty = qty, cost = cost }
+                qty = qty, cost = cost, partial = partial }
         end
     end
     table.sort(out, function(a, b)

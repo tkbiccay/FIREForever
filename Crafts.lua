@@ -120,12 +120,19 @@ end
 local function whole(n) n = tonumber(n) return n and n >= 1 and n == math.floor(n) and n < 2 ^ 31 and n or nil end
 
 -- A table 1..n with no holes (a hole would make ipairs skip a mandatory slot silently).
+-- Every key a whole number 1..n and every index present (the length operator is not trusted: a holed table
+-- with an extra key can match the count).
 local function dense(t)
     if type(t) ~= "table" then return false end
     local n = 0
-    for _ in pairs(t) do n = n + 1 end
-    return n == #t
+    for k in pairs(t) do
+        if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then return false end
+        n = n + 1
+    end
+    for i = 1, n do if t[i] == nil then return false end end
+    return true
 end
+Crafts.Dense = dense
 
 -- What one craft needs and makes: { name, outputID, qty, reagents = { { itemID, qty } } } (repeated reagents
 -- summed), or nil and a reason. Fails closed on anything unknown.
@@ -618,25 +625,43 @@ end
 -- ID = spell ID: check 33) moves its reagents' purchase cost to the output. Only recipes whose reagents are
 -- certain are recorded: every slot accepts one item (a slot with alternatives would need the bag change to know
 -- which was used: left out and logged). Output quantity is the recipe's minimum.
+-- Only a recipe whose consumption and output are certain is recorded: the live schematic (never a saved or
+-- catalogue copy), a fixed output quantity (min = max), no optional or special slot (the player may have used
+-- it), and every reagent slot accepting exactly one item. Anything else is skipped and counted (L.craftsSkipped):
+-- its reagents then stay in Stock at their cost, which Profit says.
 function Crafts.CraftEvent(spellID, castGUID, now)
-    if not whole(spellID) or type(castGUID) ~= "string" or castGUID == "" then return nil, "no cast" end
-    local rec, why = Crafts.Recipe(spellID)
-    if not rec then return nil, why end
-    local reagents = {}
-    for _, slot in ipairs(rec.slots) do
-        if #slot.ids ~= 1 then return nil, "a reagent slot accepts several items" end
-        local id = slot.ids[1]
-        reagents[#reagents + 1] = { item = ns.Prices.Item(id) or ("item " .. id), itemID = id, qty = slot.qty }
+    if not whole(spellID) or type(castGUID) ~= "string" or castGUID == "" or type(now) ~= "number" then
+        return nil, "no cast"
     end
-    return { id = "craft|" .. castGUID, kind = "craft", t = now, item = ns.Prices.Item(rec.outputID)
-        or rec.name or ("item " .. rec.outputID), itemID = rec.outputID, qty = rec.qty, gross = 0,
+    local s = schematic(spellID)
+    if type(s) ~= "table" then return nil, "no live schematic" end
+    local out, qmin, qmax = whole(s.outputItemID), whole(s.quantityMin), whole(s.quantityMax)
+    if not out then return nil, "no item output" end
+    if not qmin or qmin ~= qmax then return nil, "output quantity varies or is unknown" end
+    local slots = s.reagentSlotSchematics
+    if not dense(slots) or not slots[1] then return nil, "reagent list unreadable" end
+    local E = rawget(_G, "Enum")
+    local basic = type(E) == "table" and E.CraftingReagentType and E.CraftingReagentType.Basic or 0
+    local reagents = {}
+    for _, slot in ipairs(slots) do
+        if type(slot) ~= "table" or not (slot.reagentType == nil or slot.reagentType == basic) then
+            return nil, "an optional or special reagent slot"
+        end
+        local n = whole(slot.quantityRequired)
+        if not n or not dense(slot.reagents) then return nil, "reagent list unreadable" end
+        if #slot.reagents ~= 1 then return nil, "a reagent slot accepts several items" end
+        local r = slot.reagents[1]
+        local id = type(r) == "table" and whole(r.itemID or (type(r.reagent) == "table" and r.reagent.itemID))
+        if not id then return nil, "reagent unknown" end
+        reagents[#reagents + 1] = { item = ns.Prices.Item(id) or ("item " .. id), itemID = id, qty = n }
+    end
+    return { id = "craft|" .. castGUID, kind = "craft", t = math.floor(now), item = ns.Prices.Item(out)
+        or (type(s.name) == "string" and s.name) or ("item " .. out), itemID = out, qty = qmin, gross = 0,
         reagents = reagents }
 end
 
 -- This character's remembered recipe IDs, so other spells (combat, travel) are ignored at once.
 local function known(spellID)
-    local issecret = rawget(_G, "issecretvalue")
-    if type(issecret) == "function" and issecret(spellID) then return false end -- combat secrets: never read
     local key = charKey()
     local mine = key and ns.db and type(ns.db.recipes) == "table" and ns.db.recipes[key]
     for _, prof in pairs(type(mine) == "table" and mine or {}) do
@@ -647,10 +672,31 @@ local function known(spellID)
     return false
 end
 
+-- Combat secrets: no argument is compared, coerced or joined before each is checked not to be secret and to be
+-- of the expected type (anything else: ignored).
+local function safe(...)
+    local issecret = rawget(_G, "issecretvalue")
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if type(issecret) == "function" then
+            local ok, secret = pcall(issecret, v)
+            if not ok or secret then return false end
+        end
+    end
+    return true
+end
+
 local function onCast(_, unit, castGUID, spellID)
+    if not safe(unit, castGUID, spellID) then return end
+    if type(unit) ~= "string" or type(castGUID) ~= "string" or type(spellID) ~= "number" then return end
     if unit ~= "player" or not ns.db or not ns.Ledger or not known(spellID) then return end
     local ev, why = Crafts.CraftEvent(spellID, castGUID, time and time() or 0)
-    if not ev then return ns.Log("ledger: craft %s not recorded: %s", tostring(spellID), tostring(why)) end
+    if not ev then
+        local L = ns.db.ledger
+        L.craftsSkipped = (tonumber(L.craftsSkipped) or 0) + 1
+        ns.Changed("ledger")
+        return ns.Log("ledger: craft %s not recorded: %s", tostring(spellID), tostring(why))
+    end
     local ok, err = ns.Ledger.Add(ns.db, ev)
     ns.Log("ledger: craft %s x%d recorded: %s", ev.item, ev.qty, tostring(ok == true and "ok" or err or ok))
     if ok then ns.Changed("ledger") end

@@ -492,16 +492,12 @@ Check actual skill, item level, eligible variants, materials and yields on the F
 
 ## 33. Crafting in the ledger
 
-1. Buy a few units of a reagent on the AH and collect them from the mail (Profit lists "Bought").
-2. Open the profession and craft one item that uses only that kind of reagent per slot.
-3. Profit tab: a "Crafted" row; its tooltip lists the reagents. Stock: the reagent's quantity drops by what the
-   craft used, and the crafted item appears with the reagents' cost. `/fireforever debug log` shows
-   `ledger: craft <item> x1 recorded: ok`. If nothing is logged, run `/dump C_TradeSkillUI.GetRecipeSchematic(<recipe
-   ID>, false).name` and report whether the recipe ID equals the craft's spell ID.
-4. Sell the crafted item on the AH and collect the mail: its sale shows profit against the reagents' cost.
-## 34. Account stock
-
-1. On your bank alt, open the bank once, then log out. `/dump FIREForeverDB.stock` (on that alt) lists it with
-   `bags` and `bank` counts. If `bank` is missing, run `/dump C_Container.GetContainerNumSlots(-1),
-   C_Container.GetContainerNumSlots(5)` at the bank and report the numbers (the bank bag IDs are a classic guess).
-2. Log in on another character: Stock's first line ends with `Other characters hold about: <alt> ...`.
+1. Buy a few units of a reagent on the AH and collect the mail (Profit lists "Bought").
+2. Craft ONE item of a recipe that uses one kind of item per reagent slot and always makes the same number.
+   `/fireforever debug log`: exactly one `ledger: craft <item> xN recorded: ok`. Then "Create All" for 3: exactly
+   three lines (one per craft). Report if the count differs (event cardinality).
+3. `/dump C_TradeSkillUI.GetRecipeSchematic(<recipe ID>, false).name` matches the craft (recipe ID = spell ID).
+4. Profit: "Crafted" rows (time to the minute), tooltip lists reagents. Stock: the reagent drops by what was used;
+   the crafted item appears with the reagents' cost ("unknown" if any reagent was not bought).
+5. Sell the crafted item and collect the mail: its profit counts as estimated. A recipe with alternative or
+   optional reagents logs `not recorded` and Profit counts it.
