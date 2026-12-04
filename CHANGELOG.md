@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- AH reliability (audit #100, #101): a background relist check never overwrites a newer sighting of the same item,
+  and an older (cached) price never replaces a newer one; Buy, Sell and craft searches wait ("Not now") while a
+  scan is running, an item is in the Sell slot, or the AH is not ready, instead of interrupting it (check 38).
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials

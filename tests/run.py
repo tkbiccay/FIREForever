@@ -388,7 +388,7 @@ def test_deals_is_pure_engine_code():
 def flips_client(results_lua):
     lua, ns = new_client(None)
     lua.execute(INFO_OK)
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + results_lua + " end }")
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + results_lua + " end }")
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     ns.db.settings.minVendorProfit = 100   # tests written for a 1s vendor minimum
     return lua, ns
@@ -433,7 +433,7 @@ def test_flips_survive_missing_or_broken_ah_api():
     lua.execute("C_AuctionHouse = nil")
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     assert "GetBrowseResults missing" in log_lines(ns)[-1]
-    lua.execute('C_AuctionHouse = { GetBrowseResults = function() error("ah boom") end }')
+    lua.execute('C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() error("ah boom") end }')
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     assert "GetBrowseResults error" in log_lines(ns)[-1]
 
@@ -474,9 +474,13 @@ C_Container = {
 """
 
 
+AH_READY = ("C_AuctionHouse = C_AuctionHouse or {} C_AuctionHouse.IsThrottledMessageSystemReady = "
+            "C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end")
+
+
 def ui_client():
     lua, ns = new_client()
-    lua.execute(ATR_OK + INFO_OK + BAGS)
+    lua.execute(ATR_OK + INFO_OK + BAGS + AH_READY)
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     ns.db.settings.minVendorProfit = 100   # tests written for a 1s vendor minimum
     return lua, ns
@@ -727,7 +731,7 @@ def test_relist_flips_come_from_recorded_history():
 
 def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
     lua, ns = new_client()
-    lua.execute(INFO_OK + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 245 }} end }")
+    lua.execute(INFO_OK + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 245 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # vendor pays 250: +5c each
@@ -841,6 +845,48 @@ def test_big_pages_check_relists_in_the_background():
         worker.scripts["OnUpdate"](worker, 0.016)
     assert ns.Flips.RelistQueued() == 0
     assert [r.kind for r in ns.Flips.BuyRows(100000).values()] == ["relist"]
+
+
+def test_deferred_relist_jobs_never_overwrite_a_newer_observation():
+    lua, ns = flips_client("{}")
+    lua.execute("FIREForever.AtrDB.Liquidity = function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
+    for day in range(1, 10):
+        ns.History.RecordPrice(ns.db, 300, ns.Flips.Today() - day, 1000)
+    lua.execute("C_Item.GetItemInfo = function(id) return 'I'..id, nil, nil, nil, nil, nil, nil, 20, '', nil, 1 end")
+    big = lambda p300: "{" + ",".join("{ itemKey = { itemID = %d }, minPrice = 5000 }" % i for i in range(400, 460)) \
+        + ", { itemKey = { itemID = 300 }, minPrice = %d } }" % p300
+    g = lua.globals()
+    worker = lambda: [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None
+                      and f is not g.FIREForeverFrame][-1]
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return " + big(1) + " end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # 1c listing queued
+    w = worker()
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return {{ itemKey = { itemID = 300 }, minPrice = 900 }} end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")             # newer small search: 9s, checked now
+    after_new = {r.key: r.buy for r in ns.Flips.BuyRows(100000).values()}
+    for _ in range(5):
+        if w.scripts["OnUpdate"] is None:
+            break
+        w.scripts["OnUpdate"](w, 0.016)
+    rows = {r.key: r.buy for r in ns.Flips.BuyRows(100000).values()}
+    assert rows == after_new and all(b != 1 for b in rows.values()), rows   # the old 1c job never resurrects
+    # several replacements after pops: one job per item, the newest sighting
+    for p in (2, 3, 4):
+        lua.execute("C_AuctionHouse.GetBrowseResults = function() return " + big(p) + " end")
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        assert ns.Flips.RelistQueued() == 61
+    w = worker()
+    w.scripts["OnUpdate"](w, 0.016)
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return " + big(5) + " end")
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for _ in range(10):
+        if w.scripts["OnUpdate"] is None:
+            break
+        w.scripts["OnUpdate"](w, 0.016)
+    assert ns.Flips.RelistQueued() == 0
+    # a cached (older) observation never replaces a live one
+    deals = lua.table()
+    assert ns.Flips.Evaluate(300, 1, None, ns.Flips.Today(), deals, 1) == "older than a newer observation"
 
 
 def test_the_same_deal_is_alerted_once_per_session():
@@ -974,7 +1020,7 @@ def test_unitcheck_reports_browse_and_listing_prices():
     lua, ns = new_client()
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
-    lua.execute("""C_AuctionHouse = {
+    lua.execute("""C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, 
       GetBrowseResults = function() return { { itemKey = { itemID = 1 }, minPrice = 50, totalQuantity = 9 },
                                              { itemKey = { itemID = 2 }, minPrice = 400, totalQuantity = 40 } } end,
       GetNumCommoditySearchResults = function(id) return id == 2 and 3 or 0 end,
@@ -1696,7 +1742,7 @@ end }
 
 def test_uncached_results_are_evaluated_when_item_data_arrives():
     lua, ns = new_client()
-    lua.execute(COLD + """C_AuctionHouse = { GetBrowseResults = function() return {
+    lua.execute(COLD + """C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {
         { itemKey = { itemID = 1 }, minPrice = 100 }, { itemKey = { itemID = 2 }, minPrice = 240 },
         { itemKey = { itemID = 3 }, minPrice = 100 } } end }""")
     g = lua.globals()
@@ -1720,7 +1766,7 @@ def test_uncached_results_are_evaluated_when_item_data_arrives():
 
 def test_stale_pending_rows_are_not_turned_into_deals():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -1731,7 +1777,7 @@ def test_stale_pending_rows_are_not_turned_into_deals():
 
 def test_new_search_resets_coverage_and_pending():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -1743,8 +1789,33 @@ def test_new_search_resets_coverage_and_pending():
 
 def handoff_client(extra=""):
     lua, ns = ui_client()
+    lua.execute(AH_READY)
     lua.execute(extra)
+    lua.execute(AH_READY)
     return lua, ns, lua.globals()
+
+
+def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
+    lua, ns, g = handoff_client("""
+        Auctionator.API.v1.MultiSearchExact = function(caller, names) SEARCHED = names[1] end""")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    row = lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }")
+    lua.execute("READY = false")
+    assert "the AH is busy" in ns.Handoff.Buy(row) and g.SEARCHED is None         # throttle not ready
+    lua.execute("READY = nil C_AuctionHouse.IsThrottledMessageSystemReady = nil")
+    assert "readiness unknown" in ns.Handoff.Buy(row) and g.SEARCHED is None     # cannot tell: no query
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return READY ~= false end")
+    assert "Searching" in ns.Handoff.Buy(row) and g.SEARCHED is not None
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    lua.execute("READY = false local t = 0 GetTime = function() t = t + 1 return t end")   # no double clicks
+    msg = ns.Handoff.Sell(ah)
+    assert "the AH is busy" in msg and not ns.Handoff.Posting(ah.itemID)         # Sell slot left alone
+    lua.execute("READY = nil")
+    ns.Scan.state = "awaiting"
+    assert "a scan is running" in ns.Handoff.Sell(ah) and not ns.Handoff.Posting(ah.itemID)
+    ns.Scan.state = "idle"
+    ns.Handoff.Sell(ah)
+    assert ns.Handoff.Posting(ah.itemID)
 
 
 def test_buy_click_searches_auctionator_only_with_the_ah_open():
@@ -1777,7 +1848,7 @@ def test_sell_click_on_hold_row_never_picks_up():
 
 def test_uncached_item_with_history_still_waits_for_its_vendor_price():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     for d in range(1, 8):
@@ -1791,7 +1862,7 @@ def test_uncached_item_with_history_still_waits_for_its_vendor_price():
 
 def test_recovered_deal_keeps_its_observation_time_and_sweep_expires_pending():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }, { itemKey = { itemID = 2 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }, { itemKey = { itemID = 2 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -1805,7 +1876,7 @@ def test_recovered_deal_keeps_its_observation_time_and_sweep_expires_pending():
 
 def test_buy_click_search_does_not_reset_scan_coverage():
     lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function() end")
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 100 }, { itemKey = { itemID = 101 }, minPrice = 100 }} end }")
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 100 }, { itemKey = { itemID = 101 }, minPrice = 100 }} end }")
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
@@ -1871,7 +1942,7 @@ def test_sell_click_ignores_a_double_click():
 
 
 def test_sell_click_respects_the_ah_saying_not_sellable():
-    lua, ns, g = handoff_client(SELL_SLOT + "C_AuctionHouse = { IsSellItemValid = function() return false end }")
+    lua, ns, g = handoff_client(SELL_SLOT + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, IsSellItemValid = function() return false end }")
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     ah, _ = sell_rows(ns)
     assert "cannot be sold there" in ns.Handoff.Sell(ah) and g.POSTED is None
@@ -1937,7 +2008,7 @@ def test_market_rows_are_cached_until_a_price_changes():
 
 def test_pending_counts_belong_to_the_search_they_were_seen_in():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -1959,7 +2030,7 @@ def test_table_row_click_calls_the_view_handler():
 
 def test_pending_keeps_the_latest_observation_and_its_search():
     lua, ns = new_client()
-    lua.execute(COLD + "C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
+    lua.execute(COLD + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 1 }, minPrice = 100 }} end }")
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")        # search 1: 100
@@ -2267,7 +2338,7 @@ def test_atrdb_label_survives_rereads_and_vanished_leads_are_dropped():
 
 def test_atrdb_never_overrides_a_live_deal():
     lua, ns = atr_client()
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 50 }} end }")
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = 50 }} end }")
     lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     atrdb_read(lua, ns)
     d = ns.Flips.found["vendor:100"]
@@ -2343,7 +2414,7 @@ def test_atrdb_says_why_when_unreadable():
 def test_vendor_tab_lists_only_vendor_flips():
     lua, ns = ui_client()
     g = lua.globals()
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
     for day in range(1, 10):
         ns.History.RecordPrice(ns.db, 101, ns.Flips.Today() - day, 5000)
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -2435,6 +2506,7 @@ end
 
 LISTINGS_501 = """
 C_AuctionHouse = C_AuctionHouse or {}
+C_AuctionHouse.IsThrottledMessageSystemReady = C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end
 BOOK = { { unitPrice = 40, quantity = 6, numOwnerItems = 0 }, { unitPrice = 70, quantity = 9, numOwnerItems = 0 } }
 C_AuctionHouse.GetNumCommoditySearchResults = function() return #BOOK end
 C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return BOOK[i] end
@@ -2653,7 +2725,7 @@ def test_overview_sends_a_craft_only_plan_to_professions():
 
 def shared_client(full="true"):
     lua, ns = ui_client()
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH
                 + "C_AuctionHouse.HasFullCommoditySearchResults = function() return %s end" % full)
     g = lua.globals()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")       # vendor flip on item 100
@@ -2818,7 +2890,7 @@ def test_plan_funds_vendor_backed_deals_before_speculative_ones():
 
 def test_buy_view_shows_the_plan():
     lua, ns = ui_client()
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
     g = lua.globals()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
@@ -3747,8 +3819,8 @@ def test_scan_stops_when_another_search_takes_over():
     ns.Scan.Start()
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function() end } } }")
-    ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
-    assert ns.Scan.last.why == "a Buy click searched" and ns.Scan.state == "idle"
+    msg = ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
+    assert "a scan is running" in msg and ns.Scan.Active()                 # refused: the scan's request is out
 
 
 def test_scan_stops_on_unreadable_or_empty_pages_and_limits():
@@ -3995,6 +4067,7 @@ def post_client(rows):
     """rows: Lua list of listings used for whichever item is in the AH row."""
     lua, ns, g = handoff_client(SELL_SLOT + """
         C_AuctionHouse = C_AuctionHouse or {}
+C_AuctionHouse.IsThrottledMessageSystemReady = C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end
         ROWS = """ + rows + """
         C_AuctionHouse.GetNumCommoditySearchResults = function(id) return #ROWS end
         C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ROWS[i] end
@@ -4014,6 +4087,7 @@ def post_client(rows, full="true"):
     """rows: Lua list of listings used for whichever item is in the AH row."""
     lua, ns, g = handoff_client(SELL_SLOT + """
         C_AuctionHouse = C_AuctionHouse or {}
+C_AuctionHouse.IsThrottledMessageSystemReady = C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end
         ROWS = """ + rows + """
         FULL = """ + full + """
         C_AuctionHouse.GetNumCommoditySearchResults = function(id) if ROWS == 'throw' then error('x') end return #ROWS end
@@ -4087,8 +4161,8 @@ def test_post_advice_is_dropped_when_context_changes():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Handoff.Sell(ah)
     lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function() end } } }")
-    ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
-    assert not ns.Handoff.Posting(ah.itemID)                       # another search replaced the listings
+    msg = ns.Handoff.Buy(lua.eval("{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250 }"))
+    assert "an item is in the Sell slot" in msg and ns.Handoff.Posting(ah.itemID)   # no search while it is held
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     ns.Handoff.Sell(ah)
     lua.execute("time = function() return 1000000 + 121 end")
@@ -4521,7 +4595,7 @@ def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     assert not any("Left out" in s or "not profitable" in s for s in texts)          # no reasons on screen
     assert any("left out not profitable=1" in l for l in log_lines(ns))               # but in the debug log
     assert not any(s.startswith("-") for s in texts)                                  # no losses or dashes
-    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }")
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     ns.UI.Show("Vendor")
     keys = [i.key for i in shown_items(g) if i.key]

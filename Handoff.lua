@@ -40,15 +40,29 @@ function Handoff.Search(itemID, name)
     return Handoff.SearchNames({ name })
 end
 
--- The same for several items at once (a craft's reagents). Same answers as Search.
+-- Why no AH query may be started now (nil: it may). Fails closed: one-click scan running (its request may still
+-- be out), an item in the Sell slot (its listing query shares the throttle), or the AH not provably ready.
+function Handoff.Busy()
+    if ns.Scan and ns.Scan.Active() then return "a scan is running" end
+    if Handoff.posting and Handoff.Posting(Handoff.posting.itemID) then return "an item is in the Sell slot" end
+    local cah = rawget(_G, "C_AuctionHouse")
+    local ready = type(cah) == "table" and cah.IsThrottledMessageSystemReady
+    if type(ready) ~= "function" then return "AH readiness unknown" end
+    local ok, r = pcall(ready)
+    if not (ok and r == true) then return "the AH is busy" end
+    return nil
+end
+
+-- The same for several items at once (a craft's reagents). Same answers as Search, plus "busy" (and why).
 function Handoff.SearchNames(names)
     if not Handoff.ahOpen then return "closed" end
     if inCombat() then return "combat" end
+    local busy = Handoff.Busy()
+    if busy then return "busy", busy end
     local a = rawget(_G, "Auctionator")
     local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
     if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or #names == 0 then return "manual" end
     for _, n in ipairs(names) do if type(n) ~= "string" or n == "" then return "manual" end end
-    if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
     Handoff.posting = nil -- a new search replaces the sell item's listings
     if ns.Depth then ns.Depth.Invalidate("new search") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
@@ -185,7 +199,8 @@ function Handoff.Buy(row)
     if row.kind ~= "vendor" then
         return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
     end
-    local res = Handoff.Search(row.itemID, name)
+    local res, busy = Handoff.Search(row.itemID, name)
+    if res == "busy" then return say("Not now (%s): click %s again in a moment.", busy, name) end
     if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
     if res == "combat" then return say("Not in combat.") end
     if res == "manual" then
@@ -294,6 +309,17 @@ function Handoff.Sell(row)
             return say("Cannot confirm %s is tradeable; drag it to the AH sell slot yourself. %s.", name, price)
         end
         return say("%s is no longer in your bags, or is bound or locked; the list will refresh.", name)
+    end
+    local busy = ns.Scan and ns.Scan.Active() and "a scan is running"
+    if not busy then
+        local cah = rawget(_G, "C_AuctionHouse")
+        local ready = type(cah) == "table" and cah.IsThrottledMessageSystemReady
+        local ok, r = false, nil
+        if type(ready) == "function" then ok, r = pcall(ready) end
+        if not (ok and r == true) then busy = "the AH is busy" end
+    end
+    if busy then -- placing the item makes the client query its listings: never while another query may be out
+        return say("Not now (%s): click %s again in a moment. %s.", busy, name, price)
     end
     local placed, reason = toSellSlot(s)
     if placed then
