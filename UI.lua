@@ -226,9 +226,9 @@ local frame, built, current = nil, {}, "Overview"
 local NEEDS = {
     Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true,
         owned = true },
-    Buy = { buy = true, settings = true, item = true, scan = true },
-    Vendor = { buy = true, settings = true, item = true, scan = true },
-    Professions = { buy = true, settings = true, item = true, scan = true },
+    Buy = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
+    Vendor = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
+    Professions = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Auctions = { owned = true, item = true, ledger = true },
     Market = { market = true, item = true },
@@ -375,7 +375,10 @@ local function build()
     frame:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + (elapsed or 0)
         if wait >= 30 then -- ages out depth, other sellers' prices and time left
-            if current == "Buy" or current == "Overview" then pending.buy = true end -- also scan progress
+            -- funded plans age with their depth (and scan progress) in every view that shows them
+            if current == "Buy" or current == "Vendor" or current == "Professions" or current == "Overview" then
+                pending.buy = true
+            end
             if current == "Auctions" then pending.owned = true end
         end
         if wait >= 0.25 and next(pending) and needsRedraw() then

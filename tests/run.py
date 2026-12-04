@@ -2829,6 +2829,49 @@ def test_buy_view_shows_the_plan():
     assert any(s == "11 for +15s" for s in texts)
 
 
+def test_funded_plans_redraw_when_gold_or_bags_change_in_every_view():
+    for view in ("Buy", "Vendor"):                                        # each in its own client
+        lua, ns = ui_client()
+        lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        texts = lambda: [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+        tick = lambda dt=1: g.FIREForeverFrame.scripts["OnUpdate"](g.FIREForeverFrame, dt)
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.UI.Show(view)
+        assert "11 for +15s" in texts(), view
+        lua.execute("GetMoney = function() return 0 end")
+        ns.Changed("gold")                                                     # gold spent elsewhere
+        tick()
+        assert "11 for +15s" not in texts() and "not enough gold" in texts(), view
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.Changed("sell")                                                     # a bag or keep-list change
+        tick()
+        assert "11 for +15s" in texts(), view
+
+
+def test_overview_counts_only_unchecked_leads_and_never_blocks_selling():
+    lua, ns = ui_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    for d in ns.Flips.found.values():
+        if d.kind == "vendor":                                                  # fresh check: nothing profitable
+            d.depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    ns.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert not any(t.startswith("Check ") and t.endswith(" deals") for t in texts), texts
+    C = ns.Cycle
+    N = lambda **k: C.Next(lua.table_from({a: (lua.table_from(v) if isinstance(v, dict) else v) for a, v in k.items()}))
+    fresh = dict(now=10000, lastScan=9000)
+    assert N(**fresh, deals=3, post=dict(n=4, total=100)).step == "post"           # AH closed: sell first
+    assert N(**fresh, deals=3, ahOpen=True, post=dict(n=4, total=100)).step == "depth"
+    r = N(**fresh, deals=3)
+    assert r.step == "depth" and r.detail.startswith("Open the AH")
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()

@@ -123,8 +123,13 @@ views.Overview = function(content)
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
+        -- Leads still worth a click: vendor deals not yet checked, or whose check has aged out. A fresh check
+        -- that found nothing profitable, or what gold cannot fund, is not a step to repeat.
         local actionable = 0
-        for _, row in ipairs(buy) do if row.kind == "vendor" then actionable = actionable + 1 end end
+        for _, row in ipairs(buy) do
+            local deal = row.kind == "vendor" and ns.Flips.found[row.key]
+            if deal and not (deal.depth and ns.Depth.Fresh(deal)) then actionable = actionable + 1 end
+        end
         cards.buy.title:SetText("OPPORTUNITIES  >")
         cards.buy.value:SetText(#buy == 0 and "None yet" or (#buy == 1 and "1 deal" or (#buy .. " deals")))
         local alloc, plan = ns.Depth.Plan(buy, gold)

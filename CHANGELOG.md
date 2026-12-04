@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Plans stay current (audit #99, #107): Buy, Vendor and Professions redraw their funded plan when your gold, bags
+  or keep list change and age it every 30 seconds; the next step counts only deals not yet checked, and away from
+  the AH it never puts checking deals before selling what you hold.
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials
