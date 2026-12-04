@@ -554,9 +554,14 @@ function Ledger.Report(db, fromT, toT, now)
     r.late = type(L.late) == "table" and #L.late or 0
     -- Settled invoices that could not be recorded (Mail.lua): a sale or purchase may be missing in their period.
     r.unrecorded = 0
+    -- A missing sale belongs to its own period; a missing purchase also leaves every later period's cost basis
+    -- uncertain (FIFO); an unknown date counts everywhere.
     for _, u in pairs(type(L.unresolved) == "table" and L.unresolved or {}) do
         local ut = type(u) == "table" and tonumber(u.t) or nil
-        if not ut or ((not fromT or ut >= fromT) and (not toT or ut <= toT)) then r.unrecorded = r.unrecorded + 1 end
+        local buy = type(u) == "table" and u.kind == "buyer"
+        if not ut or ((buy or not fromT or ut >= fromT) and (not toT or ut <= toT)) then
+            r.unrecorded = r.unrecorded + 1
+        end
     end
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))

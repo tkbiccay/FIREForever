@@ -1361,19 +1361,55 @@ def test_mail_unreadable_settled_invoices_stay_known_until_recorded():
     lua.execute("table.remove(MAIL, 5)")                                       # collected before it was readable
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")
     assert ns.Ledger.Report(ns.db).unrecorded == 1                              # still known to be missing
-    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 0                    # only in its own period
+    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 0                    # a sale: only its own period
+    m = list(ns.db.ledger.unresolved.values())[0]
+    assert m.t == m.hour * 3600 - ns.Mail.SALE_DELAY                            # dated at the sale, not the read
     lua.execute('MAIL[5] = { days = 25.2, subj = "Auction successful: Silk (1)", inv = { "seller", "Silk", "Y", '
                 '500, 0, 0, 25 } }')
-    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # readable now: recorded, cleared
-    assert len(list(ns.db.ledger.unresolved.values())) == 1                     # subject differs: another invoice
-    assert any(e.item == "Silk" for e in ns.db.ledger.events.values())
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # the same mail, readable now
+    assert len(list(ns.db.ledger.unresolved.values())) == 0
     lua.execute('MAIL[6] = { days = 24.0, subj = "Auction successful: Wool (2)", inv = { "seller", "Wool", "Z", '
                 '40, 20, 0, 2 } }')
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # age not precise this read
-    assert len(list(ns.db.ledger.unresolved.values())) == 2
+    marks = list(ns.db.ledger.unresolved.values())
+    assert len(marks) == 1 and marks[0].t is None                               # unknown date: every period
+    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 1
     lua.execute("MAIL[6].days = 24.3")
     g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # the same mail read later: cleared
-    assert len(list(ns.db.ledger.unresolved.values())) == 1
+    assert len(list(ns.db.ledger.unresolved.values())) == 0
+
+
+def test_unresolved_invoice_markers_never_clear_on_a_guess():
+    lua, ns = new_client()
+    R = lambda markers, oks, fails: ns.Mail.Reconcile(markers, lua.table_from([lua.table_from(o) for o in oks]),
+                                                      lua.table_from([lua.table_from(f) for f in fails]))
+    I = "me|seller|Silk|Y"
+    for order in ("ok-first", "fail-first"):                                    # identical valid + unreadable
+        m = lua.table()
+        ok, bad = dict(ident=I, hour=100), dict(ident=I, hour=100, kind="seller", item="Silk", why="q")
+        R(m, [ok], [bad])                                                       # reconciled after the whole read:
+        # the order of the two mails in the inbox cannot matter
+        assert len(list(m.values())) == 1
+        R(m, [ok], [])                                                          # the unreadable one was collected
+        assert len(list(m.values())) == 1, order                                # the readable twin never clears it
+        R(m, [ok, ok], [])                                                      # both readable: cleared
+        assert len(list(m.values())) == 0
+    m = lua.table()
+    R(m, [], [dict(ident=I, hour=100, kind="seller", item="Silk", why="q")])
+    R(m, [dict(ident=I, hour=100 + 72)], [])                                    # an identical sale days later
+    assert len(list(m.values())) == 1
+    R(m, [], [dict(ident=I, hour=101, kind="seller", item="Silk", why="q")])   # same mail, hour drifted: one marker
+    assert len(list(m.values())) == 1
+    R(m, [], [dict(ident=I, hour=100, kind="seller", item="Silk", why="q"),
+              dict(ident=I, hour=100, kind="seller", item="Silk", why="q")])   # two identical unreadable mails
+    assert len(list(m.values())) == 2
+
+
+def test_an_unrecorded_purchase_leaves_later_periods_incomplete():
+    lua, L, db, add = ledger_lua()
+    db.ledger.unresolved = lua.eval('{ a = { kind = "buyer", t = 1000 }, b = { kind = "seller", t = 1000 } }')
+    assert L.Report(db, 5000).unrecorded == 1                                   # the purchase: later FIFO uncertain
+    assert L.Report(db, None, 500).unrecorded == 0                              # nothing before it
 
 
 def test_net_after_cut_matches_the_invoices():

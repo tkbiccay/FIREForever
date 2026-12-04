@@ -65,6 +65,58 @@ function Mail.Quantity(inv, attach)
     return found[1][2], table.concat(names, "+")
 end
 
+-- Unresolved settled invoices (pure, after a whole inbox read). markers: { [key] = { ident, hour, kind, item, why,
+-- t, peers } }; oks / fails: { ident, hour (arrival hour or nil), ... } of this read. A failure keeps or creates
+-- one marker per mail (matched to a marker of the same identity within an hour; occurrence numbered). A marker is
+-- cleared only when more mails of its identity read cleanly than when it was made (peers): a readable identical
+-- mail never clears another's marker, and a mail collected before it was readable stays missing. Markers are
+-- dated at the trade (arrival, minus the sale delay for sales); unknown arrival: t nil (every period).
+local function near(a, b) return a and b and math.abs(a - b) <= 1 or (a == nil and b == nil) end
+function Mail.Reconcile(markers, oks, fails)
+    local claimed = {}
+    local function matching(list, ident, hour)
+        local n = 0
+        for _, x in ipairs(list) do if x.ident == ident and near(x.hour, hour) then n = n + 1 end end
+        return n
+    end
+    for _, f in ipairs(fails) do
+        local hit
+        for key, m in pairs(markers) do
+            if not claimed[key] and m.ident == f.ident and near(m.hour, f.hour) then hit = key break end
+        end
+        if not hit then
+            local k = 1
+            repeat
+                hit = f.ident .. "|" .. tostring(f.hour or "?") .. "#" .. k
+                k = k + 1
+            until not markers[hit] and not claimed[hit]
+            markers[hit] = { ident = f.ident, hour = f.hour, kind = f.kind, item = f.item,
+                t = f.hour and (f.hour * 3600 - (f.kind == "seller" and Mail.SALE_DELAY or 0)) or nil,
+                peers = matching(oks, f.ident, f.hour) }
+        end
+        markers[hit].why = f.why
+        claimed[hit] = true
+    end
+    local used = {}
+    for key, m in pairs(markers) do
+        if not claimed[key] and type(m) == "table" then
+            local n = 0
+            for i, x in ipairs(oks) do
+                if not used[i] and x.ident == m.ident and (m.hour == nil or near(x.hour, m.hour)) then n = n + 1 end
+            end
+            if n > (tonumber(m.peers) or 0) then -- a mail of this identity became readable
+                for i, x in ipairs(oks) do
+                    if not used[i] and x.ident == m.ident and (m.hour == nil or near(x.hour, m.hour)) then
+                        used[i] = true
+                        break
+                    end
+                end
+                markers[key] = nil
+            end
+        end
+    end
+end
+
 function Mail.EventFrom(inv, hour, attach)
     if inv.type ~= "buyer" and inv.type ~= "seller" then return nil, "not a settled invoice" end
     if type(inv.item) ~= "string" or inv.item == "" then return nil, "no item name" end
@@ -171,6 +223,7 @@ function Mail.Scan()
     local complete = okN and whole(n) and whole(total) and total == n
     n = okN and whole(n) and n or 0
     local added, known, skipped, why, used = 0, 0, 0, {}, {}
+    local oks, fails = {}, {} -- settled invoices read (or known) and not readable this read, for the markers
     local unreadable = 0
     for i = 1, n do
         local okH, _, _, sender, subject, _, _, daysLeft = pcall(GetInboxHeaderInfo, i)
@@ -199,8 +252,10 @@ function Mail.Scan()
             -- A settled invoice that cannot be recorded is remembered (durably, once per invoice) until it is,
             -- so reports know a sale or purchase may be missing even after the mail is collected.
             local settled = iType == "buyer" or iType == "seller"
-            local mark = settled and table.concat({ who, tostring(iType), tostring(item), tostring(player),
-                tostring(bid), tostring(buyout), tostring(subject) }, "|") or nil
+            -- identity of this mail for unresolved-invoice markers: fields that do not change once readable
+            local ident = settled and table.concat({ who, tostring(iType), tostring(item), tostring(player) }, "|")
+                or nil
+            local mhour = okH and ageOK and daysLeft ~= math.floor(daysLeft) and arrivalHour(daysLeft, now) or nil
             if okH and ageOK and daysLeft ~= math.floor(daysLeft) then
                 local hour = arrivalHour(daysLeft, now)
                 ev, reason = Mail.EventFrom({ type = iType, item = item, player = player, bid = bid,
@@ -240,8 +295,10 @@ function Mail.Scan()
                 if ev.kind == "buy" and type(now) == "number" then ev.seen = math.floor(now) end
                 local res, bad = ns.Ledger.Add(ns.db, ev)
                 if res == nil then complete = false end
-                if res ~= nil then L.unresolved[mark] = nil elseif mark and not L.unresolved[mark] then
-                    L.unresolved[mark] = { t = ev.t, item = tostring(item), why = tostring(bad) }
+                if ident then
+                    local list = res ~= nil and oks or fails
+                    list[#list + 1] = { ident = ident, hour = mhour, kind = iType, item = tostring(item),
+                        why = tostring(bad) }
                 end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events
                 if res then added = added + 1 elseif res == false then known = known + 1 else
@@ -254,16 +311,18 @@ function Mail.Scan()
             elseif reason == "already recorded" then
                 known = known + 1
                 if id then used[id], visitSeen[id] = true, true end
-                if mark then L.unresolved[mark] = nil end
+                if ident then oks[#oks + 1] = { ident = ident, hour = mhour } end
             else
                 skipped = skipped + 1
                 why[reason] = (why[reason] or 0) + 1
-                if mark and reason ~= "not a settled invoice" and not L.unresolved[mark] then
-                    L.unresolved[mark] = { t = math.floor(now), item = tostring(item), why = tostring(reason) }
+                if ident and reason ~= "not a settled invoice" then
+                    fails[#fails + 1] = { ident = ident, hour = mhour, kind = iType, item = tostring(item),
+                        why = tostring(reason) }
                 end
             end
         end
     end
+    Mail.Reconcile(L.unresolved, oks, fails)
     -- Update which ids are in the inbox now (see above), dropping any older than a mail lifetime.
     for id in pairs(used) do if id:sub(1, #who + 1) == who .. "|" then present[id] = true end end
     if complete then
