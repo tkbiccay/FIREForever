@@ -324,7 +324,8 @@ end
 -- already held (plan.held, copper); maxQty: at most that many units (about one day of supply), minus heldUnits.
 -- held: { [itemID] = units } reagents already in the crafter's bags. Crafts use them before buying: they cost
 -- no gold but are valued at replacement cost, the next listings in books after every unit already taken (bought
--- or used), so profit is never overstated; units beyond the listings are never used. Only crafts use them.
+-- or used); those listings are then set aside, so no later purchase reuses that depth and profit is never
+-- overstated. Units beyond the listings are never used. Only crafts use them.
 -- Returns { [key] = { qty, cost, profit, buys = { [itemID] = { units, cost } }, used = { [itemID] = units } } }
 -- (only plans that got any; cost is gold spent), totals { qty, cost, profit, left }. qty counts units for direct
 -- plans and crafts for craft plans.
@@ -458,6 +459,9 @@ function Deals.Allocate(plans, gold, reserve, relistCapPct, books, held)
                 end
                 taken[r.itemID] = (taken[r.itemID] or 0) + need
                 if need > own then took(r.itemID, need - own, fromBook(book(r.itemID), need - own, true)) end
+                -- The listings that value the bag units are set aside (no gold, not a purchase), so no later plan
+                -- can buy that depth again and leave the bag units marked below what replacing them costs.
+                if own > 0 then fromBook(book(r.itemID), own, true) end
                 touched[#touched + 1] = r.itemID
             end
         else
