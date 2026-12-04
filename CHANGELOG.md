@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Debug log names the bag-reagent valuation correctly (replacement cost at depth); stricter allocation test.
+
 ## 0.27.0 - 2026-12-04
 
 - Crafts use what is already in your bags: the buy plan counts reagents in the crafting character's bags before
