@@ -211,11 +211,13 @@ function ns.Migrate(db)
     end
     if type(db.gold) ~= "table" then db.gold = {} end
     ns.LoadKeep(db)
-    if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
-        if db.ledger ~= nil then -- damaged: kept aside for inspection, never silently lost
-            db.ledgerDamaged = db.ledger
-            ns.Log("SavedVariables: ledger damaged, kept as ledgerDamaged and started a new one")
-        end
+    -- The ledger root must be a table; its parts are checked one by one (Ledger.Sanitize), so a damaged part
+    -- never costs the rest of the history.
+    if db.ledger ~= nil and type(db.ledger) ~= "table" then
+        db.ledgerDamaged = db.ledger
+        ns.Log("SavedVariables: ledger damaged, kept as ledgerDamaged and started a new one")
+        db.ledger = { events = {}, ids = {}, damaged = { { from = "ledger", key = "root", event = db.ledgerDamaged } } }
+    elseif db.ledger == nil then
         db.ledger = { events = {}, ids = {} }
     end
     if ns.Ledger then

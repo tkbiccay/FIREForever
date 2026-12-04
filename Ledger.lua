@@ -404,11 +404,11 @@ function Ledger.StoredOK(e)
     if e.fee ~= nil and (not int(e.fee) or e.fee < 0 or e.fee > e.gross) then return false end
     if e.deposit ~= nil and not pos(e.deposit) then return false end
     if e.seen ~= nil and (not int(e.seen) or e.kind ~= "buy") then return false end
-    if e.arrived ~= nil and not int(e.arrived) then return false end
+    if e.arrived ~= nil and (not int(e.arrived) or e.arrived < e.t) then return false end
     if e.void ~= nil and type(e.void) ~= "string" then return false end
     if e.inferred ~= nil and e.inferred ~= true then return false end
     if e.kind == "craft" then
-        if not pos(e.itemID) or e.gross ~= 0 or (e.at ~= nil and not int(e.at)) then return false end
+        if not pos(e.itemID) or e.gross ~= 0 or (e.at ~= nil and (not int(e.at) or e.at > e.t)) then return false end
         if not array(e.reagents, function(r)
             return type(r) == "table" and type(r.item) == "string" and pos(r.itemID) and pos(r.qty)
         end) or #e.reagents == 0 then return false end
@@ -422,36 +422,56 @@ end
 -- untouched, to L.damaged (never replayed, never lost); their ids are released so a clean copy can be
 -- recorded again. Reports stay marked incomplete while L.damaged holds anything. Returns how many were moved.
 function Ledger.Sanitize(L)
-    local moved = 0
+    local moved, released = 0, {}
+    local function aside(from, key, e)
+        L.damaged = type(L.damaged) == "table" and L.damaged or {}
+        L.damaged[#L.damaged + 1] = { from = from, key = tostring(key), event = e }
+        moved = moved + 1
+    end
+    -- ids: a damaged set is kept aside and rebuilt from the events kept below (dedup evidence of folded events is
+    -- lost with it: history is marked incomplete by the damaged entry).
+    if type(L.ids) ~= "table" then
+        if L.ids ~= nil then aside("ids", "ids", L.ids) end
+        L.ids = {}
+    end
+    local seen = {}
     for _, f in ipairs({ "events", "late" }) do
         local list = L[f]
         if list ~= nil then
-            local keys, clean = {}, {}
+            local nums, others, clean = {}, {}, {}
             if type(list) == "table" then
-                for k in pairs(list) do keys[#keys + 1] = k end
-                table.sort(keys, function(a, b)
-                    if type(a) == type(b) and type(a) == "number" then return a < b end
-                    return tostring(a) < tostring(b)
-                end)
+                for k in pairs(list) do
+                    if type(k) == "number" then nums[#nums + 1] = k else others[#others + 1] = k end
+                end
+                table.sort(nums)
             else
-                keys, list = { 1 }, { list }
+                aside(f, f, list)
+                list = {}
             end
-            for _, k in ipairs(keys) do
+            for _, k in ipairs(nums) do
                 local e = list[k]
-                if type(k) == "number" and Ledger.StoredOK(e) then
+                if Ledger.StoredOK(e) and not seen[e.id] then
+                    if e.kind == "craft" and e.at == nil then e.at = e.t end -- older valid record: same moment
+                    seen[e.id] = true
                     clean[#clean + 1] = e
-                else
-                    L.damaged = type(L.damaged) == "table" and L.damaged or {}
-                    L.damaged[#L.damaged + 1] = { from = f, key = tostring(k), event = e }
-                    if type(e) == "table" and type(e.id) == "string" and type(L.ids) == "table" then
-                        L.ids[e.id] = nil
-                    end
-                    moved = moved + 1
+                else -- damaged, or a second copy of an id already kept: never replayed twice
+                    aside(f, k, e)
+                    if type(e) == "table" and type(e.id) == "string" then released[e.id] = true end
                 end
             end
+            for _, k in ipairs(others) do
+                aside(f, k, list[k])
+                if type(list[k]) == "table" and type(list[k].id) == "string" then released[list[k].id] = true end
+            end
             L[f] = clean
+        else
+            L[f] = f == "events" and {} or nil
         end
     end
+    -- Every kept event is known; an id set aside is released (a clean copy may be recorded again) only if no kept
+    -- event claims it.
+    for id in pairs(seen) do L.ids[id] = true end
+    for id in pairs(released) do if not seen[id] then L.ids[id] = nil end end
     return moved
 end
 

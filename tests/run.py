@@ -166,14 +166,55 @@ def test_damaged_saved_ledger_events_are_set_aside_and_reports_marked_incomplete
     g = lua.globals()
     g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
     L = ns.db.ledger
-    assert len(list(L.events.values())) == 3 and len(list(L.damaged.values())) == 5   # hole at 20 kept dense
+    assert len(list(L.events.values())) == 2 and len(list(L.damaged.values())) == 6   # 5 bad + the copy at 20
     assert L.ids.b and not L.ids.c and not L.ids.q                       # damaged ids released for a clean copy
     r = ns.Ledger.Report(ns.db)
-    assert r.incomplete and r.damaged == 5 and r.sales == 1               # replay still works
+    assert r.incomplete and r.damaged == 6 and r.sales == 1               # replay still works, b counted once
     assert any("damaged ledger entries were set aside" in l for l in printed(lua))
     lua.execute('FIREForeverDB.ledger.events = 5')
     ns.Ledger.Sanitize(ns.db.ledger)
     assert len(list(ns.db.ledger.events.values())) == 0                   # a scalar list: set aside, empty list
+    assert ns.Ledger.Report(ns.db).incomplete
+
+
+def test_damaged_ledger_parts_never_cost_the_rest_and_ids_stay_unique():
+    sale = ('{ id = "%s", t = %d, n = %d, kind = "sell", item = "Cloth", itemID = 4306, qty = 1, gross = 1000, '
+            'fee = 50 }')
+    # ids damaged: every good event is kept, ids rebuilt, history marked incomplete (via InitDB/Migrate)
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = "bad", events = { %s, %s } } }'
+                % (sale % ("S1", 100, 1), sale % ("S2", 200, 2)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 2 and L.ids.S1 and L.ids.S2 and ns.Ledger.Report(ns.db).incomplete
+    assert ns.Ledger.Add(ns.db, lua.eval(sale % ("S1", 100, 3))) is False         # never imported twice
+    # a malformed copy of a kept id never releases it; two good copies replay once
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = { S = true }, events = { %s, '
+                '{ id = "S", t = "x" }, %s } } }' % (sale % ("S", 100, 1), sale % ("S", 100, 1)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 1 and L.ids.S and ns.Ledger.Report(ns.db).sales == 1
+    assert ns.Ledger.Add(ns.db, lua.eval(sale % ("S", 100, 4))) is False
+    # mixed keys: numeric order kept, string keys set aside
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = {}, events = { [2] = %s, '
+                '[10] = %s, ["15"] = %s } } }' % (sale % ("A", 100, 1), sale % ("B", 200, 2), sale % ("C", 300, 3)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert [e.id for e in ns.db.ledger.events.values()] == ["A", "B"] and not ns.db.ledger.ids.C
+    # inconsistent chronology is set aside; an older craft without `at` is kept at its own time
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = {}, events = { '
+                '{ id = "s", t = 500, n = 1, kind = "sell", item = "Cloth", qty = 1, gross = 10, fee = 0, arrived = 400 },'
+                '{ id = "c", t = 600, n = 2, kind = "craft", item = "Bag", itemID = 1, qty = 1, gross = 0, '
+                'reagents = { { item = "Cloth", itemID = 4306, qty = 1 } } } } } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ev = list(ns.db.ledger.events.values())
+    assert [e.id for e in ev] == ["c"] and ev[0].at == 600
+    # a damaged root is kept aside and reported
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = "bad" }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.ledgerDamaged == "bad" and ns.Ledger.Report(ns.db).incomplete
 
 
 def test_one_failing_event_handler_does_not_stop_the_others():
