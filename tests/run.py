@@ -4465,6 +4465,10 @@ def test_favor_ranks_offers_by_gold_per_favor_for_your_side_and_balance():
     assert [x.itemID for x in r.est.values()] == [11]     # AH only where it beats the vendor
     assert [x.itemID for x in F.Rank(o, "H", None, value).sure.values()] == [13, 11, 10]   # balance unknown
     assert len(list(F.Rank(o, "H", 0, value).sure.values())) == 0
+    ab = lua.eval("""{ { npc = 1, side = "H", itemID = 21, favor = 6 }, { npc = 1, side = "H", itemID = 22, favor = 5 } }""")
+    v2 = lua.eval("function(id) return ({ [21] = { sure = 120000 }, [22] = { sure = 90000 } })[id] end")
+    top = F.Rank(ab, "H", 10, v2).sure[1]
+    assert (top.itemID, top.units, top.total) == (22, 2, 180000)              # 18g beats 12g with 10 Favor
     crates = F.Crates()
     assert len(list(crates.items())) == 30 and crates[248688].level == 10    # every recorded crate parsed
     c = lua.eval("{ level = 10, fill = { { 7, 20 }, { 8, 2 } } }")
@@ -4509,6 +4513,48 @@ def test_favor_balance_command_and_next_step():
                            "name = 'Thing', vendor = 'Gor\\'mak' } }"))
     assert step.step == "favor" and "+1g 50s" in step.detail
     assert C.Next(lua.eval("{ now = 10, lastScan = 9, favor = { units = 1, gold = 50, favor = 30 } }")).step == "done"
+
+
+def test_audit_p2_guards_fail_closed():
+    lua, ns = new_client()
+    lua.execute("issecretvalue = function() error('no') end")
+    assert ns.Hidden(5) is True                                              # a failing check is never "safe"
+    lua.execute("issecretvalue = function(v) return false end")
+    assert ns.Hidden(5) is False
+    lua.execute("issecretvalue = nil")
+    assert ns.Hidden(5) is False
+    # bank-only snapshot is counted (no ipairs hole)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.stock = lua.eval('{ ["Player-1-ALT"] = { who = "Mule", bank = { [55] = 4 } } }')
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = 0, bindType = 1 } end")
+    ns.Prices.Vendor = lua.eval("function(id) return 100 end")
+    ns.Prices.Auction = lua.eval("function(id) return 1000 end")
+    ns.Prices.AuctionAge = lua.eval("function(id) return 0 end")
+    acc = list(ns.Bags.Account().values())[0]
+    assert (acc.units, acc.vendor, acc.ah) == (4, 400, 0)                    # bound: vendor value only
+    assert ns.Bags.Held(55).others[1].n == 4 and ns.Bags.AltJunk().vendor == 400
+
+
+def test_recipe_without_an_output_price_says_no_price_not_unprofitable():
+    lua, ns = ui_client()
+    ns.Crafts.Analyze = lua.eval("function() return { vendorWhy = 'output has no vendor price', ahWhy = 'binds on "
+                                 "pickup' } end")
+    st = ns.Crafts.RecipeStatus(lua.eval("{ recipeID = 1, line = 185, skill = 1, outputID = 9, qty = 1, learn = 't',"
+                                         " profession = 'Cooking' }"))
+    assert st[0].startswith("no price for what it makes (binds on pickup)") and st[1] != "profit"
+    ns.Crafts.Analyze = lua.eval("function() return { vendor = nil, vendorWhy = 'not profitable' } end")
+    st = ns.Crafts.RecipeStatus(lua.eval("{ recipeID = 1, line = 185, skill = 1, outputID = 9, qty = 1, learn = 't',"
+                                         " profession = 'Cooking' }"))
+    assert st[0].startswith("not profitable")
+
+
+def test_quest_reward_quantity_is_never_invented():
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT)
+    lua.execute("local f = GetQuestItemInfo GetQuestItemInfo = function(t, i) local a, b, c, d, e, id = f(t, i) "
+                "if i == 2 then c = nil end return a, b, c, d, e, id end")
+    assert ns.Quests.Advise() == "wait"
+    assert any("quantity unreadable" in l for l in log_lines(ns))
 
 
 def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():

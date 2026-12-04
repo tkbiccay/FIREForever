@@ -83,8 +83,9 @@ function Cycle.Next(s)
     local fav = s.favor
     if type(fav) == "table" and (fav.units or 0) * (fav.gold or 0) >= Cycle.ALT_MIN then
         return { step = "favor", title = "Spend your Merchant's Favor",
-            detail = string.format("Buy %d x %s from %s (%d Favor each); a vendor pays %s each: +%s, sure. "
-                .. "/fireforever favor for more.", fav.units, tostring(fav.name), tostring(fav.vendor), fav.favor,
+            detail = string.format("Buy %d x %s from %s (%d Favor each); a vendor pays %s each: +%s. The offer "
+                .. "is a recorded one: check it at the vendor. /fireforever favor for more.", fav.units,
+                tostring(fav.name), tostring(fav.vendor), fav.favor,
                 ns.Money.Format(fav.gold), ns.Money.Format(fav.units * fav.gold)) }
     end
     local alt = s.alt
