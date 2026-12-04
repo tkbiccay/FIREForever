@@ -458,6 +458,11 @@ function Ledger.Compact(db, keep)
     local events = ordered(L.events)
     if #events <= keep then return 0 end
     local cutT = events[#events - keep + 1].t
+    -- Sales in the last two craft windows stay unfolded: a craft recorded later can still make them provisional.
+    local horizon = events[#events].t - 2 * Ledger.CRAFT_WINDOW
+    for _, e in ipairs(events) do
+        if e.kind == "sell" and not e.void and e.t >= horizon and e.t < cutT then cutT = e.t end
+    end
     if base.t and cutT - 1 <= base.t then return 0 end -- the checkpoint only moves forward
     local key, idsOf = identity(L)
     local old, folded = {}, {}

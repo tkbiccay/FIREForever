@@ -4782,6 +4782,15 @@ def test_ledger_reagent_sales_and_purchases_near_a_craft_are_never_confirmed_pro
         L.Compact(db, keep)
         r = L.Report(db)
         assert (r.profit, r.inferredProfit, r.confirmedProfit) == (900, 900, 0), keep
+    # Compaction keeps the last two windows: a craft recorded after the cut still reaches a recent sale.
+    lua, L, db, add, craft = _craft_ledger()
+    add(id="b1", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=2, gross=200)
+    add(id="s", t=10 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1050, fee=50)
+    add(id="b2", t=11 * H, seen=11 * H, kind="buy", item="Wool", itemID=2592, qty=1, gross=10)
+    assert L.Compact(db, 1) == 1 and db.ledger.base.t < 10 * H                   # the recent sale stays unfolded
+    craft("c", 10 * H + 10 * M, BAG, 1, cloth)
+    r = L.Report(db)
+    assert (r.profit, r.confirmedProfit) == (900, 0)
     # A purchase certainly before the craft (read at 9:00) and a sale long after: confirmed as before.
     lua, L, db, add, craft = _craft_ledger()
     add(id="b1", t=9 * H, seen=9 * H, kind="buy", item="Cloth", itemID=4306, qty=2, gross=200)
