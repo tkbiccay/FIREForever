@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.27.0 - 2026-12-04
+
+- Crafts use what is already in your bags: the buy plan counts reagents in the crafting character's bags before
+  buying, so the shopping list asks for fewer (or none) and says "From your bags (do not buy): 4 x Mageweave".
+  Bag units cost no gold but are valued at the cheapest current listing, so the margin shown is never inflated;
+  an item with no listing, or on your keep list, is never used. Flips never take your bag stock.
+
 ## 0.26.0 - 2026-12-04
 
 - Shopping lists say what you already hold: each reagent line ends with "(you have 12; Banker: 40)" from the

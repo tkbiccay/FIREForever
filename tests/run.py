@@ -2509,6 +2509,31 @@ def test_direct_flips_and_crafts_never_count_the_same_listing_twice():
     assert alloc["craft:1"] is None and alloc["vendor:7"].qty == 2
 
 
+def test_crafts_use_reagents_in_bags_before_buying_and_value_them_at_replacement_cost():
+    lua, D = deals_rt()
+    books = lua.eval("{ [7] = { { unitPrice = 10, quantity = 6 } }, [8] = { { unitPrice = 4, quantity = 100 } } }")
+    plans = lua.eval("""{
+      { key = "craft:1", kind = "craft", sure = true, reagents = { { itemID = 7, qty = 3 }, { itemID = 8, qty = 1 } },
+        revenue = 90, minProfit = 1 },                                           -- 34 a craft at market
+      { key = "vendor:7", kind = "vendor", itemID = 7, maxUnit = 14, netSell = 15 },
+    }""")
+    alloc, tot = D.Allocate(plans, 100000, 0, 100, books, lua.eval("{ [7] = 4, [9] = 50 }"))
+    a = alloc["craft:1"]
+    assert a.qty == 3 and a.used[7] == 4 and a.buys[7].units == 5 and a.buys[8].units == 3
+    assert a.cost == 5 * 10 + 3 * 4 and tot.cost == a.cost + 10            # gold only for what is bought
+    assert a.profit == 3 * (90 - 34) and a.used[9] is None                  # bag units valued at 10 each
+    assert alloc["vendor:7"].qty == 1                                       # held units never feed a flip
+    alloc, tot = D.Allocate(plans, 0, 0, 100, books, lua.eval("{ [7] = 6, [8] = 2 }"))
+    assert alloc["craft:1"].qty == 2 and tot.cost == 0 and alloc["craft:1"].buys[7] is None   # no gold needed
+    alloc, _ = D.Allocate(plans, 0, 0, 100, lua.eval("{ [8] = { { unitPrice = 4, quantity = 9 } } }"),
+                          lua.eval("{ [7] = 6, [8] = 2 }"))
+    assert alloc["craft:1"] is None                                         # no listing: no value, not used
+    low = lua.eval("""{ { key = "craft:2", kind = "craft", sure = true, reagents = { { itemID = 7, qty = 3 } },
+        revenue = 25, minProfit = 1 } }""")
+    alloc, _ = D.Allocate(low, 100000, 0, 100, books, lua.eval("{ [7] = 3 }"))
+    assert alloc["craft:2"] is None                                         # 30 of reagents for 25: never planned
+
+
 def test_craft_search_uses_the_guarded_handoff_and_forgotten_professions_drop():
     lua, ns = ui_client()
     lua.execute(CRAFT + """
@@ -4683,6 +4708,15 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 501)
     assert ns.Crafts.shopping.sig and "total at most" in ns.Crafts.shopping.sig
     assert "Total at most" in ns.Crafts.shopping.sig
+    assert "From your bags" not in ns.Crafts.shopping.sig
+    ns.Bags.Counts = lua.eval("function() return { [501] = 2 } end")
+    ns.db.keep[501] = True
+    assert "From your bags" not in "\n".join(list(ns.Crafts.ShoppingLines("Stew", ns.Depth.Plan(
+        ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]).values()))           # kept items are never used
+    ns.db.keep[501] = None
+    a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
+    assert a.used[501] == 2 and "From your bags (do not buy): 2 x" in ns.Crafts.ShoppingLines("Stew", a)[2]
+    ns.Bags.Counts = lua.eval("function() return nil end")                  # unreadable bags: buy as before
     assert "each" not in ns.Crafts.shopping.sig
     before = len(printed(lua))
     ns.Crafts.Shopping()
