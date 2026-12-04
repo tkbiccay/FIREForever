@@ -70,9 +70,13 @@ function Mail.EventFrom(inv, hour, attach)
     if type(inv.item) ~= "string" or inv.item == "" then return nil, "no item name" end
     local qty, qtyFrom = Mail.Quantity(inv, attach)
     if not qty then return nil, qtyFrom end
-    -- The amount paid or received is `bid` (the mail frame shows it for both); buyout only if bid is 0.
-    local gross = (tonumber(inv.bid) or 0) > 0 and inv.bid or inv.buyout
-    gross = tonumber(gross)
+    -- The amount paid or received is `bid` (the mail frame shows it for both). Buyout is the price per item on
+    -- commodity invoices, so it stands for the total only when one item changed hands.
+    local gross = tonumber(inv.bid)
+    if not gross or gross <= 0 then
+        if qty ~= 1 then return nil, "total unknown" end
+        gross = tonumber(inv.buyout)
+    end
     if not gross or gross <= 0 or gross ~= math.floor(gross) then return nil, "amount unknown" end
     local kind = inv.type == "buyer" and "buy" or "sell"
     local fee = kind == "sell" and tonumber(inv.consignment) or nil -- missing: unknown, never assumed zero
@@ -158,6 +162,7 @@ function Mail.Scan()
     if not who then return ns.Log("mail: no character GUID, invoices not read") end
     local L, now = ns.db.ledger, time()
     if type(L.present) ~= "table" then L.present = {} end
+    if type(L.unresolved) ~= "table" then L.unresolved = {} end
     if type(L.ahSenders) ~= "table" then L.ahSenders = {} end
     if type(L.legacyClaims) ~= "table" then L.legacyClaims = {} end
     if not tonumber(L.scopedSince) then L.scopedSince = math.floor(now / 3600) end -- set once, on upgrade
@@ -191,6 +196,11 @@ function Mail.Scan()
                 if okA then attach = { itemID = tonumber(aID), count = tonumber(aCount) } end
             end
             local ev, reason, id, same
+            -- A settled invoice that cannot be recorded is remembered (durably, once per invoice) until it is,
+            -- so reports know a sale or purchase may be missing even after the mail is collected.
+            local settled = iType == "buyer" or iType == "seller"
+            local mark = settled and table.concat({ who, tostring(iType), tostring(item), tostring(player),
+                tostring(bid), tostring(buyout), tostring(subject) }, "|") or nil
             if okH and ageOK and daysLeft ~= math.floor(daysLeft) then
                 local hour = arrivalHour(daysLeft, now)
                 ev, reason = Mail.EventFrom({ type = iType, item = item, player = player, bid = bid,
@@ -230,6 +240,9 @@ function Mail.Scan()
                 if ev.kind == "buy" and type(now) == "number" then ev.seen = math.floor(now) end
                 local res, bad = ns.Ledger.Add(ns.db, ev)
                 if res == nil then complete = false end
+                if res ~= nil then L.unresolved[mark] = nil elseif mark and not L.unresolved[mark] then
+                    L.unresolved[mark] = { t = ev.t, item = tostring(item), why = tostring(bad) }
+                end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events
                 if res then added = added + 1 elseif res == false then known = known + 1 else
                     skipped = skipped + 1
@@ -241,9 +254,13 @@ function Mail.Scan()
             elseif reason == "already recorded" then
                 known = known + 1
                 if id then used[id], visitSeen[id] = true, true end
+                if mark then L.unresolved[mark] = nil end
             else
                 skipped = skipped + 1
                 why[reason] = (why[reason] or 0) + 1
+                if mark and reason ~= "not a settled invoice" and not L.unresolved[mark] then
+                    L.unresolved[mark] = { t = math.floor(now), item = tostring(item), why = tostring(reason) }
+                end
             end
         end
     end

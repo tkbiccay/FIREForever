@@ -1335,6 +1335,47 @@ def test_mail_quantity_sources_must_agree():
     assert Q(bid=500, buyout=600) == (None, "quantity unknown")                     # won by bid: unknown
 
 
+def test_mail_never_books_a_per_item_buyout_as_a_multi_item_total():
+    lua, ns = new_client()
+    E = lambda **inv: ns.Mail.EventFrom(lua.table_from(dict(inv, item="Silverleaf")), 10, None)
+    for kind in ("seller", "buyer"):
+        ev = E(type=kind, bid=0, buyout=11, subject="Auction successful: Silverleaf (17)", consignment=0)
+        assert tuple(ev) == (None, "total unknown")                                  # 11c is per item, not 187c
+        ev = E(type=kind, buyout=11, subject="Auction successful: Silverleaf (17)", consignment=0)
+        assert tuple(ev) == (None, "total unknown")                                  # missing total
+        ev = E(type=kind, bid=0, buyout=2260, subject="Auction successful: Battle Slayer (1)", consignment=0)
+        assert ev.gross == 2260 and ev.qty == 1                                      # one item: buyout is the total
+        ev = E(type=kind, bid=187, buyout=11, consignment=9)
+        assert ev.gross == 187 and ev.qty == 17
+
+
+def test_mail_unreadable_settled_invoices_stay_known_until_recorded():
+    lua, ns = mail_client(INBOX)
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # repeated reads count once
+    marks = list(ns.db.ledger.unresolved.values())
+    assert len(marks) == 1 and marks[0].item == "Silk" and marks[0].why == "quantity unknown"
+    r = ns.Ledger.Report(ns.db)
+    assert r.unrecorded == 1 and r.incomplete
+    lua.execute("table.remove(MAIL, 5)")                                       # collected before it was readable
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert ns.Ledger.Report(ns.db).unrecorded == 1                              # still known to be missing
+    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 0                    # only in its own period
+    lua.execute('MAIL[5] = { days = 25.2, subj = "Auction successful: Silk (1)", inv = { "seller", "Silk", "Y", '
+                '500, 0, 0, 25 } }')
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # readable now: recorded, cleared
+    assert len(list(ns.db.ledger.unresolved.values())) == 1                     # subject differs: another invoice
+    assert any(e.item == "Silk" for e in ns.db.ledger.events.values())
+    lua.execute('MAIL[6] = { days = 24.0, subj = "Auction successful: Wool (2)", inv = { "seller", "Wool", "Z", '
+                '40, 20, 0, 2 } }')
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # age not precise this read
+    assert len(list(ns.db.ledger.unresolved.values())) == 2
+    lua.execute("MAIL[6].days = 24.3")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # the same mail read later: cleared
+    assert len(list(ns.db.ledger.unresolved.values())) == 1
+
+
 def test_net_after_cut_matches_the_invoices():
     lua, ns = new_client()
     N = ns.Deals.Net

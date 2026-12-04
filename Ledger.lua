@@ -552,9 +552,15 @@ function Ledger.Report(db, fromT, toT, now)
     r.profit = r.profit - r.netDeposits
     r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
     r.late = type(L.late) == "table" and #L.late or 0
+    -- Settled invoices that could not be recorded (Mail.lua): a sale or purchase may be missing in their period.
+    r.unrecorded = 0
+    for _, u in pairs(type(L.unresolved) == "table" and L.unresolved or {}) do
+        local ut = type(u) == "table" and tonumber(u.t) or nil
+        if not ut or ((not fromT or ut >= fromT) and (not toT or ut <= toT)) then r.unrecorded = r.unrecorded + 1 end
+    end
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))
-    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0) or nil
+    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.unrecorded > 0) or nil
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AH mail (audit #98, #106): a multi-item invoice with no total is never booked at the per-item price; a settled
+  invoice that cannot be recorded is remembered until it is, and reports for its period say some data is missing.
+
 ## 0.28.1 - 2026-12-04
 
 - `/fireforever favor` also says what filling a Waylaid Crate in your bags costs at the AH now, after the materials
