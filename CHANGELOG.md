@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Market feed runs for real: GitHub's hourly schedule never fired, so each run now polls Blizzard's AH data
+  every 15 minutes for about 5.5 hours, then starts the next run itself (the schedule is a backup). Once a UTC
+  day (from 05:00) it rebuilds SalesData.lua after 24 observed hours and commits it to main when the tests pass.
+  `update.ps1` pulls main and deploys in one command (it remembers your AddOns folder), so the 3-day sales data
+  stays current.
 - Integrated profitable-only UI, scoped fresh sales estimates, current-sales sizing, window-time reporting,
   character-scoped recipe discovery, transient spend-capped shopping lists, advisory recipe catalogue and
   recorded-gold goal. Rare and craft-to-disenchant estimates retain a conservative skill gate and remain unfunded.

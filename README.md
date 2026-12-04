@@ -14,6 +14,9 @@ what, how many and at what price, protects your stock and keeps the books. See [
 
 `<flavor>` is your client folder, for example `_forever_` or `_classic_beta_`. Then `/reload` in game.
 
+Before you play, update code and the daily sales data in one go (the AddOns folder is remembered after the
+first run): `.\update.ps1 -Path "<WoW folder>\<flavor>\Interface\AddOns"`, later just `.\update.ps1`.
+
 ## Use
 
 - `/fireforever` opens the window (Overview, Buy, Vendor, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.

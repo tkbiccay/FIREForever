@@ -4480,6 +4480,38 @@ def test_disenchant_deals_for_enchanters_only():
     assert rows[2].where == "review" and rows[2].deEstimate is None
 
 
+def test_market_loop_polls_survives_errors_and_builds_once_a_day():
+    import tempfile, os
+    m = _market()
+    calls = {"snap": 0, "build": 0}
+    def snap(path, region, ruleset):
+        calls["snap"] += 1
+        if calls["snap"] == 2:
+            raise RuntimeError("API down")                          # one failed poll: the loop goes on
+    def build(path, region, ruleset):
+        calls["build"] += 1
+        return True
+    clock = [1000000.0]
+    m.snapshot, m.build = snap, build
+    import time as _t, datetime as _d
+    saved = (_t.sleep, _t.time, _d.datetime)
+    class FakeDT(_d.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return saved[2](2026, 12, 4, 6, 0, tzinfo=_d.timezone.utc)
+    try:                                                             # the modules are shared: always restored
+        _t.sleep = lambda sec: clock.__setitem__(0, clock[0] + sec)
+        _t.time = lambda: clock[0]
+        _d.datetime = FakeDT
+        path = os.path.join(tempfile.mkdtemp(), "state.json.gz")
+        built = m.loop(path, "eu", "Normal", 61)
+    finally:
+        _t.sleep, _t.time, _d.datetime = saved
+    assert built is True
+    assert calls["snap"] == 5 and calls["build"] == 1             # 0, 15, 30, 45, 60 min; built once today
+    assert m.load(path)["built"] == "2026-12-04"
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
