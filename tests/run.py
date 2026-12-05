@@ -903,6 +903,32 @@ def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
     assert not any("DEAL " in l for l in printed(lua))                   # below the 1s alert minimum
 
 
+def test_gear_vendor_flips_need_a_click_worth_of_profit():
+    # Seen in game 2026-12-05: gear (one per click) listed at 3c-16c under vendor price. Stackables keep 1c.
+    for stack, minPrice, want in [(1, 245, []), (1, 150, [("vendor", 100)]), (20, 245, [("vendor", 5)]),
+                                  (None, 245, [("vendor", 5)])]:
+        lua, ns = new_client()
+        lua.execute(INFO_OK.replace('nil, nil, "", nil, 250', 'nil, %s, "", nil, 250' % (stack or "nil"))
+                    + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return true end, "
+                    + "GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = %d }} end }"
+                    % minPrice)
+        g = lua.globals()
+        g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        assert [(r.kind, r.profit) for r in ns.Flips.BuyRows(1000).values()] == want, (stack, minPrice)
+        assert ns.Flips.MinFor("vendor", 100) == (100 if stack == 1 else 1)
+
+
+def test_gear_plan_depth_skips_listings_under_a_click_of_profit():
+    # review #120 (nonblocking): mixed prices for one gear item: only listings 1s or more under vendor count.
+    lua, ns = new_client()
+    lua.execute(INFO_OK.replace('nil, nil, "", nil, 250', 'nil, 1, "", nil, 250'))
+    listings = lua.eval("{ { unitPrice = 240, quantity = 1 }, { unitPrice = 150, quantity = 1 }, "
+                        "{ unitPrice = 100, quantity = 1 }, { unitPrice = 160, quantity = 1 } }")
+    d = ns.Deals.Depth(listings, 250, ns.Flips.MinFor("vendor", 100))
+    assert d.qty == 2 and d.cost == 250 and d.profit == 250 and d.worst == 150
+
+
 def test_guard_treats_non_equip_ignore_as_not_equipment():
     lua, ns = new_client()
     info = lambda loc: lua.table_from({"cached": True, "classID": 7, "bindType": 0, "quality": 1,
@@ -2223,6 +2249,41 @@ def test_sell_slot_needs_positive_evidence_of_a_safe_state():
     ns.Handoff.Sell(ah)
     g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
     assert ns.Handoff.held is None                                               # AH closed: released
+
+
+def test_auctionators_shopping_tab_is_safe_only_when_seen():
+    row = "{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }"
+    frame = lambda v: "{ IsShown = function() %s end }" % v
+    cases = [("AuctionatorShoppingFrame = %s" % frame("return true"), True),           # seen in game (check 38)
+             ("AuctionatorShoppingFrame = nil", False),
+             ("AuctionatorShoppingFrame = %s" % frame("return false"), False),
+             ("AuctionatorShoppingFrame = %s" % frame("error('x')"), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = %s" % (frame("return true"),
+                                                                              frame("return true")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return true")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.CommoditiesSellFrame = %s" % (
+                 frame("return true"), frame("error('x')")), False),
+             # review #120: a frame that exists but cannot be read fails closed
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = {}" % frame("return true"), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = 'x'" % frame("return true"), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return nil")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return 1")), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = %s" % (frame("return true"),
+                                                                              frame("return false")), True),
+             ("AuctionatorShoppingFrame = %s" % frame("return 1"), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s issecretvalue = function(v) "
+              "return v == 'S' end" % (frame("return true"), frame("return 'S'")), False),
+             ("AuctionatorShoppingFrame = %s issecretvalue = function(v) return v == true end" % frame(
+                 "return true"), False)]
+    for setup, safe in cases:
+        lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
+        g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+        lua.execute("AuctionHouseFrame.displayMode = nil " + setup)
+        msg = ns.Handoff.Buy(lua.eval(row))
+        assert ("Searching" in msg) == safe and (g.SEARCHED is not None) == safe, (setup, msg)
 
 
 def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
@@ -5126,7 +5187,10 @@ def test_favor_balance_command_and_next_step():
     assert ns.Favor.Balance() == 90
     lua.execute("issecretvalue = function(v) return v == 90 end")
     assert ns.Favor.Balance() is None                                       # hidden: unknown, never compared
-    lua.execute("issecretvalue = nil")
+    lua.execute("issecretvalue = nil BAL = 0")
+    g.SlashCmdList["FIREFOREVER"]("favor")                                   # seen in game: says why, not "items load"
+    assert any("No Favor to spend" in l for l in printed(lua)) and not any("items load" in l for l in printed(lua))
+    lua.execute("STUB.printed = {}")
     ns.favorData.vendors[1] = "Gor'mak"
     lua.execute("BAL = 95")
     lua.eval("function(F) F.Offers = function() return { { npc = 1, side = 'H', itemID = 102, favor = 30 }, "

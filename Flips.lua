@@ -23,10 +23,16 @@ Flips.order = {}       -- keys in the order found
 
 -- Minimum profit per item by kind: a vendor flip has a guaranteed exit, so any margin counts (the plan
 -- sizes it by depth); relist and merchant deals carry market risk and keep the minimum setting.
-function Flips.MinFor(kind)
+-- Worth a click: an item known not to stack (gear) is bought one per click, so a vendor flip on it needs at least
+-- CLICK_MIN per item (seen in game 2026-12-05: 25 gear "deals" at 3c to 16c each). Stackables keep the per-item
+-- minimum: one click buys a whole stack, and the plan's 50s gate sizes them.
+Flips.CLICK_MIN = 100
+function Flips.MinFor(kind, itemID)
     if kind == "vendor" then
         local v = ns.Setting and ns.Setting("minVendorProfit")
-        return type(v) == "number" and v >= 1 and v or 1
+        v = type(v) == "number" and v >= 1 and v or 1
+        if itemID and ns.Prices.Class(itemID).stack == 1 then v = math.max(v, Flips.CLICK_MIN) end
+        return v
     end
     return Flips.MinProfit()
 end
@@ -151,7 +157,7 @@ function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey,
     else
         vendor, venWhy = ns.Prices.Vendor(itemID)
     end
-    local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, Flips.MinFor("vendor"))
+    local profit, vWhy = ns.Deals.VendorFlip(minPrice, vendor, Flips.MinFor("vendor", itemID))
     vWhy = (not vendor and venWhy) or vWhy
     if profit then
         if Flips.Add({ kind = "vendor", itemID = itemID, buy = minPrice, sellAt = vendor,
@@ -507,7 +513,7 @@ function Flips.BuyRows(gold)
         local de = d.kind == "disenchant"
         local value = de and ns.Disenchant.Offer(d.itemID, d.itemKey, d.buy, ns.Disenchant.skill, d.source)
         if value then d.sellAt, d.profit = value, value - d.buy end
-        if d.profit >= Flips.MinFor(d.kind) and (not market or (sold and sold >= ns.Deals.MIN_SOLD))
+        if d.profit >= Flips.MinFor(d.kind, d.itemID) and (not market or (sold and sold >= ns.Deals.MIN_SOLD))
             and (not de or value) then
             if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,

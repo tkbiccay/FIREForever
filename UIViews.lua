@@ -314,7 +314,8 @@ local function buyView(content, kind)
             local from = d.source and (" Found in " .. d.source .. ": click to check the live prices.") or ""
             local depthTip = dp and string.format(" On the AH now: %d units at or under %s, costing %s (+%s)%s%s, "
                 .. "checked %s.",
-                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinFor(d.kind)) or 0), money(dp.cost), money(dp.profit),
+                dp.qty, money(ns.Deals.MaxBuy(dp.net, ns.Flips.MinFor(d.kind, d.itemID)) or 0), money(dp.cost),
+                money(dp.profit),
                 dp.partial and ", not all listings seen" or "", dp.ownUnknown and ", may include your own auctions"
                 or "", ago(dp.at)) or ""
             if d.kind == "relist" then

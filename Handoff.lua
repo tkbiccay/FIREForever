@@ -72,9 +72,35 @@ function Handoff.SellSlotBusy()
     local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
     if type(f) ~= "table" or type(modes) ~= "table" then return true end
     local mode = f.displayMode
-    if mode == nil or isHidden(mode) then return true end
+    if isHidden(mode) then return true end
+    if mode == nil then return not Handoff.AuctionatorShopping(f) end
     for _, name in ipairs(Handoff.SAFE_TABS) do -- only tabs known to hold no Sell slot are safe
         if modes[name] ~= nil and mode == modes[name] then return false end
+    end
+    return true
+end
+
+-- Auctionator's Shopping tab (verified in game, check 38: the AH display mode is nil there and
+-- AuctionatorShoppingFrame is shown) has no Sell slot. Safe only when that is positively seen and neither
+-- Auctionator's Selling tab nor a Blizzard sell frame is shown.
+-- shown(frame): "absent" (no frame at all), true, false, or "unknown" (no IsShown method, an error, a hidden
+-- value or anything but a boolean). Only "absent" and false count as not shown.
+local function shown(frame)
+    if frame == nil then return "absent" end
+    if isHidden(frame) or type(frame) ~= "table" then return "unknown" end
+    local isShown = frame.IsShown
+    if type(isShown) ~= "function" then return "unknown" end
+    local ok, v = pcall(isShown, frame)
+    if not ok or isHidden(v) or type(v) ~= "boolean" then return "unknown" end
+    return v
+end
+function Handoff.AuctionatorShopping(f)
+    if shown(rawget(_G, "AuctionatorShoppingFrame")) ~= true then return false end
+    -- Any of these may be nil, so not ipairs (it stops at the first nil).
+    local others = { rawget(_G, "AuctionatorSellingFrame"), f.CommoditiesSellFrame, f.ItemSellFrame }
+    for i = 1, 3 do
+        local v = shown(others[i])
+        if v ~= "absent" and v ~= false then return false end -- shown, or cannot tell
     end
     return true
 end

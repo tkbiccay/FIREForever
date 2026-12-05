@@ -165,6 +165,9 @@ ns.AddCommand("favor", "- what to buy with Merchant's Favor for the most gold", 
     local M = ns.Money.Format
     ns.Print(("Merchant's Favor: you hold %s. Offers are players' recordings (ForeverDB.net)."):format(
         balance and tostring(balance) or "an unknown amount"))
+    if balance == 0 then
+        return ns.Print("No Favor to spend yet: you earn it from Merchant's Favor sources. Nothing to buy.")
+    end
     if #r.sure == 0 and #r.est == 0 then
         return ns.Print("No priced offer yet (items load as you ask; try again in a moment).")
     end
