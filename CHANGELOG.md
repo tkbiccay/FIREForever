@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Deferred audit items: saved price history is checked by decoding it (duplicate days, out-of-range days, zero or
+  malformed prices are dropped); ids of craft and deposit events folded by older versions are pruned.
+
 ## 0.29.0 - 2026-12-05
 
 - A checked deal is also reconsidered when the vendor-flip minimum changes (#112 follow-up).

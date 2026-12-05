@@ -224,8 +224,7 @@ function ns.Migrate(db)
     -- recounted every load (it caps growth, so it must match the map).
     local count, bad = 0, 0
     for id, ser in pairs(db.prices.items) do
-        if ns.History.Whole(id) and id > 0 and type(ser) == "table" and ns.History.Whole(ser.last)
-            and type(ser.p) == "string" and ser.p:match("^[%d:,%-]*$") then
+        if ns.History.Whole(id) and id > 0 and ns.History.PriceSeriesOK(ser) then
             count = count + 1
         else
             db.prices.items[id] = nil

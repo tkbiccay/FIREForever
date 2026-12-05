@@ -42,8 +42,8 @@ Open in stage 1:
 7. [v] v0.28.1 independent audit (#108): all P1s fixed and approved in 0.29.0 (#109-#115). Deferred, kept open:
    - #108 item 14: price history per market (faction / neutral); needed before relist funding is enabled
      (`Depth.RELIST_FUNDING` stays false), after check 26.
-   - #109 P2: validate saved price series by decoding them, not only by their characters.
-   - #115 P2: prune live ids folded before liveIds existed (orphaned) and old late records.
+   - [v] #109 P2: saved price series validated by decoding them (0.29.1).
+   - [v] #115 P2: live ids folded before liveIds existed are pruned (0.29.1); old late records were already counted.
    - In game: checks 36 (deposit quotes), 37 (Favor) and 38 (AH busy guards, tab names) before relying on them.
 
 ## Stage 2: the opportunity model (after stage 1)

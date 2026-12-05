@@ -640,6 +640,18 @@ function Ledger.Compact(db, keep)
             L.ids[id], L.liveIds[id] = nil, nil
         end
     end
+    -- Live ids folded before liveIds existed: no event claims them any more and no expiry was kept, so they are
+    -- from older history than any live event still held: pruned.
+    local claimed = {}
+    for _, list in ipairs({ L.events, L.late or {} }) do
+        for _, e in ipairs(list) do claimed[e.id] = true end
+    end
+    for id in pairs(L.ids) do
+        if type(id) == "string" and not claimed[id] and L.liveIds[id] == nil and not id:match("|%-?%d+#%d+$")
+            and not id:match("|%-?%d+$") then
+            L.ids[id] = nil
+        end
+    end
     -- Late mails older than a mail lifetime are kept as a count (Report.late still includes them), not as records.
     if type(L.late) == "table" then
         local keepLate = {}

@@ -68,6 +68,23 @@ local function decode(s)
     return map
 end
 
+-- A saved price series decodes exactly: { last = whole day, p = "" or "o:v,o:v" } with distinct offsets below
+-- PRICE_DAYS and whole positive prices. Anything else is damaged.
+function History.PriceSeriesOK(s)
+    local function whole(n) return type(n) == "number" and n == n and n == math.floor(n) and n < 2 ^ 53 end
+    if type(s) ~= "table" or not whole(s.last) or type(s.p) ~= "string" then return false end
+    if s.p == "" then return true end
+    if not s.p:match("^%d+:%d+$") and not s.p:match("^%d+:%d+[%d:,]*%d$") then return false end
+    local seen, n = {}, 0
+    for item in (s.p .. ","):gmatch("([^,]*),") do
+        local o, v = item:match("^(%d+):(%d+)$")
+        o, v = tonumber(o), tonumber(v)
+        if not o or not v or o >= History.PRICE_DAYS or seen[o] or not whole(v) or v <= 0 then return false end
+        seen[o], n = true, n + 1
+    end
+    return n > 0
+end
+
 local function encode(s, map)
     local days = {}
     for day in pairs(map) do
