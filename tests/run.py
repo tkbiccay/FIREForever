@@ -2729,6 +2729,13 @@ def test_vendor_leads_that_cannot_reach_the_minimum_are_left_out_of_the_buy_rows
     assert ns.Flips.ReachesMinimum(lua.eval("{ kind = 'relist', profit = 1, listed = 1 }")) is True
 
 
+def read_for(lua, ns, d, body):
+    """A live read of deal d as Depth.apply records it: judged against the settings and sell value in force now."""
+    dp = lua.eval("{ at = time(), cost = 100, " + body + " }")
+    dp.net, dp.minProfit, dp.minKind = ns.Depth.NetSell(d), ns.Flips.MinProfit(), ns.Flips.MinFor(d.kind, d.itemID)
+    return dp
+
+
 def test_checked_deals_that_are_not_worth_buying_are_dropped_and_counted_in_the_window():
     lua, ns = ui_client()
     g = lua.globals()
@@ -2737,15 +2744,28 @@ def test_checked_deals_that_are_not_worth_buying_are_dropped_and_counted_in_the_
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     lua.execute("FIREForeverDB.settings.minFlipProfit = 100")
     d = ns.Flips.found["vendor:100"]
-    depth = lambda body: lua.eval("{ net = 250, at = time(), cost = 100, " + body + " }")
     for body, worth in [("qty = 0, profit = 0", False), ("qty = 5, profit = 99", False),
                         ("qty = 5, profit = 99, partial = true", True), ("qty = 5, profit = 99, ownUnknown = true", True),
-                        ("qty = 5, profit = 100", True)]:
-        d.depth = depth(body)
+                        ("qty = 0, profit = 0, partial = true", True), ("qty = 0, profit = 0, ownUnknown = true", True),
+                        ("qty = 0, profit = 0, unreadable = 2", True), ("qty = 5, profit = 100", True)]:
+        d.depth = read_for(lua, ns, d, body)
         assert ns.Depth.NotWorth(d) == (not worth), body
-    d.depth = lua.eval("{ qty = 0, profit = 0, net = 250, at = time() - 100000 }")        # stale: check again
+    d.depth = read_for(lua, ns, d, "qty = 0, profit = 0")
+    d.depth.at = lua.eval("time() - 100000")                                 # stale: check again
     assert ns.Depth.NotWorth(d) is False
-    d.depth = depth("qty = 5, profit = 99")
+    # review #122: a read judged under an older minimum or sell value says nothing under the new one
+    d.depth = read_for(lua, ns, d, "qty = 0, profit = 0")
+    assert ns.Depth.NotWorth(d) is True
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 50")
+    assert ns.Depth.NotWorth(d) is False
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 100 FIREForeverDB.settings.minVendorProfit = 7")
+    assert ns.Depth.NotWorth(d) is False
+    lua.execute("FIREForeverDB.settings.minVendorProfit = 100")
+    assert ns.Depth.NotWorth(d) is True
+    d.sellAt = 400
+    assert ns.Depth.NotWorth(d) is False
+    d.sellAt = 250
+    d.depth = read_for(lua, ns, d, "qty = 5, profit = 99")
     ns.Depth.SetStatus("SKIP Thing: the 5 listed under the vendor price make only +99c together", "skip")
     ns.UI.Show("Buy")
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
@@ -2757,6 +2777,44 @@ def test_checked_deals_that_are_not_worth_buying_are_dropped_and_counted_in_the_
     ns.Changed("buy")
     ns.UI.Show("Buy")
     assert not any(isinstance(w._text, str) and w._text.startswith("SKIP Thing:") for w in g.STUB.frames.values())
+
+
+def test_a_completed_buy_is_withdrawn_when_its_basis_changes():
+    # review #122: BUY advice must not outlive the listings, gold or funding settings it was computed from.
+    def fresh_buy():
+        lua, ns, g = verdict_client(BOOK)
+        ns.Depth.Await("vendor:100", 100)
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        assert ns.Depth.CurrentStatus().kind == "buy"
+        return lua, ns, g
+    changes = [("GetMoney = function() return 99999 end", "your gold changed"),
+               ("FIREForeverDB.settings.reserveGold = 5", "your settings changed"),
+               ("FIREForeverDB.settings.minFlipProfit = 2000", "your settings changed"),
+               ("FIREForeverDB.settings.minVendorProfit = 5", "your settings changed"),
+               ("FIREForeverDB.reserveUnreadable = true", "your settings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth = nil", "the listings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth.at = time() - 100000", "the listings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth = { at = time() }", "the listings changed")]
+    for code, why in changes:
+        lua, ns, g = fresh_buy()
+        lua.globals().FIREFOREVER_NS = ns
+        lua.execute(code)
+        st = ns.Depth.CurrentStatus()
+        assert st.kind == "info" and why in st.text and "withdrawn" in st.text and "BUY " not in st.text[:4], (code, st.text)
+        assert ns.Depth.CurrentStatus().text == st.text                       # stays withdrawn, no new BUY by itself
+    for event in ["COMMODITY_PURCHASE_SUCCEEDED", "AUCTION_HOUSE_CLOSED"]:
+        lua, ns, g = fresh_buy()
+        g.STUB.FireEvent(event)
+        st = ns.Depth.CurrentStatus()
+        assert st.kind == "info" and "withdrawn" in st.text and st.text.startswith("The BUY advice for Thing"), event
+    lua, ns, g = fresh_buy()                                                  # a new search on a deal withdraws it
+    lua.execute(AH_READY)
+    lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function(c, n) end } } }")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ns.Handoff.Buy(lua.eval("{ key = 'vendor:100', kind = 'vendor', itemID = 100, buy = 90, sellAt = 250 }"))
+    assert "withdrawn" not in ns.Depth.CurrentStatus().text and ns.Depth.CurrentStatus().kind == "info"
+    lua, ns, g = fresh_buy()                                                  # unchanged basis: the BUY stands
+    assert ns.Depth.CurrentStatus().kind == "buy"
 
 
 def test_money_short_never_overstates():
@@ -5468,7 +5526,8 @@ def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     ns.UI.Show("Buy")
     keys = [i.key for i in shown_items(g) if i.key]
     assert keys, "a vendor deal is listed"
-    ns.Flips.found[keys[0]].depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    deal = ns.Flips.found[keys[0]]
+    deal.depth = read_for(lua, ns, deal, "qty = 0, profit = 0")
     ns.Changed("buy")
     ns.UI.Show("Buy")
     assert keys[0] not in [i.key for i in shown_items(g) if i.key]                     # nothing at a profit now

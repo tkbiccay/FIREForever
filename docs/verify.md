@@ -558,6 +558,8 @@ answer: `BUY <item>: buy all N, cheapest first, none over X each and Y in total.
 vendor (only if you buy all N).` or `SKIP <item>: ...` (nothing left, under the deal minimum, or no free gold after
 the reserve). Buy only after a BUY line, all N, within both limits. A SKIP row disappears from the list; the footer
 counts what was left out ("N too small to be worth a click, N checked and not worth buying"). Searching another
-item, buying, or closing the AH before the answer replaces the line with "The check of <item> stopped (...)". There
+item, buying, or closing the AH before the answer replaces the line with "The check of <item> stopped (...)".
+After a BUY, buying, closing the AH, changing the reserve or minimum profit, or a change in your gold replaces it
+with "The BUY advice for <item> is withdrawn (...)": click the row again. There
 is no Vendor tab any more (it showed the same rows). Report a click with no answer although the listings finished
 loading and nothing else was searched, and any chat line from a Buy click.

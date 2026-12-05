@@ -7,6 +7,8 @@
 - Buy clicks no longer write to chat: the search status and the BUY or SKIP answer show on a line in the Buy
   window (BUY now says to buy all N for the quoted profit; a stopped check says so). Found in game: nearly every
   checked lead was SKIP, and the chat flood was tiring.
+- A BUY answer is withdrawn the moment its basis changes (a purchase, a new search, the AH closing, new or aged
+  listings, your gold, the reserve or the minimum profit settings); the line then says to check again.
 - Fewer dead leads: a vendor lead whose browse quantity times its best per-unit profit is under the whole-deal
   minimum is left out, and a lead whose fresh check says not worth buying is dropped from the list. The footer
   counts both.

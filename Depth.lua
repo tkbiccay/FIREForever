@@ -47,16 +47,55 @@ Depth.AWAIT_SECONDS = 120
 -- What the Buy window says about the last click (not chat): { text, kind = "info" | "buy" | "skip", at }.
 Depth.status = nil
 Depth.STATUS_SECONDS = 180
-function Depth.SetStatus(text, kind)
-    Depth.status = { text = text, kind = kind, at = time and time() or 0 }
+-- ctx (BUY only): what the advice rests on { key, name, depth, gold, reserve, minProfit, minKind }.
+function Depth.SetStatus(text, kind, ctx)
+    Depth.status = { text = text, kind = kind, at = time and time() or 0, ctx = ctx }
     ns.Changed("buy")
 end
--- The status while it is recent, or nil.
+
+-- Why a BUY's basis no longer holds, or nil: the deal's live listings were replaced, cleared or aged out, the gold
+-- you hold changed, or a funding setting changed. Advice to buy is never shown on an outdated basis.
+local function buyStale(c)
+    local d = ns.Flips.found[c.key]
+    if not d or d.depth ~= c.depth or not Depth.Fresh(d) then return "the listings changed" end
+    local gold = type(rawget(_G, "GetMoney")) == "function" and GetMoney() or 0
+    if gold ~= c.gold then return "your gold changed" end
+    if ns.Setting("reserveGold") ~= c.reserve or ns.Flips.MinProfit() ~= c.minProfit
+        or ns.Flips.MinFor(d.kind, d.itemID) ~= c.minKind or (ns.db and ns.db.reserveUnreadable) then
+        return "your settings changed"
+    end
+    return nil
+end
+
+local function withdrawn(s, why)
+    return { text = ("The BUY advice for %s is withdrawn (%s). Click the row again for a fresh check."):format(
+        s.ctx.name, why), kind = "info", at = s.at }
+end
+
+-- Withdraw a completed BUY now (a purchase, a new search, the AH closing...). The caller redraws.
+function Depth.Withdraw(reason)
+    local s = Depth.status
+    if s and s.kind == "buy" and s.ctx then
+        ns.Log("depth: BUY advice for %s withdrawn (%s)", s.ctx.key, reason)
+        Depth.status = withdrawn(s, reason)
+    end
+end
+
+-- The status while it is recent and, for a BUY, still resting on what it was computed from; or nil.
 function Depth.CurrentStatus()
     local s = Depth.status
     local age = s and time and time() - s.at
-    if s and age and age >= 0 and age <= Depth.STATUS_SECONDS then return s end
-    return nil
+    if not (s and age and age >= 0 and age <= Depth.STATUS_SECONDS) then return nil end
+    if s.kind == "buy" then
+        local why = not s.ctx and "its basis is unknown" or buyStale(s.ctx)
+        if why then
+            ns.Log("depth: BUY advice withdrawn (%s)", why)
+            Depth.status = s.ctx and withdrawn(s, why) or { text = "The BUY advice is withdrawn. Click the row again.",
+                kind = "info", at = s.at }
+            return Depth.status
+        end
+    end
+    return s
 end
 function Depth.Await(key, itemID)
     Depth.pending = { key = key, itemID = itemID, at = time and time() or 0 }
@@ -125,6 +164,7 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             depth.listings, depth.partial, depth.at = listings, not full, time and time() or 0
             depth.own, depth.ownUnknown, depth.net, depth.source = own, ownUnknown, net, source
             depth.unreadable = unreadable or 0
+            depth.minProfit, depth.minKind = ns.Flips.MinProfit(), minProfit -- what this read was judged against
             if depth.unreadable > 0 then depth.partial = true end
             d.depth, changed = depth, true
             -- What this check found, kept apart from depth (which any new search clears) for the next step:
@@ -160,7 +200,10 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             local maxUnit = ns.Deals.MaxBuy(d.depth.net, ns.Flips.MinFor(d.kind, d.itemID)) or 0
             local msg = Depth.Verdict(ns.Prices.Item(itemID) or ("item " .. itemID), d.depth, alloc[d.key],
                 ns.Flips.MinProfit(), maxUnit)
-            Depth.SetStatus(msg, msg:sub(1, 3) == "BUY" and "buy" or "skip")
+            local buy = msg:sub(1, 3) == "BUY"
+            Depth.SetStatus(msg, buy and "buy" or "skip", buy and { key = d.key, depth = d.depth,
+                name = ns.Prices.Item(itemID) or ("item " .. itemID), gold = gold, reserve = ns.Setting("reserveGold"),
+                minProfit = ns.Flips.MinProfit(), minKind = ns.Flips.MinFor(d.kind, d.itemID) } or nil)
             ns.Log("depth: verdict %s", msg)
         end
     end
@@ -329,6 +372,7 @@ end
 -- After any purchase the listings changed: drop all depth until they are read again.
 function Depth.Invalidate(reason)
     Depth.Cancel(reason)
+    Depth.Withdraw(reason)
     if ns.Crafts and ns.Crafts.ClearShopping then ns.Crafts.ClearShopping(reason) end
     lastApply = {} -- the listings changed: the next read is processed even if it looks the same
     Depth.snap = {}
@@ -374,8 +418,14 @@ end
 function Depth.NotWorth(d)
     local dp = d and d.depth
     if not dp or d.kind ~= "vendor" or not Depth.Fresh(d) then return false end
-    if dp.qty == 0 then return true end
-    return not dp.partial and not dp.ownUnknown and dp.profit < ns.Flips.MinProfit()
+    -- Only complete, readable reads with your own auctions known count, and only if judged against the minimum
+    -- and the sell value in force now (a read made under an older setting says nothing).
+    if dp.partial or dp.ownUnknown or (dp.unreadable or 0) > 0 then return false end
+    if dp.minProfit ~= ns.Flips.MinProfit() or dp.minKind ~= ns.Flips.MinFor(d.kind, d.itemID)
+        or dp.net ~= Depth.NetSell(d) then
+        return false
+    end
+    return dp.qty == 0 or dp.profit < ns.Flips.MinProfit()
 end
 
 function Depth.Fresh(d)
