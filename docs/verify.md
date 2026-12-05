@@ -375,9 +375,9 @@ Full restart (new file). After login (no AH needed):
 
 1. AH open, Sell tab of FIREForever: click a trade good with an `AH` row. Chat: `... is in the AH sell slot ...
    The price to post follows when its listings load.` Within a second or two:
-   `<item>: POST at X each (1c under the cheapest other seller), 24h (provisional). Nets Y each ...`
+   `<item>: POST at X each (1c under the cheapest other seller), 8h. Nets Y each ...`
 2. Compare X with the cheapest other seller in the AH list (your own excluded): X must be 1c under it.
-   Type X as the unit price, 24h duration, press Post. Report the quantity the AH proposed and the order of
+   Type X as the unit price, 8h duration, press Post. Report the quantity the AH proposed and the order of
    `post:` lines in `/fireforever debug log` (listing load on placement is unverified). Also report
    `/dump C_Container.GetContainerItemInfo(BAG, SLOT)` for the placed item while it is in the sell slot
    (`isLocked` should be true) and

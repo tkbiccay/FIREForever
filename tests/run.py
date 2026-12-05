@@ -4950,7 +4950,7 @@ def posted(lua, ns, g, ah):
 def test_post_price_follows_live_listings_after_handoff():
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
     msg = posted(lua, ns, g, ah)
-    assert "POST at 9s 99c each (1c under the cheapest other seller), for 24h (check the list first)" in msg, msg
+    assert "POST at 9s 99c each (1c under the cheapest other seller), for 8h (check the list first)" in msg, msg
     assert "minus the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
     assert printed(lua)[-1] == msg                                 # said once

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.29.5 - 2026-12-05
+
+- Posting advice is always for 8 hours (owner decision), not 24.
+
 ## 0.29.4 - 2026-12-05
 
 - Buy clicks no longer write to chat: the search status and the BUY or SKIP answer show on a line in the Buy

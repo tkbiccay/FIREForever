@@ -233,7 +233,7 @@ end
 --   "estimate" listings incomplete: unit is provisional (basis says from what); no vendor/loss verdict
 --   "vendor"   complete listings and a vendor pays at least the net
 --   "review"   complete listings, but the net is below your estimated cost or unit below the target
-Deals.POST_HOURS = 24 -- provisional: longest duration, fewest reposts (deposit per duration unverified)
+Deals.POST_HOURS = 8 -- owner decision 2026-12-05: always post for 8 hours (deposit per duration unverified)
 function Deals.PostPrice(cheapest, complete, fallback, vendor, cost, target)
     if cheapest ~= nil and not positive(cheapest) then return nil, "bad listing price" end
     local unit, basis
