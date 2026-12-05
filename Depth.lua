@@ -203,7 +203,8 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             local buy = msg:sub(1, 3) == "BUY"
             Depth.SetStatus(msg, buy and "buy" or "skip", buy and { key = d.key, depth = d.depth,
                 itemID = itemID, name = ns.Prices.Item(itemID) or ("item " .. itemID), gold = gold,
-                reserve = ns.Setting("reserveGold"), minProfit = ns.Flips.MinProfit(), minKind = ns.Flips.MinFor(d.kind, d.itemID) } or nil)
+                reserve = ns.Setting("reserveGold"), minProfit = ns.Flips.MinProfit(),
+                minKind = ns.Flips.MinFor(d.kind, d.itemID) } or nil)
             ns.Log("depth: verdict %s", msg)
         end
     end
