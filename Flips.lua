@@ -125,7 +125,25 @@ end
 -- item data. seenAt: when the listing was observed (default now).
 -- source: where the price came from when not a live AH search ("Auctionator, N day(s) old"), nil when live.
 -- noVendor: skip the vendor check (item not cached; asking would send a server request).
+-- Per item: a revision bumped by every fresh evaluation, and when the newest observation was made. A deferred
+-- relist job runs only if no evaluation came after it; an observation older than the newest is never applied.
+-- Live AH results beat cached (Auctionator) prices: a cached observation is refused at or before the newest live
+-- one, and for LIVE_WINS seconds after a live one even if newer (live evidence, deal or not, is still current).
+Flips.obsRev, Flips.obsAt, Flips.liveAt = {}, {}, {}
+Flips.LIVE_WINS = 1800
 function Flips.Evaluate(itemID, minPrice, listed, today, deals, seenAt, itemKey, source, noVendor)
+    local now = time and time() or 0
+    local at = seenAt or now
+    if not Flips.replaying then
+        if Flips.obsAt[itemID] and at < Flips.obsAt[itemID] then return "older than a newer observation" end
+        local live = Flips.liveAt[itemID]
+        if source ~= nil and live and (at <= live or now - live <= Flips.LIVE_WINS) then
+            return "live listings seen more recently"
+        end
+        if source == nil then Flips.liveAt[itemID] = at end
+        Flips.obsAt[itemID] = at
+        Flips.obsRev[itemID] = (Flips.obsRev[itemID] or 0) + 1
+    end
     local db, minProfit = ns.db, Flips.MinProfit()
     local vendor, venWhy
     if noVendor then
@@ -364,15 +382,19 @@ end
 Flips.SYNC_ROWS = 50
 Flips.RELIST_BUDGET_MS = 4
 Flips.RELIST_PER_FRAME = 40
-local rq, rqIndex, rqFrame = {}, {}, nil
+-- rq[rqHead..] are pending jobs; rqJob[itemID] is that item's job (replaced in place by a newer sighting).
+local rq, rqHead, rqTail, rqJob, rqFrame = {}, 1, 0, {}, nil
 
 local function relistOne(j)
+    if Flips.obsRev[j.itemID] ~= j.rev then return 0 end -- a newer observation was evaluated since: obsolete
     local deals = {}
     local saved = Flips.deferRelist
-    Flips.deferRelist = false
+    Flips.deferRelist, Flips.replaying = false, true
     -- vendor check again is cheap and keeps one code path; it sees the same price
-    Flips.Evaluate(j.itemID, j.minPrice, j.listed, j.today, deals, j.seenAt, j.itemKey, j.source)
-    Flips.deferRelist = saved
+    local ok, err = pcall(Flips.Evaluate, j.itemID, j.minPrice, j.listed, j.today, deals, j.seenAt, j.itemKey,
+        j.source)
+    Flips.deferRelist, Flips.replaying = saved, false
+    if not ok then error(err, 0) end
     for _, d in ipairs(deals) do
         if d.kind == "relist" and d.profit >= Flips.MinProfit() then Flips.Alert(d) end
     end
@@ -383,9 +405,10 @@ local function relistStep()
     local clock = rawget(_G, "debugprofilestop")
     local start = type(clock) == "function" and clock() or nil
     local n, found = 0, 0
-    while rq[1] do
-        local j = table.remove(rq, 1)
-        rqIndex[j.itemID] = nil
+    while rq[rqHead] do
+        local j = rq[rqHead]
+        rq[rqHead], rqHead = nil, rqHead + 1
+        if rqJob[j.itemID] == j then rqJob[j.itemID] = nil end
         local ok, got = pcall(relistOne, j)
         if ok then found = found + got else ns.Log("flips: relist check error: %s", tostring(got)) end
         n = n + 1
@@ -396,24 +419,29 @@ local function relistStep()
         end
     end
     if found > 0 and ns.Changed then ns.Changed("buy") end
-    if not rq[1] then rqFrame:SetScript("OnUpdate", nil) end
+    if not rq[rqHead] then
+        rq, rqHead, rqTail = {}, 1, 0
+        rqFrame:SetScript("OnUpdate", nil)
+    end
 end
 
 function Flips.QueueRelist(itemID, minPrice, listed, today, seenAt, itemKey, source)
-    local j = { itemID = itemID, minPrice = minPrice, listed = listed, today = today, seenAt = seenAt,
-        itemKey = itemKey, source = source }
-    local i = rqIndex[itemID]
-    if i and rq[i] and rq[i].itemID == itemID then
-        rq[i] = j
+    local new = { itemID = itemID, minPrice = minPrice, listed = listed, today = today, seenAt = seenAt,
+        itemKey = itemKey, source = source, rev = Flips.obsRev[itemID] }
+    local j = rqJob[itemID]
+    if j then
+        for k in pairs(j) do j[k] = nil end
+        for k, v in pairs(new) do j[k] = v end -- same place in the queue, newest sighting
     else
-        rq[#rq + 1] = j
-        rqIndex[itemID] = #rq
+        rqTail = rqTail + 1
+        rq[rqTail] = new
+        rqJob[itemID] = new
     end
     rqFrame = rqFrame or CreateFrame("Frame")
     rqFrame:SetScript("OnUpdate", relistStep)
 end
 
-function Flips.RelistQueued() return #rq end
+function Flips.RelistQueued() return rqTail - rqHead + 1 end
 
 function Flips.OnBrowseResults(event, added)
     Flips.lastRead = { event = event, ok = false, count = 0, at = time and time() or 0 }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AH reliability (audit #100, #101): a background relist check never overwrites a newer sighting of the same item,
+  and an older (cached) price never replaces a newer one; Buy, Sell and craft searches wait ("Not now") while a
+  scan is running, an item is in the Sell slot, or the AH is not ready, instead of interrupting it (check 38).
 - Plans stay current (audit #99, #107): Buy, Vendor and Professions redraw their funded plan when your gold, bags
   or keep list change and age it every 30 seconds; the next step counts only deals not yet checked, and away from
   the AH it never puts checking deals before selling what you hold.
