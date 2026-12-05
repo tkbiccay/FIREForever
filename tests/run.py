@@ -3360,11 +3360,12 @@ def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
     ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
     assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
     mp = ns.Flips.MinProfit()
+    mk = ns.Flips.MinFor("vendor")
     D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0, fundable = false, "
-                                     "minProfit = %d }" % mp)                  # nothing
+                                     "minProfit = %d, minKind = %d }" % (mp, mk))                  # nothing
     D.Invalidate("a Buy click searched")                                      # checking B clears every depth
     D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150, "
-                                     "fundable = true, minProfit = %d }" % mp)
+                                     "fundable = true, minProfit = %d, minKind = %d }" % (mp, mk))
     D.Invalidate("a Buy click searched")
     assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
     assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
@@ -3408,6 +3409,17 @@ def test_checked_leads_use_the_plans_gates_through_real_reads():
     assert ns.Depth.checked["vendor:100"].fundable
     ns.Depth.Invalidate("a Buy click searched")
     assert ns.Depth.Actionable(ns.Flips.found["vendor:100"], 10 ** 7)
+    lua, ns = flips_client(BROWSE)                                            # #112 P2: vendor minimum is part of
+    g = lua.globals()                                                         # the checked-deal signature
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    ns.db.settings.minFlipProfit = 10 ** 7
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    ns.Depth.Invalidate("a Buy click searched")
+    deal = ns.Flips.found["vendor:100"]
+    assert not ns.Depth.Actionable(deal, 10 ** 7)
+    ns.db.settings.minVendorProfit = ns.db.settings.minVendorProfit + 1          # setting changed: worth a recheck
+    assert ns.Depth.Actionable(deal, 10 ** 7)
 
 
 def test_ui_opens_every_view_without_errors():

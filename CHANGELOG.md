@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A checked deal is also reconsidered when the vendor-flip minimum changes (#112 follow-up).
+
 - Audit P2 follow-ups (display and advice): hidden-value checks fail closed everywhere; quest rewards with an
   unreadable quantity wait instead of assuming 1; a bank-only character snapshot is counted; other characters'
   stock and Favor offers get an AH value only when known to be tradable with one price; Favor offers rank by the

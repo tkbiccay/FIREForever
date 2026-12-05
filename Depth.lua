@@ -64,6 +64,7 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             -- minimum profit at the setting in force).
             Depth.checked[d.key] = { buy = d.buy, sellAt = d.sellAt, at = depth.at, qty = depth.qty,
                 minUnit = depth.lots and depth.lots[1] and depth.lots[1].unit or nil, minProfit = ns.Flips.MinProfit(),
+                minKind = ns.Flips.MinFor(d.kind),
                 fundable = depth.qty > 0 and not depth.partial and not depth.ownUnknown
                     and depth.profit >= ns.Flips.MinProfit() }
             local maxUnit = math.min(ns.Deals.MaxBuy(net, minProfit) or 0, Depth.MaxCap(d) or math.huge)
@@ -264,6 +265,7 @@ function Depth.Actionable(d, spendable)
     local c = Depth.checked[d.key]
     local now = time and time() or 0
     if c and c.buy == d.buy and c.sellAt == d.sellAt and c.minProfit == ns.Flips.MinProfit()
+        and c.minKind == ns.Flips.MinFor(d.kind)
         and now - c.at >= 0 and now - c.at <= Depth.CHECK_SECONDS then
         if not c.fundable then return false end
         if type(spendable) == "number" and c.minUnit and c.minUnit > spendable then return false end
