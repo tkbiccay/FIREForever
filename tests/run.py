@@ -276,14 +276,17 @@ def test_damaged_price_and_gold_series_are_dropped_and_counted_again():
     lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, prices = { count = 99, items = { '
                          '[1] = true, [2] = { p = "0:5" }, [3] = { last = 10, p = "0:5" }, x = { last = 1, p = "" }, '
                          '[4] = { last = 1/0, p = "" }, [-5] = { last = 1, p = "" }, [6.5] = { last = 1, p = "" }, '
-                         '[7] = { last = 1, p = "x" } } },'
+                         '[7] = { last = 1, p = "x" }, [8] = { last = 1, p = "0:5,0:6" }, '
+                         '[9] = { last = 1, p = "30:5" }, [10] = { last = 1, p = "0:0" }, [11] = { last = 1, p = "0:5," }, '
+                         '[12] = { last = 1, p = "--" }, [13] = { last = 2, p = "0:5,3:7" }, '
+                         '[14] = { last = -1/0, p = "0:5,1:6" }, [15] = { last = -1e20, p = "0:5,1:6" } } },'
                          ' gold = { a = { name = "alt" }, b = { d = { [6] = 5 }, v = { [6] = 7 } }, '
                          'c = { d = { [6] = 5 }, v = {} }, neg = { d = { [6] = 5 }, v = { [6] = -100000 } }, '
                          'slot = { d = { [1] = 5 }, v = { [1] = 7 } }, frac = { d = { [6] = 5.5 }, v = { [6] = 7 } }, '
                          'inf = { d = { [6] = 5 }, v = { [6] = 1/0 } } } }')
     lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
     items = dict(ns.db.prices["items"].items())
-    assert list(items) == [3] and ns.db.prices.count == 1
+    assert sorted(items) == [3, 13] and ns.db.prices.count == 2         # decoded: duplicates, range, 0, junk out
     assert sorted(ns.db.gold.keys()) == ["b"]
     ns.History.GoldSummary(ns.db, 10, 7)                                          # no error on what is left
 
@@ -1745,6 +1748,20 @@ def test_an_unrecorded_purchase_leaves_later_periods_incomplete():
     db.ledger.unresolved = lua.eval('{ a = { kind = "buyer", t = 1000 }, b = { kind = "seller", t = 1000 } }')
     assert L.Report(db, 5000).unrecorded == 1                                   # the purchase: later FIFO uncertain
     assert L.Report(db, None, 500).unrecorded == 0                              # nothing before it
+
+
+def test_live_ids_folded_before_liveids_existed_are_pruned():
+    lua, L, db, add = ledger_lua()
+    D = 86400
+    db.ledger.ids["craft|OLD"] = True                                           # folded by an older version
+    db.ledger.ids["deposit|5|60|n1"] = True
+    db.ledger.ids["seller|Ore|x|1|1|0#1"] = True                               # a mail id: its own rule
+    for i in range(3):
+        add(id="craft|K%d" % i, t=10 * D + i, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0
+    ids = set(db.ledger.ids.keys())
+    assert "craft|OLD" not in ids and "deposit|5|60|n1" not in ids
+    assert "craft|K2" in ids and "seller|Ore|x|1|1|0#1" in ids                  # held and young ids stay
 
 
 def test_net_after_cut_matches_the_invoices():
