@@ -2817,6 +2817,30 @@ def test_a_completed_buy_is_withdrawn_when_its_basis_changes():
     assert ns.Depth.CurrentStatus().kind == "buy"
 
 
+def test_a_completed_buy_is_withdrawn_when_another_item_is_searched():
+    # review #122: manual searches of another item (commodity or not) withdraw BUY advice and redraw the window.
+    for event, arg in [("COMMODITY_SEARCH_RESULTS_UPDATED", "4242"), ("ITEM_SEARCH_RESULTS_UPDATED", "{ itemID = 4242 }")]:
+        for api in (True, False):                                             # also with the item API missing
+            lua, ns, g = verdict_client(BOOK)
+            ns.Depth.Await("vendor:100", 100)
+            g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+            assert ns.Depth.CurrentStatus().kind == "buy"
+            lua.execute("C_AuctionHouse.GetNumItemSearchResults = " + ("function() return 0 end" if api else "nil")
+                        + " REDRAWS = 0")
+            lua.globals().FIREFOREVER_NS = ns
+            lua.execute("local orig = FIREFOREVER_NS.Changed FIREFOREVER_NS.Changed = function(...) REDRAWS = REDRAWS + 1 "
+                        "return orig(...) end")
+            g.STUB.FireEvent(event, lua.eval(arg))
+            assert ns.Depth.status.kind == "info" and "withdrawn (results for another item)" in ns.Depth.status.text, \
+                (event, api, ns.Depth.status.text)
+            assert lua.eval("REDRAWS") >= 1, (event, api)
+    lua, ns, g = verdict_client(BOOK)                                         # the BUY's own item keeps it
+    ns.Depth.Await("vendor:100", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Depth.CurrentStatus().kind == "buy"
+
+
 def test_money_short_never_overstates():
     lua, ns = new_client()
     S = ns.Money.Short

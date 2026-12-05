@@ -202,8 +202,8 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
                 ns.Flips.MinProfit(), maxUnit)
             local buy = msg:sub(1, 3) == "BUY"
             Depth.SetStatus(msg, buy and "buy" or "skip", buy and { key = d.key, depth = d.depth,
-                name = ns.Prices.Item(itemID) or ("item " .. itemID), gold = gold, reserve = ns.Setting("reserveGold"),
-                minProfit = ns.Flips.MinProfit(), minKind = ns.Flips.MinFor(d.kind, d.itemID) } or nil)
+                itemID = itemID, name = ns.Prices.Item(itemID) or ("item " .. itemID), gold = gold,
+                reserve = ns.Setting("reserveGold"), minProfit = ns.Flips.MinProfit(), minKind = ns.Flips.MinFor(d.kind, d.itemID) } or nil)
             ns.Log("depth: verdict %s", msg)
         end
     end
@@ -296,9 +296,15 @@ local function directSnapshot(d)
 end
 
 -- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
--- Results for another item mean a new search: the pending Buy verdict is obsolete.
+-- Results for another item mean a new search: a pending Buy check is cancelled and a completed BUY for the
+-- earlier item is withdrawn, and the window is redrawn. Called first in both result handlers, before any return.
 local function otherSearch(itemID)
     if Depth.pending and Depth.pending.itemID ~= itemID then Depth.Cancel("results for another item") end
+    local s = Depth.status
+    if s and s.kind == "buy" and s.ctx and s.ctx.itemID ~= itemID then
+        Depth.Withdraw("results for another item")
+        ns.Changed("buy")
+    end
 end
 
 function Depth.OnCommodityResults(_, itemID)
@@ -324,10 +330,10 @@ end
 function Depth.OnItemResults(_, itemKey)
     local ah = C_AuctionHouse
     local itemID = type(itemKey) == "table" and itemKey.itemID
+    if type(itemID) == "number" then otherSearch(itemID) end
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumItemSearchResults) ~= "function" then
         return
     end
-    otherSearch(itemID)
     if ns.Owned and ns.Owned.Has(itemID) then ns.Owned.OnNotCommodity(itemID) end
     if not hasDeal(itemID) then return end
     -- Gear variants (item level, suffix) are different items: only the deal's own variant counts.
