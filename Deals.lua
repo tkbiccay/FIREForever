@@ -330,7 +330,9 @@ end
 -- (only plans that got any; cost is gold spent), totals { qty, cost, profit, left }. qty counts units for direct
 -- plans and crafts for craft plans.
 function Deals.Allocate(plans, gold, reserve, relistCapPct, books, held)
-    local spendable = math.max(0, (gold or 0) - (reserve or 0))
+    -- A reserve that is not a finite, non-negative number funds nothing (never a bigger budget).
+    local okR = type(reserve) == "number" and reserve == reserve and reserve >= 0 and reserve < math.huge
+    local spendable = okR and math.max(0, (gold or 0) - reserve) or 0
     local left, out, tot = spendable, {}, { qty = 0, cost = 0, profit = 0 }
     local cap = math.floor(spendable * (relistCapPct or 25) / 100)
     local supply, have, taken = {}, {}, {}

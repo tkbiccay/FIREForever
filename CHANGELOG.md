@@ -5,6 +5,9 @@
 - AH reliability (audit #100, #101): a background relist check never overwrites a newer sighting of the same item,
   and an older (cached) price never replaces a newer one; Buy, Sell and craft searches wait ("Not now") while a
   scan is running, an item is in the Sell slot, or the AH is not ready, instead of interrupting it (check 38).
+- Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
+  again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
+  dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
 
 ## 0.28.1 - 2026-12-04
 
