@@ -431,8 +431,19 @@ function Ledger.Sanitize(L)
     -- ids: a damaged set is kept aside and rebuilt from the events kept below (dedup evidence of folded events is
     -- lost with it: history is marked incomplete by the damaged entry).
     if type(L.ids) ~= "table" then
-        if L.ids ~= nil then aside("ids", "ids", L.ids) end
+        if L.ids ~= nil then
+            aside("ids", "ids", L.ids)
+        elseif L.base ~= nil then -- history was folded: the dedup evidence for it is gone
+            aside("ids", "ids", "missing")
+        end
         L.ids = {}
+    else -- every entry must be a string id set to true; anything else is set aside
+        for k, v in pairs(L.ids) do
+            if type(k) ~= "string" or v ~= true then
+                aside("ids", k, v)
+                L.ids[k] = nil
+            end
+        end
     end
     local seen = {}
     for _, f in ipairs({ "events", "late" }) do
@@ -592,7 +603,7 @@ function Ledger.Compact(db, keep)
     -- are pruned; newer ids stay, so a folded event is never re-imported.
     local limit = cutT - 31 * 86400
     for id in pairs(L.ids) do
-        local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
+        local hour = type(id) == "string" and tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
         if hour and hour * 3600 < limit then L.ids[id] = nil end
     end
     Ledger.lastDropped = count -- the adapter logs it
