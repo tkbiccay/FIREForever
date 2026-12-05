@@ -267,6 +267,7 @@ end
 -- The other character holding the most junk (grey, quality 0: vendor-only, never kept) by vendor value, from the
 -- saved snapshots: { who, vendor } or nil. Items on the keep list and uncached items are left out.
 function Bags.AltJunk()
+    if ns.db and ns.db.keepUnreadable then return nil end -- the keep list must be reset first
     local okG, me = pcall(rawget(_G, "UnitGUID") or error, "player")
     local keep = ns.db and type(ns.db.keep) == "table" and ns.db.keep or {}
     local best
