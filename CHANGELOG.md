@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.29.2 - 2026-12-05
+
+- Buy clicks keep working on Auctionator's Shopping tab (found in game: the AH reports no tab there, so every Buy
+  click after the first search said "Not now"). Safe only while that tab is shown and no sell frame is.
+- `/fireforever favor` with 0 Favor says there is no Favor to spend, not "items load".
+
 ## 0.29.1 - 2026-12-05
 
 - Deferred audit items: saved price history is checked by decoding it (duplicate days, out-of-range days, zero or

@@ -2225,6 +2225,27 @@ def test_sell_slot_needs_positive_evidence_of_a_safe_state():
     assert ns.Handoff.held is None                                               # AH closed: released
 
 
+def test_auctionators_shopping_tab_is_safe_only_when_seen():
+    row = "{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }"
+    frame = lambda v: "{ IsShown = function() %s end }" % v
+    cases = [("AuctionatorShoppingFrame = %s" % frame("return true"), True),           # seen in game (check 38)
+             ("AuctionatorShoppingFrame = nil", False),
+             ("AuctionatorShoppingFrame = %s" % frame("return false"), False),
+             ("AuctionatorShoppingFrame = %s" % frame("error('x')"), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = %s" % (frame("return true"),
+                                                                              frame("return true")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return true")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.CommoditiesSellFrame = %s" % (
+                 frame("return true"), frame("error('x')")), False)]
+    for setup, safe in cases:
+        lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
+        g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+        lua.execute("AuctionHouseFrame.displayMode = nil " + setup)
+        msg = ns.Handoff.Buy(lua.eval(row))
+        assert ("Searching" in msg) == safe and (g.SEARCHED is not None) == safe, (setup, msg)
+
+
 def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
     lua, ns, g = handoff_client("""
         Auctionator.API.v1.MultiSearchExact = function(caller, names) SEARCHED = names[1] end""")
@@ -5126,7 +5147,10 @@ def test_favor_balance_command_and_next_step():
     assert ns.Favor.Balance() == 90
     lua.execute("issecretvalue = function(v) return v == 90 end")
     assert ns.Favor.Balance() is None                                       # hidden: unknown, never compared
-    lua.execute("issecretvalue = nil")
+    lua.execute("issecretvalue = nil BAL = 0")
+    g.SlashCmdList["FIREFOREVER"]("favor")                                   # seen in game: says why, not "items load"
+    assert any("No Favor to spend" in l for l in printed(lua)) and not any("items load" in l for l in printed(lua))
+    lua.execute("STUB.printed = {}")
     ns.favorData.vendors[1] = "Gor'mak"
     lua.execute("BAL = 95")
     lua.eval("function(F) F.Offers = function() return { { npc = 1, side = 'H', itemID = 102, favor = 30 }, "

@@ -545,3 +545,7 @@ item placement that happens while the message says "Not now".
 Also, on the Browse/Buy tab: `/dump AuctionHouseFrame.displayMode, AuctionHouseFrameDisplayMode` and report the
 output. Searches are allowed only on tabs named Buy, ItemBuy, CommoditiesBuy or Auctions: if Forever names them
 differently, every Buy click says "Not now" until `Handoff.SAFE_TABS` is updated.
+Confirmed 2026-12-05 `[in-game]`: Browse shows displayMode = `AuctionHouseFrameDisplayMode.Buy`; on Auctionator's
+Shopping tab displayMode is nil and `AuctionatorShoppingFrame:IsShown()` is true. From 0.29.2 that Shopping tab
+counts as safe (when neither Auctionator's Selling tab nor a Blizzard sell frame is shown): Buy clicks after the
+first search should keep searching. Report any "Not now" on the Shopping tab.
