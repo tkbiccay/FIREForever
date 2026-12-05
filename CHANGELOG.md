@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.29.6 - 2026-12-05
+
+- Sell tab: items you can sell now (AH or vendor) are listed first, then Wait, then Check; before, a large Wait item could sit above real sales.
+
 ## 0.29.5 - 2026-12-05
 
 - Posting advice is always for 8 hours (owner decision), not 24.
