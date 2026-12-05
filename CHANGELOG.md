@@ -5,6 +5,9 @@
 - AH mail (audit #98, #106): a multi-item invoice with no total is never booked at the per-item price; a settled
   invoice that cannot be recorded is remembered until that same mail is recorded (or you run `/fireforever ledger
   ack`), and reports for its period, and for a purchase every later period, say some data is missing.
+- Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
+  again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
+  dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
 
 ## 0.28.1 - 2026-12-04
 
