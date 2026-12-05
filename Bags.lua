@@ -163,7 +163,11 @@ function Bags.SellRows()
             Bags.AddSellRow(rows, unpriced, e, guard, guardWhy, staleDays, today)
         end
     end
+    -- Sellable rows (AH, vendor) first, then Wait, then Check; biggest total first within each group.
+    local RANK = { ah = 1, vendor = 1, hold = 2, review = 3 }
     table.sort(rows, function(a, b)
+        local ra, rb = RANK[a.where] or 3, RANK[b.where] or 3
+        if ra ~= rb then return ra < rb end
         if a.total ~= b.total then return a.total > b.total end
         return a.itemID < b.itemID
     end)

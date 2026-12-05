@@ -660,6 +660,17 @@ def test_bags_sell_rows_merge_stacks_and_explain_unpriced():
     assert unpriced.count == 1 and unpriced.reasons["bound, no vendor price"] == 1
 
 
+def test_bags_sell_rows_sellable_before_wait_even_when_wait_is_bigger():
+    lua, ns = ui_client()
+    ns.Deals.SellAdvice = lua.eval("""function(count, ah, age, vendor)
+        if ah then return { where = "hold", unit = 5000, total = 15000, stale = false, now = 100 } end
+        if not vendor then return nil, "no price" end
+        return { where = "vendor", unit = vendor, total = vendor * count, stale = false }
+    end""")
+    rows, _, _ = ns.Bags.SellRows()
+    assert [(r.itemID, r.where) for r in list(rows.values())] == [(2, "vendor"), (100, "hold")]
+
+
 def test_bags_rescan_only_after_bag_update():
     lua, ns = ui_client()
     ns.Bags.Get()
