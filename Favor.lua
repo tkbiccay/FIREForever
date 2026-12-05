@@ -10,7 +10,6 @@ local _, ns = ...
 local Favor = {}
 ns.Favor = Favor
 
-local BOP = 1 -- bindType: binds when picked up (cannot be sold on the AH)
 
 -- Parsed offers: { { npc, side, itemID, favor } }.
 local parsed
@@ -28,24 +27,29 @@ end
 -- Pure. offers as Favor.Offers(); value(itemID) -> { sure = copper or nil, est = copper or nil } or nil (unknown);
 -- balance: Favor you hold (nil: unknown, every offer counts). Returns { sure = best offers by vendor gold per Favor,
 -- est = best by AH estimate per Favor (only where it beats the item's sure value) }, each sorted best first, with
--- rows { npc, itemID, favor, gold, perFavor, units (how many the balance buys, nil if unknown) }.
-function Favor.Rank(offers, side, balance, value)
+-- rows { npc, itemID, favor, gold, perFavor, units (how many the balance buys, nil if unknown), total (units x
+-- gold) }. With a known balance, rows rank by the total gold the balance buys of that one offer (6 Favor for
+-- 12g beats 5 Favor for 9g per Favor, but with 10 Favor the 5-Favor offer yields 18g); otherwise by gold per
+-- Favor. opts.sureOnly skips the AH estimates (the next step needs only vendor values).
+function Favor.Rank(offers, side, balance, value, opts)
     local sure, est = {}, {}
+    local sureOnly = opts and opts.sureOnly
     for _, o in ipairs(offers or {}) do
         if o.side == side and o.favor > 0 and (balance == nil or balance >= o.favor) then
-            local v = value(o.itemID)
+            local v = value(o.itemID, sureOnly)
             local units = balance and math.floor(balance / o.favor) or nil
             if v and (v.sure or 0) > 0 then
                 sure[#sure + 1] = { npc = o.npc, itemID = o.itemID, favor = o.favor, gold = v.sure,
-                    perFavor = v.sure / o.favor, units = units }
+                    perFavor = v.sure / o.favor, units = units, total = units and units * v.sure }
             end
-            if v and (v.est or 0) > (v.sure or 0) then
+            if not sureOnly and v and (v.est or 0) > (v.sure or 0) then
                 est[#est + 1] = { npc = o.npc, itemID = o.itemID, favor = o.favor, gold = v.est,
-                    perFavor = v.est / o.favor, units = units }
+                    perFavor = v.est / o.favor, units = units, total = units and units * v.est }
             end
         end
     end
     local by = function(a, b)
+        if a.total and b.total and a.total ~= b.total then return a.total > b.total end
         if a.perFavor ~= b.perFavor then return a.perFavor > b.perFavor end
         return a.itemID < b.itemID
     end
@@ -90,9 +94,8 @@ function Favor.Balance()
     if type(ci) ~= "table" or type(ci.GetCurrencyInfo) ~= "function" or type(d) ~= "table" then return nil end
     local ok, info = pcall(ci.GetCurrencyInfo, d.currency)
     local q = ok and type(info) == "table" and info.quantity or nil
-    local secret = rawget(_G, "issecretvalue")
-    if type(secret) == "function" and select(2, pcall(secret, q)) == true then return nil end
-    return type(q) == "number" and q >= 0 and q or nil
+    if ns.Hidden(q) then return nil end
+    return type(q) == "number" and q >= 0 and q == math.floor(q) and q or nil
 end
 
 local function side()
@@ -100,16 +103,25 @@ local function side()
     return f == "Horde" and "H" or f == "Alliance" and "A" or nil
 end
 
--- What one offer's item is worth, from the client and Auctionator; nil while the item is not cached.
-local function value(itemID)
+-- What one offer's item is worth, from the client and Auctionator; nil while the item is not cached. Item data
+-- is asked for at most LOAD_PER_CALL uncached items per ranking (the rest load on later calls).
+Favor.LOAD_PER_CALL = 20
+local loads = 0
+local function value(itemID, sureOnly)
     local info = ns.Prices.Class(itemID)
     if not info.cached then
         local load = C_Item and C_Item.RequestLoadItemDataByID
-        if load then pcall(load, itemID) end
+        if load and loads < Favor.LOAD_PER_CALL then
+            loads = loads + 1
+            pcall(load, itemID)
+        end
         return nil
     end
     local v = { sure = ns.Prices.Vendor(itemID) }
-    local ah = info.bindType ~= BOP and ns.Prices.Auction(itemID) or nil
+    if sureOnly then return v end
+    -- AH only for items known never to bind or to bind on equip, with one price (not gear variants).
+    local tradable = (info.bindType == 0 or info.bindType == 2) and ns.Prices.HasVariants(itemID) == false
+    local ah = tradable and ns.Prices.Auction(itemID) or nil
     local age = ah and ns.Prices.AuctionAge(itemID)
     if ah and age and age <= (ns.Setting("staleDays") or 2)
         and ns.Deals.Liquid(ns.AtrDB.Liquidity(itemID, ns.Flips.Today() - 1)) then
@@ -123,19 +135,32 @@ local function vendorName(npc)
     return v and v[npc] or ("vendor " .. tostring(npc))
 end
 
--- The best sure offer you can afford now, for the next step: { units, gold, favor, name, vendor } or nil.
+-- The best offer a vendor pays for, by total gold your balance buys, for the next step:
+-- { units, gold, favor, name, vendor } or nil. Recomputed at most every BEST_SECONDS for the same balance and
+-- side (the Overview redraws often; prices barely move).
+Favor.BEST_SECONDS = 60
+local bestCache
 function Favor.Best()
     local s, balance = side(), Favor.Balance()
     if not s or not balance or balance <= 0 then return nil end
-    local o = Favor.Rank(Favor.Offers(), s, balance, value).sure[1]
+    local now = time and time() or 0
+    if bestCache and bestCache.side == s and bestCache.balance == balance and now - bestCache.at < Favor.BEST_SECONDS
+    then
+        return bestCache.best
+    end
+    loads = 0
+    local o = Favor.Rank(Favor.Offers(), s, balance, value, { sureOnly = true }).sure[1]
+    bestCache = { side = s, balance = balance, at = now, best = nil }
     if not o then return nil end
-    return { units = o.units, gold = o.gold, favor = o.favor, vendor = vendorName(o.npc),
+    bestCache.best = { units = o.units, gold = o.gold, favor = o.favor, vendor = vendorName(o.npc),
         name = ns.Prices.Item(o.itemID) or ("item " .. o.itemID) }
+    return bestCache.best
 end
 
 ns.AddCommand("favor", "- what to buy with Merchant's Favor for the most gold", function()
     local s, balance = side(), Favor.Balance()
     if not s then return ns.Print("Favor: your faction is not known yet.") end
+    loads = 0
     local r = Favor.Rank(Favor.Offers(), s, balance, value)
     local M = ns.Money.Format
     ns.Print(("Merchant's Favor: you hold %s. Offers are players' recordings (ForeverDB.net)."):format(
@@ -145,12 +170,17 @@ ns.AddCommand("favor", "- what to buy with Merchant's Favor for the most gold", 
     end
     for i = 1, math.min(3, #r.sure) do
         local o = r.sure[i]
-        ns.Print(("  %s at %s: %d Favor, a vendor pays %s (sure, %s per 10 Favor)%s"):format(
+        ns.Print(("  %s at %s: %d Favor, a vendor pays %s (%s per 10 Favor)%s"):format(
             ns.Prices.Item(o.itemID) or ("item " .. o.itemID), vendorName(o.npc), o.favor, M(o.gold),
             M(math.floor(o.perFavor * 10)), o.units and (", you can buy " .. o.units) or ""))
     end
     local e = r.est[1]
-    if e and (not r.sure[1] or e.perFavor > r.sure[1].perFavor) then
+    -- The AH alternative is named only if it beats the best vendor offer by the same measure the list uses: the
+    -- total gold the balance buys when the balance is known, gold per Favor otherwise.
+    local s1 = r.sure[1]
+    local better = e and (not s1 or (e.total and s1.total and e.total > s1.total)
+        or (not (e.total and s1.total) and e.perFavor > s1.perFavor))
+    if better then
         ns.Print(("  Or %s at %s: %d Favor, may fetch %s on the AH after the cut (est.)"):format(
             ns.Prices.Item(e.itemID) or ("item " .. e.itemID), vendorName(e.npc), e.favor, M(e.gold)))
     end

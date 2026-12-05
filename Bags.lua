@@ -245,13 +245,17 @@ function Bags.Account()
     for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
         if not (okG and key == me) and type(s) == "table" then
             local r = { who = s.who or "?", at = s.at, bankAt = s.bankAt, units = 0, vendor = 0, ah = 0 }
-            for _, part in ipairs({ s.bags, s.bank }) do
+            for _, part in ipairs({ s.bags or {}, s.bank or {} }) do
                 for id, n in pairs(type(part) == "table" and part or {}) do
                     if type(id) == "number" and type(n) == "number" and n > 0 then
                         r.units = r.units + n
                         r.vendor = r.vendor + (ns.Prices.Vendor(id) or 0) * n
+                        -- AH value only for items that never bind and have one price (snapshots hold counts,
+                        -- not binding): anything else counts at the vendor only.
+                        local c = ns.Prices.Class(id)
                         local ah, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
-                        if ah and age and age <= (ns.Setting("staleDays") or 2) then
+                        if ah and age and age <= (ns.Setting("staleDays") or 2) and c.cached and c.bindType == 0
+                            and ns.Prices.HasVariants(id) == false then
                             r.ah = r.ah + ns.Deals.Net(ah) * n
                         end
                     end
@@ -274,7 +278,7 @@ function Bags.AltJunk()
     for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
         if not (okG and key == me) and type(s) == "table" then
             local v = 0
-            for _, part in ipairs({ s.bags, s.bank }) do
+            for _, part in ipairs({ s.bags or {}, s.bank or {} }) do
                 for id, n in pairs(type(part) == "table" and part or {}) do
                     if type(id) == "number" and type(n) == "number" and n > 0 and not keep[id]
                         and ns.Prices.Class(id).quality == 0 then
@@ -296,7 +300,7 @@ function Bags.Held(itemID)
     for key, s in pairs(ns.db and type(ns.db.stock) == "table" and ns.db.stock or {}) do
         if type(s) == "table" then
             local n = 0
-            for _, part in ipairs({ s.bags, s.bank }) do
+            for _, part in ipairs({ s.bags or {}, s.bank or {} }) do
                 local c = type(part) == "table" and part[itemID]
                 if type(c) == "number" and c > 0 and c == math.floor(c) then n = n + c end
             end

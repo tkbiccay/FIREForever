@@ -80,6 +80,15 @@ function ns.LoadKeep(db)
     if db.keepUnreadable then ns.Print("Keep list unreadable: sell advice paused. /fireforever keep reset") end
 end
 
+-- A value the client may hide in combat: true when it is secret, or when the check itself fails (unknown is
+-- never treated as safe). false only when the check ran and said no, or the client has no such check.
+function ns.Hidden(v)
+    local secret = rawget(_G, "issecretvalue")
+    if type(secret) ~= "function" then return false end
+    local ok, r = pcall(secret, v)
+    return not ok or r == true
+end
+
 function ns.Setting(key)
     local s = ns.db and ns.db.settings
     if s and s[key] ~= nil then return s[key] end
