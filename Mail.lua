@@ -65,53 +65,44 @@ function Mail.Quantity(inv, attach)
     return found[1][2], table.concat(names, "+")
 end
 
--- Unresolved settled invoices (pure, after a whole inbox read). markers: { [key] = { ident, hour, kind, item, why,
--- t, peers } }; oks / fails: { ident, hour (arrival hour or nil), ... } of this read. A failure keeps or creates
--- one marker per mail (matched to a marker of the same identity within an hour; occurrence numbered). A marker is
--- cleared only when more mails of its identity read cleanly than when it was made (peers): a readable identical
--- mail never clears another's marker, and a mail collected before it was readable stays missing. Markers are
--- dated at the trade (arrival, minus the sale delay for sales); unknown arrival: t nil (every period).
-local function near(a, b) return a and b and math.abs(a - b) <= 1 or (a == nil and b == nil) end
+-- Unresolved settled invoices (pure, after a whole inbox read). markers: { [key] = { ident, hour, expires, kind,
+-- item, why, t } }; oks / fails: { ident, hour, expires } of this read (expires: when that mail expires, to the
+-- second, or nil when its age is not precise). A marker is cleared only on positive evidence that its own mail
+-- was recorded: a clean read of the same identity expiring at the same moment (MATCH_SECONDS). A marker whose
+-- mail had no precise age, or whose mail was collected unreadable, stays until the player acknowledges it
+-- (/fireforever ledger ack). Markers are dated at the trade (arrival, minus the sale delay for sales); unknown
+-- arrival: t nil (every period).
+Mail.MATCH_SECONDS = 10
+local function sameMail(a, b) return a and b and math.abs(a - b) <= Mail.MATCH_SECONDS end
 function Mail.Reconcile(markers, oks, fails)
     local claimed = {}
-    local function matching(list, ident, hour)
-        local n = 0
-        for _, x in ipairs(list) do if x.ident == ident and near(x.hour, hour) then n = n + 1 end end
-        return n
-    end
     for _, f in ipairs(fails) do
         local hit
-        for key, m in pairs(markers) do
-            if not claimed[key] and m.ident == f.ident and near(m.hour, f.hour) then hit = key break end
+        for key, m in pairs(markers) do -- the same mail failing again
+            if not claimed[key] and type(m) == "table" and m.ident == f.ident and sameMail(m.expires, f.expires) then
+                hit = key
+                break
+            end
         end
         if not hit then
             local k = 1
             repeat
-                hit = f.ident .. "|" .. tostring(f.hour or "?") .. "#" .. k
+                hit = f.ident .. "|" .. tostring(f.expires or f.hour or "?") .. "#" .. k
                 k = k + 1
             until not markers[hit] and not claimed[hit]
-            markers[hit] = { ident = f.ident, hour = f.hour, kind = f.kind, item = f.item,
-                t = f.hour and (f.hour * 3600 - (f.kind == "seller" and Mail.SALE_DELAY or 0)) or nil,
-                peers = matching(oks, f.ident, f.hour) }
+            markers[hit] = { ident = f.ident, hour = f.hour, expires = f.expires, kind = f.kind, item = f.item,
+                t = f.hour and (f.hour * 3600 - (f.kind == "seller" and Mail.SALE_DELAY or 0)) or nil }
         end
         markers[hit].why = f.why
         claimed[hit] = true
     end
-    local used = {}
     for key, m in pairs(markers) do
-        if not claimed[key] and type(m) == "table" then
-            local n = 0
-            for i, x in ipairs(oks) do
-                if not used[i] and x.ident == m.ident and (m.hour == nil or near(x.hour, m.hour)) then n = n + 1 end
-            end
-            if n > (tonumber(m.peers) or 0) then -- a mail of this identity became readable
-                for i, x in ipairs(oks) do
-                    if not used[i] and x.ident == m.ident and (m.hour == nil or near(x.hour, m.hour)) then
-                        used[i] = true
-                        break
-                    end
+        if not claimed[key] and type(m) == "table" and m.expires then
+            for _, x in ipairs(oks) do
+                if x.ident == m.ident and sameMail(x.expires, m.expires) then -- its own mail, now recorded
+                    markers[key] = nil
+                    break
                 end
-                markers[key] = nil
             end
         end
     end
@@ -256,6 +247,8 @@ function Mail.Scan()
             local ident = settled and table.concat({ who, tostring(iType), tostring(item), tostring(player) }, "|")
                 or nil
             local mhour = okH and ageOK and daysLeft ~= math.floor(daysLeft) and arrivalHour(daysLeft, now) or nil
+            -- when this mail expires: the same for one mail across reads, different for another (to the second)
+            local mexp = mhour and math.floor(now + daysLeft * 86400 + 0.5) or nil
             if okH and ageOK and daysLeft ~= math.floor(daysLeft) then
                 local hour = arrivalHour(daysLeft, now)
                 ev, reason = Mail.EventFrom({ type = iType, item = item, player = player, bid = bid,
@@ -297,8 +290,8 @@ function Mail.Scan()
                 if res == nil then complete = false end
                 if ident then
                     local list = res ~= nil and oks or fails
-                    list[#list + 1] = { ident = ident, hour = mhour, kind = iType, item = tostring(item),
-                        why = tostring(bad) }
+                    list[#list + 1] = { ident = ident, hour = mhour, expires = mexp, kind = iType,
+                        item = tostring(item), why = tostring(bad) }
                 end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events
                 if res then added = added + 1 elseif res == false then known = known + 1 else
@@ -311,13 +304,13 @@ function Mail.Scan()
             elseif reason == "already recorded" then
                 known = known + 1
                 if id then used[id], visitSeen[id] = true, true end
-                if ident then oks[#oks + 1] = { ident = ident, hour = mhour } end
+                if ident then oks[#oks + 1] = { ident = ident, hour = mhour, expires = mexp } end
             else
                 skipped = skipped + 1
                 why[reason] = (why[reason] or 0) + 1
                 if ident and reason ~= "not a settled invoice" then
-                    fails[#fails + 1] = { ident = ident, hour = mhour, kind = iType, item = tostring(item),
-                        why = tostring(reason) }
+                    fails[#fails + 1] = { ident = ident, hour = mhour, expires = mexp, kind = iType,
+                        item = tostring(item), why = tostring(reason) }
                 end
             end
         end
@@ -436,3 +429,22 @@ ns.RegisterEvent("PLAYER_LOGOUT", function()
     end
     burst = nil
 end) -- a pending burst still waits its quiet time
+
+-- Unread AH mails that could not be recorded stay in reports as missing until their own mail is read, or until
+-- the player says they are done with them.
+ns.AddCommand("ledger", "ack  - stop reporting AH mails that could not be read (they stay missing from totals)",
+    function(args)
+        local L = ns.db and ns.db.ledger
+        local n = 0
+        for _ in pairs(L and type(L.unresolved) == "table" and L.unresolved or {}) do n = n + 1 end
+        if (type(args) == "table" and args[1] or args) ~= "ack" then
+            return ns.Print(("%d AH mails could not be read. /fireforever ledger ack stops reporting them as "
+                .. "missing (their sales or purchases stay out of the totals)."):format(n))
+        end
+        if L then
+            L.acknowledged = (tonumber(L.acknowledged) or 0) + n
+            L.unresolved = {}
+        end
+        ns.Log("ledger: %d unresolved AH mails acknowledged", n)
+        ns.Print(("%d unread AH mails acknowledged."):format(n))
+    end)

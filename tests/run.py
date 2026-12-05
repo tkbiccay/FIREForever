@@ -1375,8 +1375,10 @@ def test_mail_unreadable_settled_invoices_stay_known_until_recorded():
     assert len(marks) == 1 and marks[0].t is None                               # unknown date: every period
     assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 1
     lua.execute("MAIL[6].days = 24.3")
-    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # the same mail read later: cleared
-    assert len(list(ns.db.ledger.unresolved.values())) == 0
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # recorded now, but no proof that the
+    assert len(list(ns.db.ledger.unresolved.values())) == 1                     # undated marker was this mail: kept
+    ns.HandleSlash("ledger ack")
+    assert len(list(ns.db.ledger.unresolved.values())) == 0 and ns.db.ledger.acknowledged == 1
 
 
 def test_unresolved_invoice_markers_never_clear_on_a_guess():
@@ -1384,26 +1386,25 @@ def test_unresolved_invoice_markers_never_clear_on_a_guess():
     R = lambda markers, oks, fails: ns.Mail.Reconcile(markers, lua.table_from([lua.table_from(o) for o in oks]),
                                                       lua.table_from([lua.table_from(f) for f in fails]))
     I = "me|seller|Silk|Y"
-    for order in ("ok-first", "fail-first"):                                    # identical valid + unreadable
-        m = lua.table()
-        ok, bad = dict(ident=I, hour=100), dict(ident=I, hour=100, kind="seller", item="Silk", why="q")
-        R(m, [ok], [bad])                                                       # reconciled after the whole read:
-        # the order of the two mails in the inbox cannot matter
-        assert len(list(m.values())) == 1
-        R(m, [ok], [])                                                          # the unreadable one was collected
-        assert len(list(m.values())) == 1, order                                # the readable twin never clears it
-        R(m, [ok, ok], [])                                                      # both readable: cleared
-        assert len(list(m.values())) == 0
+    fail = lambda e, h=100: dict(ident=I, hour=h, expires=e, kind="seller", item="Silk", why="q")
+    ok = lambda e, h=100: dict(ident=I, hour=h, expires=e)
     m = lua.table()
-    R(m, [], [dict(ident=I, hour=100, kind="seller", item="Silk", why="q")])
-    R(m, [dict(ident=I, hour=100 + 72)], [])                                    # an identical sale days later
+    R(m, [ok(5000)], [fail(5100)])                                             # readable twin A, unreadable B
+    R(m, [ok(5000)], [])                                                       # B collected unreadable
+    R(m, [ok(5000), ok(5200)], [])                                             # a new identical sale C, same hour
+    assert len(list(m.values())) == 1                                          # B is still missing
+    R(m, [ok(5103)], [])                                                       # B's own mail read cleanly
+    assert len(list(m.values())) == 0
+    m = lua.table()
+    R(m, [], [dict(ident=I, hour=None, expires=None, kind="seller", item="Silk", why="age")])   # no precise age
+    R(m, [ok(9000, 900)], [])                                                  # weeks later, the same identity
+    assert len(list(m.values())) == 1 and list(m.values())[0].t is None
+    m = lua.table()
+    R(m, [], [fail(5100)])
+    R(m, [], [fail(5104, 101)])                                                # same mail, hour drifted: one marker
     assert len(list(m.values())) == 1
-    R(m, [], [dict(ident=I, hour=101, kind="seller", item="Silk", why="q")])   # same mail, hour drifted: one marker
-    assert len(list(m.values())) == 1
-    R(m, [], [dict(ident=I, hour=100, kind="seller", item="Silk", why="q"),
-              dict(ident=I, hour=100, kind="seller", item="Silk", why="q")])   # two identical unreadable mails
+    R(m, [], [fail(5104), fail(7000)])                                         # a second unreadable mail
     assert len(list(m.values())) == 2
-
 
 def test_an_unrecorded_purchase_leaves_later_periods_incomplete():
     lua, L, db, add = ledger_lua()

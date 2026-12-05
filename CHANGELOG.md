@@ -3,7 +3,8 @@
 ## Unreleased
 
 - AH mail (audit #98, #106): a multi-item invoice with no total is never booked at the per-item price; a settled
-  invoice that cannot be recorded is remembered until it is, and reports for its period say some data is missing.
+  invoice that cannot be recorded is remembered until that same mail is recorded (or you run `/fireforever ledger
+  ack`), and reports for its period, and for a purchase every later period, say some data is missing.
 
 ## 0.28.1 - 2026-12-04
 
