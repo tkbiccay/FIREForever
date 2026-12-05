@@ -2318,7 +2318,7 @@ def test_buy_click_searches_auctionator_only_with_the_ah_open():
     assert "Open the auction house first" in ns.Handoff.Buy(row)
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     msg = ns.Handoff.Buy(row)
-    assert g.SEARCHED == "FIREForever:Thing" and "Buy only listings at or under 1s each" in msg
+    assert g.SEARCHED == "FIREForever:Thing" and "Buy nothing until FIREForever says BUY or SKIP" in msg
     lua.execute("InCombatLockdown = function() return true end SEARCHED = nil")
     assert ns.Handoff.Buy(row) == "Not in combat." and g.SEARCHED is None
 
@@ -2608,6 +2608,96 @@ def test_live_depth_is_read_when_listings_load_and_feeds_the_plan():
     lua.execute("time = function() return 1000000 + 301 end")
     alloc, tot = ns.Depth.Plan(rows, 100000)                        # stale depth: out of the plan
     assert tot.qty == 0
+
+
+def verdict_client(listings, gold=100000, minimum=1000):
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")                   # vendor flip on 100 (vendor 250)
+    lua.execute(DEPTH)
+    lua.execute("GetMoney = function() return %d end FIREForeverDB.settings.minFlipProfit = %d "
+                "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return (%s)[i] end STUB.printed = {}"
+                % (gold, minimum, listings))
+    return lua, ns, g
+
+
+def verdicts(lua):
+    return [l for l in printed(lua) if ": BUY " in l or ": SKIP " in l]
+
+
+BOOK = ("{ { unitPrice = 90, quantity = 11, numOwnerItems = 0 }, { unitPrice = 140, quantity = 5, numOwnerItems = 0 }, "
+        "{ unitPrice = 200, quantity = 99, numOwnerItems = 0 } }")
+
+
+def test_buy_verdict_uses_the_funded_plan_and_limits_that_keep_the_profit():
+    # Seen in game 2026-12-05: single units bought for 1c-7c. Review #121: BUY from the allocator (gold, reserve),
+    # with a unit limit and a total limit that keep the quoted profit; SKIP when that falls short.
+    cases = [(100000, 1000, "BUY Thing: 16, cheapest first, none over 1s 40c each and 16s 90c in total. Sure "
+                            "profit +23s 10c"),
+             (1000, 1000, "BUY Thing: 11, cheapest first, none over 90c each and 9s 90c in total. Sure profit "
+                          "+17s 60c"),                                         # gold-limited: the funded part only
+             (1000, 2000, "SKIP Thing: your free gold buys only 11 for +17s 60c (a deal needs +20s)"),
+             (100000, 5000, "SKIP Thing: the 16 listed under the vendor price make only +23s 10c together"),
+             (50, 1000, "SKIP Thing: worth +23s 10c, but no gold is free for it")]
+    for gold, minimum, want in cases:
+        lua, ns, g = verdict_client(BOOK, gold, minimum)
+        ns.Depth.Await("vendor:100", 100)
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        out = verdicts(lua)
+        assert len(out) == 1 and want in out[0], (gold, minimum, out)
+        assert ns.Depth.pending is None
+    lua, ns, g = verdict_client(BOOK)
+    lua.execute("FIREForeverDB.settings.reserveGold = 10")                     # 10g kept back: nothing free
+    ns.Depth.Await("vendor:100", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert "no gold is free" in verdicts(lua)[0]
+    assert ns.Depth.LimitFor(lua.eval("{ { unit = 1, qty = 2 }, { unit = 5, qty = 3 } }"), 3) == 5
+    assert ns.Depth.LimitFor(lua.eval("{ { unit = 1, qty = 2 } }"), 3) is None
+
+
+def test_buy_verdict_has_one_context_and_is_cancelled_by_anything_that_makes_it_obsolete():
+    lua, ns, g = verdict_client(BOOK)
+    fire = lambda: g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    for cancel in ["STUB.FireEvent('COMMODITY_PURCHASE_SUCCEEDED')", "STUB.FireEvent('AUCTION_HOUSE_CLOSED')",
+                   "STUB.FireEvent('COMMODITY_SEARCH_RESULTS_UPDATED', 4242)"]:     # results for another item
+        ns.Depth.Await("vendor:100", 100)
+        lua.execute(cancel)
+        assert ns.Depth.pending is None, cancel
+        fire()
+        assert verdicts(lua) == [], cancel
+    ns.Depth.Await("vendor:100", 100)
+    ns.Depth.Await("vendor:555", 555)                                          # the next click replaces it
+    fire()
+    assert verdicts(lua) == [] and ns.Depth.pending is None
+    lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
+    ns.Depth.Await("vendor:100", 100)
+    fire()
+    assert verdicts(lua) == [] and ns.Depth.pending is not None                # partial list: still waiting
+    lua.execute("time = function() return 1000000 + 500 end "
+                "C_AuctionHouse.HasFullCommoditySearchResults = function() return true end "
+                "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 91, "
+                "quantity = 11, numOwnerItems = 0 } })[i] end")
+    fire()
+    assert verdicts(lua) == [] and ns.Depth.pending is None                    # too late: expired
+
+
+def test_buy_click_arms_the_verdict_before_the_search_and_cancels_when_none_is_sent():
+    lua, ns, g = verdict_client(BOOK)
+    lua.execute(AH_READY)
+    lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function(c, n) "
+                "STUB.FireEvent('COMMODITY_SEARCH_RESULTS_UPDATED', 100) end } } }")   # results at once
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    row = lua.eval("{ key = 'vendor:100', kind = 'vendor', itemID = 100, buy = 90, sellAt = 250, profit = 160 }")
+    msg = ns.Handoff.Buy(row)
+    assert "Buy nothing until FIREForever says BUY or SKIP" in msg and "over" not in msg
+    assert len(verdicts(lua)) == 1 and ": BUY " in verdicts(lua)[0]
+    lua.execute("STUB.printed = {} InCombatLockdown = function() return true end")
+    assert ns.Handoff.Buy(row) == "Not in combat." and ns.Depth.pending is None
+    lua.execute("InCombatLockdown = nil Auctionator.API.v1.MultiSearchExact = function() error('x') end")
+    assert "search failed" in ns.Handoff.Buy(row) and ns.Depth.pending is None
+    lua.execute("Auctionator = nil")                                           # no search API: by hand, informational
+    msg = ns.Handoff.Buy(row)
+    assert "by hand. Buy nothing until FIREForever says BUY or SKIP" in msg and ns.Depth.pending.key == "vendor:100"
 
 
 def test_money_short_never_overstates():

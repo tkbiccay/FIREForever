@@ -36,6 +36,57 @@ end
 -- read of an item within REPEAT_SECONDS is not processed again.
 Depth.REPEAT_SECONDS = 2
 local lastApply = {}
+
+-- After a Buy click the player waits for a verdict: BUY (how many, the price limit, cost, profit) or SKIP, said
+-- once when the complete listings for that deal load (found in game 2026-12-05: single units bought for 1c-7c
+-- because the click message read as advice to buy). One active context, Depth.pending = { key, itemID, at }:
+-- armed before the search is sent, replaced by the next click, cancelled when the search fails, results for
+-- another item arrive, a purchase is made, the AH closes or AWAIT_SECONDS pass.
+Depth.pending = nil
+Depth.AWAIT_SECONDS = 120
+function Depth.Await(key, itemID)
+    Depth.pending = { key = key, itemID = itemID, at = time and time() or 0 }
+end
+function Depth.Cancel(reason)
+    if Depth.pending then ns.Log("depth: verdict for %s cancelled (%s)", Depth.pending.key, reason) end
+    Depth.pending = nil
+end
+
+-- Price limit for buying the qty cheapest units of lots (cheapest first): the dearest unit among them.
+function Depth.LimitFor(lots, qty)
+    local left, limit = qty, nil
+    for _, l in ipairs(lots or {}) do
+        if left <= 0 then break end
+        limit, left = l.unit, left - l.qty
+    end
+    return left <= 0 and limit or nil
+end
+
+-- Pure text of the verdict. depth: Deals.Depth result; a: this deal's allocation from the shared plan (funded
+-- units after gold and reserve, or nil); need: the whole-deal minimum profit; maxUnit: most worth paying.
+-- BUY gives the funded quantity, the dearest of those units as the price limit and the funded cost as a total
+-- limit: any purchase within both keeps at least the quoted profit (profit = units x vendor price - spent).
+function Depth.Verdict(name, depth, a, need, maxUnit)
+    local M = ns.Money.Format
+    if depth.qty == 0 then
+        return ("SKIP %s: nothing is listed at or under %s any more."):format(name, M(maxUnit))
+    end
+    if depth.profit < need then
+        return ("SKIP %s: the %d listed under the vendor price make only +%s together (a deal needs +%s). Not "
+            .. "worth the clicks."):format(name, depth.qty, M(depth.profit), M(need))
+    end
+    local limit = a and a.qty > 0 and Depth.LimitFor(depth.lots, a.qty)
+    if not limit then
+        return ("SKIP %s: worth +%s, but no gold is free for it (after your reserve and better deals)."):format(
+            name, M(depth.profit))
+    end
+    if a.profit < need then
+        return ("SKIP %s: your free gold buys only %d for +%s (a deal needs +%s)."):format(name, a.qty,
+            M(a.profit), M(need))
+    end
+    return ("BUY %s: %d, cheapest first, none over %s each and %s in total. Sure profit +%s when sold to a "
+        .. "vendor."):format(name, a.qty, M(limit), M(a.cost), M(a.profit))
+end
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
     local parts = { source, tostring(full), tostring(ownUnknown), own, unreadable or 0 }
     for _, l in ipairs(listings) do
@@ -75,6 +126,24 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             if depth.unreadable > 0 then
                 ns.Log("depth: %d %s listing rows unreadable (missing price or quantity)", depth.unreadable, source)
             end
+        end
+    end
+    local p = Depth.pending
+    if p and p.itemID ~= itemID then
+        Depth.Cancel("results for another item")
+    elseif p then
+        local d, t = ns.Flips.found[p.key], time and time() or 0
+        if not d or not d.depth or t - p.at < 0 or t - p.at > Depth.AWAIT_SECONDS then
+            Depth.Cancel(d and "expired" or "deal gone")
+        elseif not d.depth.partial and not ownUnknown then -- incomplete: wait for the full list
+            Depth.pending = nil
+            local gold = type(rawget(_G, "GetMoney")) == "function" and GetMoney() or 0
+            local alloc = Depth.Plan(ns.Flips.BuyRows(gold), gold)
+            local maxUnit = ns.Deals.MaxBuy(d.depth.net, ns.Flips.MinFor(d.kind, d.itemID)) or 0
+            local msg = Depth.Verdict(ns.Prices.Item(itemID) or ("item " .. itemID), d.depth, alloc[d.key],
+                ns.Flips.MinProfit(), maxUnit)
+            ns.Print(msg)
+            ns.Log("depth: verdict %s", msg)
         end
     end
     if changed then ns.Changed("buy") end
@@ -166,8 +235,14 @@ local function directSnapshot(d)
 end
 
 -- Listings loaded for a commodity: feed the deal's depth and, if you have it listed, repost advice.
+-- Results for another item mean a new search: the pending Buy verdict is obsolete.
+local function otherSearch(itemID)
+    if Depth.pending and Depth.pending.itemID ~= itemID then Depth.Cancel("results for another item") end
+end
+
 function Depth.OnCommodityResults(_, itemID)
     if type(itemID) ~= "number" then return end
+    otherSearch(itemID)
     local owned = ns.Owned and ns.Owned.Has(itemID)
     local posting = ns.Handoff.Posting(itemID)
     local reagent = ns.Crafts and ns.Crafts.IsReagent(itemID)
@@ -191,6 +266,7 @@ function Depth.OnItemResults(_, itemKey)
     if type(itemID) ~= "number" or type(ah) ~= "table" or type(ah.GetNumItemSearchResults) ~= "function" then
         return
     end
+    otherSearch(itemID)
     if ns.Owned and ns.Owned.Has(itemID) then ns.Owned.OnNotCommodity(itemID) end
     if not hasDeal(itemID) then return end
     -- Gear variants (item level, suffix) are different items: only the deal's own variant counts.
@@ -234,6 +310,7 @@ end
 
 -- After any purchase the listings changed: drop all depth until they are read again.
 function Depth.Invalidate(reason)
+    Depth.Cancel(reason)
     if ns.Crafts and ns.Crafts.ClearShopping then ns.Crafts.ClearShopping(reason) end
     lastApply = {} -- the listings changed: the next read is processed even if it looks the same
     Depth.snap = {}

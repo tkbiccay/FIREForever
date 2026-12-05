@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.29.3 - 2026-12-05
+
+- A Buy click now says it is checking, then gives one verdict when the full list loads: BUY (how many your free
+  gold funds after the reserve, cheapest first, with a per-unit and a total price limit that keep the quoted
+  profit) or SKIP (nothing left, under the deal minimum, or no free gold). A new search, a purchase or closing the
+  AH cancels a pending verdict. Found in game: single units bought for 1c to 7c profit because the click message
+  read as advice to buy.
+
 ## 0.29.2 - 2026-12-05
 
 - Buy clicks keep working on Auctionator's Shopping tab (found in game: the AH reports no tab there, so every Buy
