@@ -20,3 +20,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: python tools/blizzard_probe.py
+      - run: python tools/blizzard_categories.py
