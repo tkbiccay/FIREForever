@@ -89,6 +89,12 @@ end
 -- Data changed: let the window redraw if it is open. Cheap when it is closed.
 function ns.Changed(what)
     if ns.UI and ns.UI.MarkDirty then ns.UI.MarkDirty(what) end
+    -- gold, bags or the keep list changed: a printed shopping list is rechecked (reprinted only if it changed)
+    if (what == "gold" or what == "sell") and ns.Crafts and ns.Crafts.shopping and not ns.inShopping then
+        ns.inShopping = true
+        pcall(ns.Crafts.Shopping)
+        ns.inShopping = false
+    end
 end
 
 local function getMetadata(field)
@@ -238,12 +244,22 @@ function ns.Migrate(db)
         end
     end
     ns.LoadKeep(db)
-    if type(db.ledger) ~= "table" or type(db.ledger.events) ~= "table" or type(db.ledger.ids) ~= "table" then
-        if db.ledger ~= nil then -- damaged: kept aside for inspection, never silently lost
-            db.ledgerDamaged = db.ledger
-            ns.Log("SavedVariables: ledger damaged, kept as ledgerDamaged and started a new one")
-        end
+    -- The ledger root must be a table; its parts are checked one by one (Ledger.Sanitize), so a damaged part
+    -- never costs the rest of the history.
+    if db.ledger ~= nil and type(db.ledger) ~= "table" then
+        db.ledgerDamaged = db.ledger
+        ns.Log("SavedVariables: ledger damaged, kept as ledgerDamaged and started a new one")
+        db.ledger = { events = {}, ids = {}, damaged = { { from = "ledger", key = "root", event = db.ledgerDamaged } } }
+    elseif db.ledger == nil then
         db.ledger = { events = {}, ids = {} }
+    end
+    if ns.Ledger then
+        local moved = ns.Ledger.Sanitize(db.ledger)
+        if moved > 0 then
+            ns.Log("SavedVariables: %d damaged ledger entries set aside (ledger.damaged)", moved)
+            ns.Print(string.format("%d damaged ledger entries were set aside; profit reports are marked incomplete.",
+                moved))
+        end
     end
     if type(db.ui) ~= "table" or type(db.ui.w) ~= "number" or type(db.ui.h) ~= "number" then db.ui = nil end
 end
