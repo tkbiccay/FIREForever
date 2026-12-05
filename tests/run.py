@@ -152,6 +152,71 @@ def test_old_default_relist_minimum_moves_to_the_new_default_once():
     assert ns2.db.settings.minFlipProfit == 100                    # chosen after the change: kept
 
 
+def test_damaged_settings_fail_closed_and_load():
+    for rev in ('"x"', "0/0"):
+        lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settingsRev = %s, '
+                             'settings = { minFlipProfit = 100 } }' % rev)
+        lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+        assert ns.db.settingsRev == 1 and ns.db.settings.minFlipProfit == 100   # loads; nothing moved on a guess
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settingsRev = 1, settings = { '
+                         'reserveGold = -10, relistCapPct = 1/0, staleDays = 0/0, minVendorProfit = 0 } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    st = ns.db.settings
+    assert (st.relistCapPct, st.staleDays, st.minVendorProfit) == (25, 2, 1)     # out of range: defaults
+    assert ns.db.reserveUnreadable and ns.db.settingsRejected.reserveGold == -10  # reserve: never lowered
+    assert any("gold reserve setting was damaged" in l for l in printed(lua))
+    alloc, tot = ns.Depth.Plan(lua.table(), 10 ** 7)
+    assert tot.left == 0 and any("reserve setting damaged" in l for l in log_lines(ns))
+    lua2, ns2 = new_client()
+    D = ns2.Deals
+    plans = lua2.eval('{ { key = "vendor:1", kind = "vendor", itemID = 1, maxUnit = 10, netSell = 20 } }')
+    books = lua2.eval("{ [1] = { { unitPrice = 10, quantity = 5 } } }")
+    for bad in (-100000, float("nan"), float("inf"), None):
+        alloc, tot = D.Allocate(plans, 0 if bad == -100000 else 1000, bad, 100, books)
+        assert tot.cost == 0 and tot.left == 0                                     # never a bigger budget
+
+
+def test_damaged_settings_container_pauses_plans_and_ui_entries_use_the_same_rule():
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settingsRev = 1, settings = "broken" }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.reserveUnreadable and ns.db.settingsRejected.container == "broken"
+    alloc, tot = ns.Depth.Plan(lua.table(), 10 ** 7)
+    assert tot.left == 0                                                     # nothing funded on a 0 reserve guess
+    lua, ns = new_client()                                                   # genuine first load: no pause
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert not ns.db.reserveUnreadable and ns.db.settings.reserveGold == 0
+    assert not ns.SettingValid("reserveGold", -1) and not ns.SettingValid("relistCapPct", 0)
+    assert ns.SettingValid("reserveGold", 100) and not ns.SettingValid("reserveGold", 1e8)
+
+
+def test_damaged_price_and_gold_series_are_dropped_and_counted_again():
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, prices = { count = 99, items = { '
+                         '[1] = true, [2] = { p = "0:5" }, [3] = { last = 10, p = "0:5" }, x = { last = 1, p = "" }, '
+                         '[4] = { last = 1/0, p = "" }, [-5] = { last = 1, p = "" }, [6.5] = { last = 1, p = "" }, '
+                         '[7] = { last = 1, p = "x" } } },'
+                         ' gold = { a = { name = "alt" }, b = { d = { [6] = 5 }, v = { [6] = 7 } }, '
+                         'c = { d = { [6] = 5 }, v = {} }, neg = { d = { [6] = 5 }, v = { [6] = -100000 } }, '
+                         'slot = { d = { [1] = 5 }, v = { [1] = 7 } }, frac = { d = { [6] = 5.5 }, v = { [6] = 7 } }, '
+                         'inf = { d = { [6] = 5 }, v = { [6] = 1/0 } } } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    items = dict(ns.db.prices["items"].items())
+    assert list(items) == [3] and ns.db.prices.count == 1
+    assert sorted(ns.db.gold.keys()) == ["b"]
+    ns.History.GoldSummary(ns.db, 10, 7)                                          # no error on what is left
+
+
+def test_alt_junk_waits_for_an_unreadable_keep_list():
+    lua, ns = new_client()
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.keepUnreadable = True
+    ns.db.stock = lua.eval('{ ["Player-1-ALT"] = { who = "Mule", bags = { [55] = 10 } } }')
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = 0 } end")
+    ns.Prices.Vendor = lua.eval("function(id) return 1000 end")
+    assert ns.Bags.AltJunk() is None
+    ns.db.keepUnreadable = None
+    assert ns.Bags.AltJunk().vendor == 10000
+
+
 def test_one_failing_event_handler_does_not_stop_the_others():
     lua, ns = new_client()
     lua.execute("ERRS = {} STUB.errorhandler = function(e) ERRS[#ERRS+1] = e end")
