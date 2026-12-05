@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New tab "What to learn": ranks professions by how fast their money-making crafts pay back the cost of levelling. Sure (vendor-backed) profit ranks before AH estimates. Daily profit assumes 20 crafts a day for sure crafts and 10% of a day's AH sales for AH crafts. Levelling is a lower bound (one craft per skill point at the cheapest priced craft). AH reagents priced below their usual price are costed at the usual price. Recipes with an unknown source, skill or price are left out and counted. Display only: nothing here funds a purchase.
+
 ## 0.29.6 - 2026-12-05
 
 - Sell tab: items you can sell now (AH or vendor) are listed first, then Wait, then Check; before, a large Wait item could sit above real sales.

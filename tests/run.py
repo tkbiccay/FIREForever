@@ -671,6 +671,94 @@ def test_bags_sell_rows_sellable_before_wait_even_when_wait_is_bigger():
     assert [(r.itemID, r.where) for r in list(rows.values())] == [(2, "vendor"), (100, "hold")]
 
 
+LEARN_ENV = """
+local ns = ...
+local function env(over)
+    local e = {
+        recipes = {
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Cheap", outputID = 11, qty = 1, skill = 10, learnRaw = "t", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "Good", outputID = 12, qty = 1, skill = 100, learnRaw = "t", slots = {} },
+            { recipeID = 3, line = 171, profession = "Alchemy", name = "Unknown source", outputID = 13, qty = 1, skill = 100, learnRaw = "?", slots = {} },
+            { recipeID = 4, line = 165, profession = "Leatherworking", name = "AH craft", outputID = 14, qty = 1, skill = 50, learnRaw = "t", slots = {} },
+            { recipeID = 5, line = 197, profession = "Tailoring", name = "No skill", outputID = 15, qty = 1, skill = 0, learnRaw = "t", slots = {} },
+        },
+        analyze = function(r)
+            if r.recipeID == 1 then return { cost = 10 } end
+            if r.recipeID == 2 then return { cost = 500, vendor = { profit = 1000 } } end
+            if r.recipeID == 3 then return { cost = 500, vendor = { profit = 9999 } } end
+            if r.recipeID == 4 then return { cost = 100, ah = { profit = 400 } } end
+        end,
+        sold = function(id) return id == 14 and 100 or nil end,
+        skill = function(line) return line == 171 and 20 or 0 end,
+        learnCost = function(raw) if raw == "t" or raw == "a" then return 0 end end,
+        minSure = 100, minEst = 100,
+    }
+    for k, v in pairs(over or {}) do e[k] = v end
+    return e
+end
+return function(over) return ns.Learn.Evaluate(env(over)) end
+"""
+
+
+def learn_eval(over=""):
+    lua, ns = new_client()
+    f = lua.eval("function(ns) " + LEARN_ENV.replace("local ns = ...", "") + " end")
+    run = f(ns)
+    return lua, ns, run
+
+
+def test_learn_ranks_sure_first_and_counts_only_priced_known_recipes():
+    lua, ns, run = learn_eval()
+    out = list(run().values())
+    names = [(p.name, p.sure) for p in out]
+    assert names == [("Alchemy", True), ("Leatherworking", False)], names   # Tailoring has no usable recipe
+    alch = out[0]
+    assert alch.have == 20 and alch.need == 100
+    assert alch.daily == 1000 * 20                                   # sure: profit x assumed crafts per day
+    assert alch.levelling == (100 - 20) * 10                         # climb x cheapest priced craft
+    assert alch.left.unknown == 1                                    # the unknown-source recipe is left out
+    assert alch.payback == 800 / 20000
+    leather = out[1]
+    assert leather.daily == 400 * 10                                 # 10% of 100/day sold, est
+    assert leather.levelling == 50 * 100
+
+
+def test_learn_est_needs_sales_data_and_unknown_cost_is_not_priced():
+    lua, ns, run = learn_eval()
+    out = list(run(lua.eval("{ sold = function() return nil end }")).values())
+    assert [p.name for p in out] == ["Alchemy"]                      # AH craft with no sales figure earns nothing
+    out = list(run(lua.eval("{ analyze = function(r) if r.recipeID == 2 then return { vendor = { profit = 1000 } } end end }")).values())
+    assert out[0].levelling is None and out[0].payback is None       # no priced craft: levelling not priced
+
+
+def test_learn_rows_adapter_runs_in_steps_over_the_real_catalogue():
+    lua, ns = ui_client()
+    g = lua.globals()
+    rows, _ = ns.Crafts.LearnRows()
+    assert rows is None                                              # first call starts the job
+    worker = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None][-1]
+    for _ in range(400):
+        if worker.scripts["OnUpdate"] is None:
+            break
+        worker.scripts["OnUpdate"](worker, 0.016)
+    rows, at = ns.Crafts.LearnRows()
+    assert rows is not None and at is not None                      # finished without error (maybe no profitable line)
+    assert not any("learn:" in l and "attempt" in l for l in log_lines(ns))
+
+
+def test_learn_conservative_costs_cheap_outlier_reagents_at_their_usual_price():
+    lua, ns = new_client()
+    a = lua.eval("""{ cost = 100, reagents = { { itemID = 1, qty = 2, price = 50, source = "AH" },
+        { itemID = 2, qty = 1, price = 0 + 1, source = "merchant" } },
+        vendor = { profit = 400, revenue = 500 }, ah = { unit = 90, target = 100, net = 600, profit = 500 } }""")
+    out = ns.Learn.Conservative(a, lua.eval("function(id) if id == 1 then return 200 end if id == 2 then return 999 end end"))
+    assert out.cost == 2 * 200 + 1                                   # only AH-priced reagents use the usual price
+    assert out.vendor.profit == 500 - 401 and out.ah.profit == 600 - 401
+    assert a.cost == 100                                             # input untouched
+    same = ns.Learn.Conservative(a, lua.eval("function() return 10 end"))
+    assert same.cost == 100                                          # a usual price below the current one changes nothing
+
+
 def test_bags_rescan_only_after_bag_update():
     lua, ns = ui_client()
     ns.Bags.Get()
@@ -2130,7 +2218,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Professions", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Professions", "Learn", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)

@@ -502,6 +502,7 @@ function Crafts.AllRecipesFrom(catalog, otherList)
             id = tonumber(id)
             list[#list + 1] = { recipeID = id, line = line, profession = CATALOG_LINES[line], name = names[id],
                 outputID = tonumber(out), qty = tonumber(qty), skill = tonumber(skill), learn = learnText(learn),
+                learnRaw = learn,
                 slots = slots }
         end
     end
@@ -854,3 +855,66 @@ ns.RegisterEvent("SKILL_LINES_CHANGED", function()
     Crafts.Prune()
     Crafts.ReadCharacter()
 end)
+
+
+-- What to learn (Learn.lua): the whole recipe list priced and ranked by profession, computed in small steps
+-- (a few ms per frame) and kept for LEARN_SECONDS. Returns rows (nil while the first run is working) and the time
+-- they were made. Shown only: nothing here funds a purchase.
+Crafts.LEARN_SECONDS = 300
+local learnRows, learnAt, learnJob, learnFrame
+local function learnEnv(now)
+    local profs = catalogSkills(now)
+    local today = ns.Flips.Today()
+    return {
+        recipes = Crafts.AllRecipes(),
+        analyze = function(r)
+            if not r.slots then return nil end
+            local a = Crafts.Analyze(r.recipeID, today, nil, { outputID = r.outputID, qty = r.qty, slots = r.slots })
+            return a and ns.Learn.Conservative(a, function(id)
+                local st = ns.Flips.StatsFor(ns.db, id, today, nil)
+                return st and (st.days or 0) >= ns.Flips.MIN_DAYS and st.median or nil
+            end)
+        end,
+        sold = function(id) return (ns.Prices.SoldPerDay(id)) end,
+        skill = function(line) return profs[line] and profs[line].rank or 0 end,
+        learnCost = function(raw)
+            if raw == "t" or raw == "a" then return 0 end
+            local id = raw and tonumber(raw:match("^i(%d+)$"))
+            if not id then return nil end
+            local p, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
+            if p and age and age <= (ns.Setting("staleDays") or 2) then return p end
+            return nil
+        end,
+        minSure = ns.Flips.MinFor("vendor"), minEst = ns.Flips.MinFor("relist"),
+        yield = coroutine.yield,
+    }
+end
+
+function Crafts.LearnRows(force)
+    local now = time and time() or 0
+    if learnRows and not force and now - (learnAt or 0) < Crafts.LEARN_SECONDS then return learnRows, learnAt end
+    if not learnJob and type(CreateFrame) == "function" then
+        local env = learnEnv(now)
+        learnJob = coroutine.create(function() return ns.Learn.Evaluate(env) end)
+        learnFrame = learnFrame or CreateFrame("Frame")
+        learnFrame:SetScript("OnUpdate", function()
+            local clock = rawget(_G, "debugprofilestop")
+            local start = type(clock) == "function" and clock()
+            for _ = 1, 40 do
+                local ok, result = coroutine.resume(learnJob)
+                if not ok then
+                    ns.Log("learn: %s", tostring(result)); learnJob = nil; break
+                end
+                if coroutine.status(learnJob) == "dead" then
+                    learnRows, learnAt, learnJob = result, now, nil
+                    ns.Log("learn: ranked %d professions", #result)
+                    ns.Changed("learn")
+                    break
+                end
+                if start and clock() - start >= 4 then break end
+            end
+            if not learnJob then learnFrame:SetScript("OnUpdate", nil) end
+        end)
+    end
+    return learnRows, learnAt
+end
