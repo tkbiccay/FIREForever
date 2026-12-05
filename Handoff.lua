@@ -34,10 +34,10 @@ end
 -- Ask Auctionator to search one item exactly, so the client loads its listings. Never queries the AH
 -- itself. Returns "ok", or why not: "closed" (AH not open), "combat", "manual" (no Auctionator search
 -- or item name not cached), "failed".
-function Handoff.Search(itemID, name)
+function Handoff.Search(itemID, name, arm)
     if not ns.Prices.Item(itemID) then return Handoff.ahOpen and not inCombat() and "manual" or
         (not Handoff.ahOpen and "closed" or "combat") end
-    return Handoff.SearchNames({ name })
+    return Handoff.SearchNames({ name }, arm)
 end
 
 -- Whether an item may sit in the AH Sell slot, apart from the price advice (which ends when its listings are
@@ -119,7 +119,9 @@ function Handoff.Busy()
 end
 
 -- The same for several items at once (a craft's reagents). Same answers as Search, plus "busy" (and why).
-function Handoff.SearchNames(names)
+-- arm (optional): called after the old listings are dropped and just before the search is sent (a Buy click's
+-- verdict context: results can arrive at once).
+function Handoff.SearchNames(names, arm)
     if not Handoff.ahOpen then return "closed" end
     if inCombat() then return "combat" end
     local busy = Handoff.Busy()
@@ -131,6 +133,7 @@ function Handoff.SearchNames(names)
     Handoff.posting = nil -- a new search replaces the sell item's listings
     if ns.Depth then ns.Depth.Invalidate("new search") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
+    if arm then arm() end
     local ok, err = pcall(api.MultiSearchExact, ns.Prices.CALLER_ID, names)
     if not ok then
         ns.Log("handoff: MultiSearchExact error: %s", tostring(err))
@@ -270,17 +273,23 @@ function Handoff.Buy(row)
     if row.kind ~= "vendor" then
         return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
     end
-    local res, busy = Handoff.Search(row.itemID, name)
+    -- One verdict context: armed just before the search is sent (its results can arrive at once), or for a search
+    -- by hand; any earlier context is dropped when no search goes out.
+    local key = row.key or ("vendor:" .. row.itemID)
+    local res, busy = Handoff.Search(row.itemID, name, function() ns.Depth.Await(key, row.itemID) end)
+    if res == "manual" then
+        ns.Depth.Await(key, row.itemID)
+    elseif res ~= "ok" then
+        ns.Depth.Cancel("search not sent: " .. tostring(res))
+    end
     if res == "busy" then return say("Not now (%s): click %s again in a moment.", busy, name) end
     if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
     if res == "combat" then return say("Not in combat.") end
     if res == "manual" then
-        return say("Search \"%s\" in the AH. Buy only listings at or under %s each.", name, money(row.buy))
+        return say("Search \"%s\" in the AH by hand. Buy nothing until FIREForever says BUY or SKIP.", name)
     end
-    if res == "failed" then return say("Auctionator search failed; search \"%s\" in the AH by hand.", name) end
-    ns.Depth.Await(row.key or ("vendor:" .. row.itemID), row.itemID)
-    return say("Searching %s in Auctionator. Checking the listings: wait for BUY or SKIP (never pay over %s each).",
-        name, money(math.max(0, row.sellAt - 1)))
+    if res == "failed" then return say("Auctionator search failed: click %s again in a moment.", name) end
+    return say("Searching %s in Auctionator. Buy nothing until FIREForever says BUY or SKIP.", name)
 end
 
 -- One bag slot that still holds this item, tradeable and not locked. Fails closed: if binding or

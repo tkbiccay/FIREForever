@@ -552,7 +552,9 @@ first search should keep searching. Report any "Not now" on the Shopping tab.
 
 ## 39. Buy verdict (0.29.3)
 
-With the AH open, click a vendor deal on the Buy list. Chat says "Searching ... wait for BUY or SKIP". Within a few
-seconds one line follows: `BUY <item>: N at or under X each. Costs Y, sure profit +Z when sold to a vendor.` or
-`SKIP <item>: ...`. Buy only after a BUY line, only up to N, only at or under X. Report a click that gives no
-verdict (and whether the listings had finished loading).
+With the AH open, click a vendor deal on the Buy list. Chat says "Searching ... Buy nothing until FIREForever says
+BUY or SKIP". Within a few seconds one line follows: `BUY <item>: N, cheapest first, none over X each and Y in
+total. Sure profit +Z when sold to a vendor.` or `SKIP <item>: ...` (nothing left, under the deal minimum, or no
+free gold after the reserve). Buy only after a BUY line, within both limits. Searching another item, buying, or
+closing the AH before the verdict cancels it (no line). Report a click that gives no verdict although the listings
+finished loading and nothing else was searched.
