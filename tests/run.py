@@ -152,6 +152,89 @@ def test_old_default_relist_minimum_moves_to_the_new_default_once():
     assert ns2.db.settings.minFlipProfit == 100                    # chosen after the change: kept
 
 
+def test_damaged_saved_ledger_events_are_set_aside_and_reports_marked_incomplete():
+    good = ('{ id = "b", t = 100, n = 1, kind = "buy", item = "Cloth", itemID = 4306, qty = 2, gross = 200, fee = 0 }, '
+            '{ id = "s", t = 200, n = 2, kind = "sell", item = "Cloth", itemID = 4306, qty = 1, gross = 1000, fee = 50 }')
+    bad = ('true, { id = "c", t = 150, n = 3, kind = "craft", item = "Bag", itemID = 1, qty = 1, gross = 0 }, '
+           '{ id = "q", t = 160, n = 4, kind = "buy", item = "Cloth", itemID = 4306, gross = 5 }, '
+           '{ id = "x", t = "noon", n = 5, kind = "sell", item = "Cloth", qty = 1, gross = 1 }, '
+           '{ id = "k", t = 170, n = 6, kind = "gift", item = "Cloth", qty = 1, gross = 1 }')
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = { b = true, s = true, c = true, '
+                'q = true, x = true, k = true }, events = { %s, %s } } } FIREForeverDB.ledger.events[20] = '
+                'FIREForeverDB.ledger.events[1]' % (good, bad))
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 2 and len(list(L.damaged.values())) == 6   # 5 bad + the copy at 20
+    assert L.ids.b and not L.ids.c and not L.ids.q                       # damaged ids released for a clean copy
+    r = ns.Ledger.Report(ns.db)
+    assert r.incomplete and r.damaged == 6 and r.sales == 1               # replay still works, b counted once
+    assert any("damaged ledger entries were set aside" in l for l in printed(lua))
+    lua.execute('FIREForeverDB.ledger.events = 5')
+    ns.Ledger.Sanitize(ns.db.ledger)
+    assert len(list(ns.db.ledger.events.values())) == 0                   # a scalar list: set aside, empty list
+    assert ns.Ledger.Report(ns.db).incomplete
+
+
+def test_damaged_ledger_parts_never_cost_the_rest_and_ids_stay_unique():
+    sale = ('{ id = "%s", t = %d, n = %d, kind = "sell", item = "Cloth", itemID = 4306, qty = 1, gross = 1000, '
+            'fee = 50 }')
+    # ids damaged: every good event is kept, ids rebuilt, history marked incomplete (via InitDB/Migrate)
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = "bad", events = { %s, %s } } }'
+                % (sale % ("S1", 100, 1), sale % ("S2", 200, 2)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 2 and L.ids.S1 and L.ids.S2 and ns.Ledger.Report(ns.db).incomplete
+    assert ns.Ledger.Add(ns.db, lua.eval(sale % ("S1", 100, 3))) is False         # never imported twice
+    # a malformed copy of a kept id never releases it; two good copies replay once
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = { S = true }, events = { %s, '
+                '{ id = "S", t = "x" }, %s } } }' % (sale % ("S", 100, 1), sale % ("S", 100, 1)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert len(list(L.events.values())) == 1 and L.ids.S and ns.Ledger.Report(ns.db).sales == 1
+    assert ns.Ledger.Add(ns.db, lua.eval(sale % ("S", 100, 4))) is False
+    # mixed keys: numeric order kept, string keys set aside
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = {}, events = { [2] = %s, '
+                '[10] = %s, ["15"] = %s } } }' % (sale % ("A", 100, 1), sale % ("B", 200, 2), sale % ("C", 300, 3)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert [e.id for e in ns.db.ledger.events.values()] == ["A", "B"] and not ns.db.ledger.ids.C
+    # inconsistent chronology is set aside; an older craft without `at` is kept at its own time
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = {}, events = { '
+                '{ id = "s", t = 500, n = 1, kind = "sell", item = "Cloth", qty = 1, gross = 10, fee = 0, arrived = 400 },'
+                '{ id = "c", t = 600, n = 2, kind = "craft", item = "Bag", itemID = 1, qty = 1, gross = 0, '
+                'reagents = { { item = "Cloth", itemID = 4306, qty = 1 } } } } } }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ev = list(ns.db.ledger.events.values())
+    assert [e.id for e in ev] == ["c"] and ev[0].at == 600
+    # a numeric or non-true ids entry is set aside on load; Compact afterwards never trips on it
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { ids = { [1] = true, S1 = true, X = 5 }, '
+                'events = { %s, %s, %s } } }' % (sale % ("S1", 100, 1), sale % ("S2", 20000, 2),
+                                                  sale % ("S3", 40000, 3)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    L = ns.db.ledger
+    assert sorted(L.ids.keys()) == ["S1", "S2", "S3"] and ns.Ledger.Report(ns.db).incomplete
+    assert ns.Ledger.Compact(ns.db, 1) > 0
+    # ids missing while a checkpoint exists: dedup evidence for folded history is gone, so incomplete
+    lua, ns = new_client()
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { events = { %s }, base = { t = 50, '
+                'lots = {}, deposits = {}, totals = {} } } }' % (sale % ("S1", 100, 1)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.ledger.ids.S1 and ns.Ledger.Report(ns.db).incomplete
+    lua, ns = new_client()                                                    # no history: nothing missing
+    lua.execute('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = { events = { %s } } }' % (sale % ("S1", 100, 1)))
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert not ns.Ledger.Report(ns.db).incomplete
+    # a damaged root is kept aside and reported
+    lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, ledger = "bad" }')
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    assert ns.db.ledgerDamaged == "bad" and ns.Ledger.Report(ns.db).incomplete
+
 def test_damaged_settings_fail_closed_and_load():
     for rev in ('"x"', "0/0"):
         lua, ns = new_client('FIREForeverDB = { dbVersion = 4, loadCount = 1, settingsRev = %s, '
@@ -2997,6 +3080,108 @@ def test_buy_view_shows_the_plan():
     assert any(s == "11 for +15s" for s in texts)
 
 
+def test_funded_plans_redraw_when_gold_or_bags_change_in_every_view():
+    for view in ("Buy", "Vendor"):                                        # each in its own client
+        lua, ns = ui_client()
+        lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        texts = lambda: [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+        tick = lambda dt=1: g.FIREForeverFrame.scripts["OnUpdate"](g.FIREForeverFrame, dt)
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.UI.Show(view)
+        assert "11 for +15s" in texts(), view
+        lua.execute("GetMoney = function() return 0 end")
+        ns.Changed("gold")                                                     # gold spent elsewhere
+        tick()
+        assert "11 for +15s" not in texts() and "not enough gold" in texts(), view
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.Changed("sell")                                                     # a bag or keep-list change
+        tick()
+        assert "11 for +15s" in texts(), view
+
+
+def test_overview_counts_only_unchecked_leads_and_never_blocks_selling():
+    lua, ns = ui_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    for d in ns.Flips.found.values():
+        if d.kind == "vendor":                                                  # fresh check: nothing profitable
+            d.depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    ns.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert not any(t.startswith("Check ") and t.endswith(" deals") for t in texts), texts
+    C = ns.Cycle
+    N = lambda **k: C.Next(lua.table_from({a: (lua.table_from(v) if isinstance(v, dict) else v) for a, v in k.items()}))
+    fresh = dict(now=10000, lastScan=9000)
+    assert N(**fresh, deals=3, post=dict(n=4, total=100)).step == "post"           # AH closed: sell first
+    assert N(**fresh, deals=3, ahOpen=True, post=dict(n=4, total=100)).step == "depth"
+    r = N(**fresh, deals=3)
+    assert r.step == "depth" and r.detail.startswith("Open the AH")
+
+
+def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
+    lua, ns = ui_client()
+    D = ns.Depth
+    lua.execute("time = function() return 1000000 end")
+    a = lua.eval("{ key = 'vendor:1', kind = 'vendor', itemID = 1, buy = 100, sellAt = 200 }")
+    b = lua.eval("{ key = 'vendor:2', kind = 'vendor', itemID = 2, buy = 100, sellAt = 200 }")
+    ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
+    assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
+    mp = ns.Flips.MinProfit()
+    D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0, fundable = false, "
+                                     "minProfit = %d }" % mp)                  # nothing
+    D.Invalidate("a Buy click searched")                                      # checking B clears every depth
+    D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150, "
+                                     "fundable = true, minProfit = %d }" % mp)
+    D.Invalidate("a Buy click searched")
+    assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
+    assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
+    assert not D.Actionable(lua.eval("{ key = 'vendor:3', kind = 'vendor', buy = 500, sellAt = 900 }"), 400)
+    a.buy = 90                                                                # a newer price: worth a new check
+    assert D.Actionable(a, 10 ** 6)
+    a.buy = 100
+    lua.execute("time = function() return 1000000 + 1801 end")              # the check expired
+    assert D.Actionable(a, 10 ** 6)
+
+
+def test_checked_leads_use_the_plans_gates_through_real_reads():
+    for case in ("below minimum", "incomplete", "own unknown"):
+        lua, ns = flips_client(BROWSE)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        lua.execute(DEPTH)
+        if case == "below minimum":
+            ns.db.settings.minFlipProfit = 10 ** 7                            # whole deal far below the minimum
+        elif case == "incomplete":
+            lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
+        else:
+            lua.execute("local f = C_AuctionHouse.GetCommoditySearchResultInfo "
+                        "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) local r = f(id, i) "
+                        "if r then r.numOwnerItems = nil end return r end")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        deal = ns.Flips.found["vendor:100"]
+        assert ns.Depth.checked["vendor:100"] and not ns.Depth.checked["vendor:100"].fundable, case
+        alloc, _ = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
+        assert alloc["vendor:100"] is None, case                              # the plan agrees
+        ns.Depth.Invalidate("a Buy click searched")                           # another lead was checked
+        assert not ns.Depth.Actionable(deal, 10 ** 7), case                   # not asked again
+        C = ns.Cycle.Next(lua.eval("{ now = 10, lastScan = 9, ahOpen = true, deals = 0, "
+                                   "post = { n = 2, total = 500 } }"))
+        assert C.step == "post", case                                         # selling goes on
+    lua, ns = flips_client(BROWSE)                                            # a fundable check, cleared: ask again
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Depth.checked["vendor:100"].fundable
+    ns.Depth.Invalidate("a Buy click searched")
+    assert ns.Depth.Actionable(ns.Flips.found["vendor:100"], 10 ** 7)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
@@ -5295,8 +5480,12 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
     assert not a.used[501] and a.buys[501]
     ns.db.keepUnreadable = None
+    ns.Changed("sell")                                                       # bag change: printed list rechecked
+    assert "From your bags (do not buy): 2 x" in ns.Crafts.shopping.sig
+    assert "From your bags" in "\n".join(printed(lua)[-6:])
     ns.Bags.Counts = lua.eval("function() return nil end")                  # unreadable bags: buy as before
-    assert "each" not in ns.Crafts.shopping.sig
+    ns.Changed("sell")
+    assert "From your bags" not in ns.Crafts.shopping.sig and "each" not in ns.Crafts.shopping.sig
     before = len(printed(lua))
     ns.Crafts.Shopping()
     assert len(printed(lua)) == before
