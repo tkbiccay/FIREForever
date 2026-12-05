@@ -21,6 +21,8 @@ Cycle.ALT_MIN = 10000      -- another character's vendor value worth a log-in (1
 --      favor = { units, gold, favor, name, vendor } (the best sure Merchant's Favor offer you can afford) }
 -- (missing numbers count as 0). lastScan: when the last COMPLETE scan finished. stopped: why the latest
 -- scan stopped early, if it is newer than the last complete one.
+-- deals: vendor leads not yet checked (or whose check aged out); checked-but-unprofitable or unfundable ones are
+-- not counted by the caller.
 -- Returns { step, view, title, detail } where step is one of "scanning", "repost", "collect", "scan",
 -- "buy", "craft", "depth", "post", "vendor", "favor", "alt",
 -- "done", and view the tab that does it (nil: nothing to open).
@@ -67,10 +69,13 @@ function Cycle.Next(s)
             detail = string.format("Spend %s for +%s. Follow the plan in Crafting, craft, then sell to a vendor.",
                 ns.Money.Format(cost), ns.Money.Format(profit)) }
     end
-    if (s.deals or 0) > 0 then
+    local function depth()
         return { step = "depth", view = "Buy", title = string.format("Check %d deals", s.deals),
-            detail = "Click each in Buy with the AH open: FIREForever checks how many to buy." }
+            detail = s.ahOpen and "Click each in Buy: FIREForever checks how many to buy."
+                or "Open the AH, then click each in Buy: FIREForever checks how many to buy." }
     end
+    -- Unchecked leads come before selling only at the AH; elsewhere they never block selling what you hold.
+    if (s.deals or 0) > 0 and s.ahOpen then return depth() end
     if (post.n or 0) > 0 then
         return { step = "post", view = "Sell", title = string.format("Post %d items", post.n),
             detail = string.format("About %s after the AH cut. Click each in Sell, then press Post.",
@@ -93,6 +98,7 @@ function Cycle.Next(s)
             detail = string.format("%s holds about %s of junk (grey items, last seen in bags and bank). Log in there "
                 .. "and sell it to a vendor.", tostring(alt.who), ns.Money.Format(alt.vendor)) }
     end
+    if (s.deals or 0) > 0 then return depth() end
     return { step = "done", title = "All done: log out",
         detail = (s.listed or 0) > 0 and string.format("%d auctions are up. Come back later to collect the gold.",
             s.listed) or "Nothing profitable right now. Scan again later." }

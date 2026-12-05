@@ -89,6 +89,12 @@ end
 -- Data changed: let the window redraw if it is open. Cheap when it is closed.
 function ns.Changed(what)
     if ns.UI and ns.UI.MarkDirty then ns.UI.MarkDirty(what) end
+    -- gold, bags or the keep list changed: a printed shopping list is rechecked (reprinted only if it changed)
+    if (what == "gold" or what == "sell") and ns.Crafts and ns.Crafts.shopping and not ns.inShopping then
+        ns.inShopping = true
+        pcall(ns.Crafts.Shopping)
+        ns.inShopping = false
+    end
 end
 
 local function getMetadata(field)

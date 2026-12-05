@@ -2977,6 +2977,108 @@ def test_buy_view_shows_the_plan():
     assert any(s == "11 for +15s" for s in texts)
 
 
+def test_funded_plans_redraw_when_gold_or_bags_change_in_every_view():
+    for view in ("Buy", "Vendor"):                                        # each in its own client
+        lua, ns = ui_client()
+        lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        texts = lambda: [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+        tick = lambda dt=1: g.FIREForeverFrame.scripts["OnUpdate"](g.FIREForeverFrame, dt)
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.UI.Show(view)
+        assert "11 for +15s" in texts(), view
+        lua.execute("GetMoney = function() return 0 end")
+        ns.Changed("gold")                                                     # gold spent elsewhere
+        tick()
+        assert "11 for +15s" not in texts() and "not enough gold" in texts(), view
+        lua.execute("GetMoney = function() return 10 ^ 7 end")
+        ns.Changed("sell")                                                     # a bag or keep-list change
+        tick()
+        assert "11 for +15s" in texts(), view
+
+
+def test_overview_counts_only_unchecked_leads_and_never_blocks_selling():
+    lua, ns = ui_client()
+    lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    for d in ns.Flips.found.values():
+        if d.kind == "vendor":                                                  # fresh check: nothing profitable
+            d.depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    ns.UI.Show("Overview")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert not any(t.startswith("Check ") and t.endswith(" deals") for t in texts), texts
+    C = ns.Cycle
+    N = lambda **k: C.Next(lua.table_from({a: (lua.table_from(v) if isinstance(v, dict) else v) for a, v in k.items()}))
+    fresh = dict(now=10000, lastScan=9000)
+    assert N(**fresh, deals=3, post=dict(n=4, total=100)).step == "post"           # AH closed: sell first
+    assert N(**fresh, deals=3, ahOpen=True, post=dict(n=4, total=100)).step == "depth"
+    r = N(**fresh, deals=3)
+    assert r.step == "depth" and r.detail.startswith("Open the AH")
+
+
+def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
+    lua, ns = ui_client()
+    D = ns.Depth
+    lua.execute("time = function() return 1000000 end")
+    a = lua.eval("{ key = 'vendor:1', kind = 'vendor', itemID = 1, buy = 100, sellAt = 200 }")
+    b = lua.eval("{ key = 'vendor:2', kind = 'vendor', itemID = 2, buy = 100, sellAt = 200 }")
+    ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
+    assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
+    mp = ns.Flips.MinProfit()
+    D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0, fundable = false, "
+                                     "minProfit = %d }" % mp)                  # nothing
+    D.Invalidate("a Buy click searched")                                      # checking B clears every depth
+    D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150, "
+                                     "fundable = true, minProfit = %d }" % mp)
+    D.Invalidate("a Buy click searched")
+    assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
+    assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
+    assert not D.Actionable(lua.eval("{ key = 'vendor:3', kind = 'vendor', buy = 500, sellAt = 900 }"), 400)
+    a.buy = 90                                                                # a newer price: worth a new check
+    assert D.Actionable(a, 10 ** 6)
+    a.buy = 100
+    lua.execute("time = function() return 1000000 + 1801 end")              # the check expired
+    assert D.Actionable(a, 10 ** 6)
+
+
+def test_checked_leads_use_the_plans_gates_through_real_reads():
+    for case in ("below minimum", "incomplete", "own unknown"):
+        lua, ns = flips_client(BROWSE)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        lua.execute(DEPTH)
+        if case == "below minimum":
+            ns.db.settings.minFlipProfit = 10 ** 7                            # whole deal far below the minimum
+        elif case == "incomplete":
+            lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
+        else:
+            lua.execute("local f = C_AuctionHouse.GetCommoditySearchResultInfo "
+                        "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) local r = f(id, i) "
+                        "if r then r.numOwnerItems = nil end return r end")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        deal = ns.Flips.found["vendor:100"]
+        assert ns.Depth.checked["vendor:100"] and not ns.Depth.checked["vendor:100"].fundable, case
+        alloc, _ = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
+        assert alloc["vendor:100"] is None, case                              # the plan agrees
+        ns.Depth.Invalidate("a Buy click searched")                           # another lead was checked
+        assert not ns.Depth.Actionable(deal, 10 ** 7), case                   # not asked again
+        C = ns.Cycle.Next(lua.eval("{ now = 10, lastScan = 9, ahOpen = true, deals = 0, "
+                                   "post = { n = 2, total = 500 } }"))
+        assert C.step == "post", case                                         # selling goes on
+    lua, ns = flips_client(BROWSE)                                            # a fundable check, cleared: ask again
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Depth.checked["vendor:100"].fundable
+    ns.Depth.Invalidate("a Buy click searched")
+    assert ns.Depth.Actionable(ns.Flips.found["vendor:100"], 10 ** 7)
+
+
 def test_ui_opens_every_view_without_errors():
     lua, ns = ui_client()
     g = lua.globals()
@@ -5275,8 +5377,12 @@ def test_shopping_list_respects_total_cost_and_invalidates_after_purchase():
     a = ns.Depth.Plan(ns.Flips.BuyRows(1000000), 1000000)[0]["craft:1"]
     assert not a.used[501] and a.buys[501]
     ns.db.keepUnreadable = None
+    ns.Changed("sell")                                                       # bag change: printed list rechecked
+    assert "From your bags (do not buy): 2 x" in ns.Crafts.shopping.sig
+    assert "From your bags" in "\n".join(printed(lua)[-6:])
     ns.Bags.Counts = lua.eval("function() return nil end")                  # unreadable bags: buy as before
-    assert "each" not in ns.Crafts.shopping.sig
+    ns.Changed("sell")
+    assert "From your bags" not in ns.Crafts.shopping.sig and "each" not in ns.Crafts.shopping.sig
     before = len(printed(lua))
     ns.Crafts.Shopping()
     assert len(printed(lua)) == before

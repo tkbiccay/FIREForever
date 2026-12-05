@@ -123,8 +123,14 @@ views.Overview = function(content)
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
+        -- Leads still worth a click: vendor deals not yet checked, or whose check has aged out. A fresh check
+        -- that found nothing profitable, or what gold cannot fund, is not a step to repeat.
+        local spendable = math.max(0, (gold or 0) - (ns.Setting("reserveGold") or 0) * 10000)
+        if ns.db and ns.db.reserveUnreadable then spendable = 0 end
         local actionable = 0
-        for _, row in ipairs(buy) do if row.kind == "vendor" then actionable = actionable + 1 end end
+        for _, row in ipairs(buy) do
+            if ns.Depth.Actionable(ns.Flips.found[row.key], spendable) then actionable = actionable + 1 end
+        end
         cards.buy.title:SetText("OPPORTUNITIES  >")
         cards.buy.value:SetText(#buy == 0 and "None yet" or (#buy == 1 and "1 deal" or (#buy .. " deals")))
         local alloc, plan = ns.Depth.Plan(buy, gold)
