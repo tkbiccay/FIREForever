@@ -14,6 +14,10 @@ or FIREForever will not load.
 
 ## Quick path: one command
 
+After a test session, log out or `/reload`: the session's debug log (last 500 lines) and the selftest report are
+saved in `WTF/Account/<account>/SavedVariables/FIREForever.lua` (`lastLog`, `selftest`), so they can be read from
+the file instead of copied from chat.
+
 Checks 1 to 6 are automated, and the report's `pending` line answers the API and data parts of checks 25, 26,
 28, 33, 34 and 35 (crafting API, cast and bank events, faction, recipe and sales data, saved characters). Best
 run after opening a profession window, your bank and the AH once. After deploying and logging in:

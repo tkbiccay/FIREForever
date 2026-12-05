@@ -12,7 +12,7 @@ _G.FIREForever = ns -- exposed so in-game /dump checks can reach it
 
 ns.name = addonName or "FIREForever"
 ns.DB_VERSION = 4
-ns.LOG_MAX = 200
+ns.LOG_MAX = 500
 ns.DEFAULTS = {
     minFlipProfit = 5000, -- copper per item for relist/merchant deals and chat alerts (replay: 50s floor = 2.4x
                           -- the profit per purchase of a 1s floor for about the same total)
@@ -447,3 +447,12 @@ SlashCmdList["FIREFOREVER"] = ns.HandleSlash
 
 installErrorHook()
 ns.Log("Core.lua executed")
+
+-- The debug log of the last session is kept in saved data at logout (db.lastLog), so a test session can be read
+-- from the SavedVariables file afterwards without copying anything from chat. Never sent anywhere.
+ns.RegisterEvent("PLAYER_LOGOUT", function()
+    if type(ns.db) ~= "table" then return end
+    local copy = {}
+    for i, line in ipairs(ns.log) do copy[i] = line end
+    ns.db.lastLog = { at = time and time() or 0, lines = copy }
+end)

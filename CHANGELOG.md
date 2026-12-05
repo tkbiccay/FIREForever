@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The last session's debug log (500 lines) is kept in saved data at logout, so a test session can be read from the
+  SavedVariables file without copying from chat.
+
 ## 0.29.0 - 2026-12-05
 
 - A checked deal is also reconsidered when the vendor-flip minimum changes (#112 follow-up).
