@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Damaged saved ledger entries (audit #103) are set aside on load (ledger.damaged, never replayed, never lost);
+  profit reports say how many and stay marked incomplete.
 - Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
   again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
   dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
