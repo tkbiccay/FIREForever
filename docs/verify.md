@@ -550,11 +550,16 @@ Shopping tab displayMode is nil and `AuctionatorShoppingFrame:IsShown()` is true
 counts as safe (when neither Auctionator's Selling tab nor a Blizzard sell frame is shown): Buy clicks after the
 first search should keep searching. Report any "Not now" on the Shopping tab.
 
-## 39. Buy verdict (0.29.3)
+## 39. Buy verdict in the window (0.29.3, window from 0.29.4)
 
-With the AH open, click a vendor deal on the Buy list. Chat says "Searching ... Buy nothing until FIREForever says
-BUY or SKIP". Within a few seconds one line follows: `BUY <item>: N, cheapest first, none over X each and Y in
-total. Sure profit +Z when sold to a vendor.` or `SKIP <item>: ...` (nothing left, under the deal minimum, or no
-free gold after the reserve). Buy only after a BUY line, within both limits. Searching another item, buying, or
-closing the AH before the verdict cancels it (no line). Report a click that gives no verdict although the listings
-finished loading and nothing else was searched.
+With the AH open, click a vendor deal on the Buy tab. Nothing goes to chat. The line under the plan line says
+"Searching ... Buy nothing until FIREForever says BUY or SKIP", then, within a few seconds, is replaced by one
+answer: `BUY <item>: buy all N, cheapest first, none over X each and Y in total. Sure profit +Z when sold to a
+vendor (only if you buy all N).` or `SKIP <item>: ...` (nothing left, under the deal minimum, or no free gold after
+the reserve). Buy only after a BUY line, all N, within both limits. A SKIP row disappears from the list; the footer
+counts what was left out ("N too small to be worth a click, N checked and not worth buying"). Searching another
+item, buying, or closing the AH before the answer replaces the line with "The check of <item> stopped (...)".
+After a BUY, buying, closing the AH, changing the reserve or minimum profit, or a change in your gold replaces it
+with "The BUY advice for <item> is withdrawn (...)": click the row again. There
+is no Vendor tab any more (it showed the same rows). Report a click with no answer although the listings finished
+loading and nothing else was searched, and any chat line from a Buy click.

@@ -210,11 +210,11 @@ UI.W, UI.SIDEBAR, UI.ItemCell, UI.Color = W, SIDEBAR, itemCell, color
 ---------------------------------------------------------------------------
 -- Views live in UIViews.lua and register in UI.views; order is the sidebar order.
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Vendor", "Professions", "Sell", "Auctions", "Market", "Portfolio",
+local views, order = {}, { "Overview", "Buy", "Professions", "Sell", "Auctions", "Market", "Portfolio",
     "Reports", "Settings" }
 UI.views, UI.order = views, order
 -- What the player reads: plain names for the sidebar and heading (view keys stay stable for code and tests).
-UI.LABEL = { Vendor = "Vendor deals", Professions = "Crafting", Auctions = "My auctions", Market = "Prices",
+UI.LABEL = { Professions = "Crafting", Auctions = "My auctions", Market = "Prices",
     Portfolio = "Stock", Reports = "Profit" }
 local function label(name) return UI.LABEL[name] or name end
 
@@ -227,7 +227,6 @@ local NEEDS = {
     Overview = { buy = true, sell = true, settings = true, item = true, gold = true, market = true, ledger = true,
         owned = true },
     Buy = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
-    Vendor = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
     Professions = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Auctions = { owned = true, item = true, ledger = true },
@@ -376,7 +375,7 @@ local function build()
         wait = wait + (elapsed or 0)
         if wait >= 30 then -- ages out depth, other sellers' prices and time left
             -- funded plans age with their depth (and scan progress) in every view that shows them
-            if current == "Buy" or current == "Vendor" or current == "Professions" or current == "Overview" then
+            if current == "Buy" or current == "Professions" or current == "Overview" then
                 pending.buy = true
             end
             if current == "Auctions" then pending.owned = true end

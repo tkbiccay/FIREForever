@@ -2119,7 +2119,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Vendor", "Professions", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Professions", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)
@@ -2621,8 +2621,10 @@ def verdict_client(listings, gold=100000, minimum=1000):
     return lua, ns, g
 
 
-def verdicts(lua):
-    return [l for l in printed(lua) if ": BUY " in l or ": SKIP " in l]
+def verdicts(ns):
+    """The BUY / SKIP line the Buy window shows (never chat)."""
+    st = ns.Depth.status
+    return [st.text] if st is not None and st.kind in ("buy", "skip") else []
 
 
 BOOK = ("{ { unitPrice = 90, quantity = 11, numOwnerItems = 0 }, { unitPrice = 140, quantity = 5, numOwnerItems = 0 }, "
@@ -2632,10 +2634,10 @@ BOOK = ("{ { unitPrice = 90, quantity = 11, numOwnerItems = 0 }, { unitPrice = 1
 def test_buy_verdict_uses_the_funded_plan_and_limits_that_keep_the_profit():
     # Seen in game 2026-12-05: single units bought for 1c-7c. Review #121: BUY from the allocator (gold, reserve),
     # with a unit limit and a total limit that keep the quoted profit; SKIP when that falls short.
-    cases = [(100000, 1000, "BUY Thing: 16, cheapest first, none over 1s 40c each and 16s 90c in total. Sure "
-                            "profit +23s 10c"),
-             (1000, 1000, "BUY Thing: 11, cheapest first, none over 90c each and 9s 90c in total. Sure profit "
-                          "+17s 60c"),                                         # gold-limited: the funded part only
+    cases = [(100000, 1000, "BUY Thing: buy all 16, cheapest first, none over 1s 40c each and 16s 90c in "
+                            "total. Sure profit +23s 10c when sold to a vendor (only if you buy all 16)"),
+             (1000, 1000, "BUY Thing: buy all 11, cheapest first, none over 90c each and 9s 90c in total. "
+                          "Sure profit +17s 60c"),                                         # gold-limited: the funded part only
              (1000, 2000, "SKIP Thing: your free gold buys only 11 for +17s 60c (a deal needs +20s)"),
              (100000, 5000, "SKIP Thing: the 16 listed under the vendor price make only +23s 10c together"),
              (50, 1000, "SKIP Thing: worth +23s 10c, but no gold is free for it")]
@@ -2643,14 +2645,14 @@ def test_buy_verdict_uses_the_funded_plan_and_limits_that_keep_the_profit():
         lua, ns, g = verdict_client(BOOK, gold, minimum)
         ns.Depth.Await("vendor:100", 100)
         g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
-        out = verdicts(lua)
+        out = verdicts(ns)
         assert len(out) == 1 and want in out[0], (gold, minimum, out)
         assert ns.Depth.pending is None
     lua, ns, g = verdict_client(BOOK)
     lua.execute("FIREForeverDB.settings.reserveGold = 10")                     # 10g kept back: nothing free
     ns.Depth.Await("vendor:100", 100)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
-    assert "no gold is free" in verdicts(lua)[0]
+    assert "no gold is free" in verdicts(ns)[0]
     assert ns.Depth.LimitFor(lua.eval("{ { unit = 1, qty = 2 }, { unit = 5, qty = 3 } }"), 3) == 5
     assert ns.Depth.LimitFor(lua.eval("{ { unit = 1, qty = 2 } }"), 3) is None
 
@@ -2664,21 +2666,21 @@ def test_buy_verdict_has_one_context_and_is_cancelled_by_anything_that_makes_it_
         lua.execute(cancel)
         assert ns.Depth.pending is None, cancel
         fire()
-        assert verdicts(lua) == [], cancel
+        assert verdicts(ns) == [], cancel
     ns.Depth.Await("vendor:100", 100)
     ns.Depth.Await("vendor:555", 555)                                          # the next click replaces it
     fire()
-    assert verdicts(lua) == [] and ns.Depth.pending is None
+    assert verdicts(ns) == [] and ns.Depth.pending is None
     lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
     ns.Depth.Await("vendor:100", 100)
     fire()
-    assert verdicts(lua) == [] and ns.Depth.pending is not None                # partial list: still waiting
+    assert verdicts(ns) == [] and ns.Depth.pending is not None                # partial list: still waiting
     lua.execute("time = function() return 1000000 + 500 end "
                 "C_AuctionHouse.HasFullCommoditySearchResults = function() return true end "
                 "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 91, "
                 "quantity = 11, numOwnerItems = 0 } })[i] end")
     fire()
-    assert verdicts(lua) == [] and ns.Depth.pending is None                    # too late: expired
+    assert verdicts(ns) == [] and ns.Depth.pending is None                    # too late: expired
 
 
 def test_buy_click_arms_the_verdict_before_the_search_and_cancels_when_none_is_sent():
@@ -2689,15 +2691,154 @@ def test_buy_click_arms_the_verdict_before_the_search_and_cancels_when_none_is_s
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     row = lua.eval("{ key = 'vendor:100', kind = 'vendor', itemID = 100, buy = 90, sellAt = 250, profit = 160 }")
     msg = ns.Handoff.Buy(row)
-    assert "Buy nothing until FIREForever says BUY or SKIP" in msg and "over" not in msg
-    assert len(verdicts(lua)) == 1 and ": BUY " in verdicts(lua)[0]
-    lua.execute("STUB.printed = {} InCombatLockdown = function() return true end")
+    assert msg.startswith("BUY Thing:") and verdicts(ns) == [msg]               # the verdict is not overwritten
+    assert printed(lua) == []                                                    # nothing in chat
+    lua.execute("InCombatLockdown = function() return true end")
     assert ns.Handoff.Buy(row) == "Not in combat." and ns.Depth.pending is None
+    assert ns.Depth.status.text == "Not in combat." and printed(lua) == []
     lua.execute("InCombatLockdown = nil Auctionator.API.v1.MultiSearchExact = function() error('x') end")
     assert "search failed" in ns.Handoff.Buy(row) and ns.Depth.pending is None
     lua.execute("Auctionator = nil")                                           # no search API: by hand, informational
     msg = ns.Handoff.Buy(row)
     assert "by hand. Buy nothing until FIREForever says BUY or SKIP" in msg and ns.Depth.pending.key == "vendor:100"
+    lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
+    ns.Depth.Await("vendor:100", 100)
+    lua.execute("STUB.FireEvent('AUCTION_HOUSE_CLOSED')")                      # cancelled: the window says so
+    assert ns.Depth.status.text.startswith("The check of Thing stopped (auction house closed)"), ns.Depth.status.text
+
+
+def test_vendor_leads_that_cannot_reach_the_minimum_are_left_out_of_the_buy_rows():
+    # Seen in game 2026-12-05: nearly every checked lead was SKIP (a few units, a few copper each). Browse quantity
+    # x the best per-unit profit bounds the whole deal: under the minimum, the lead is never worth a click.
+    lua, ns = flips_client(BROWSE)
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    d = ns.Flips.found["vendor:100"]
+    assert (d.listed, d.profit) == (3, 150)                                  # at most 3 x 1s 50c = 4s 50c
+    keys = lambda: [r.key for r in ns.Flips.BuyRows(100000).values()]
+    for minimum, shown in [(5000, False), (451, False), (450, True), (100, True)]:
+        lua.execute("FIREForeverDB.settings.minFlipProfit = %d" % minimum)
+        assert ("vendor:100" in keys()) == shown, minimum
+        assert ns.Flips.tooSmall == (0 if shown else 1), minimum
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 5000")
+    assert "flips: 1 vendor leads left out" in "\n".join(log_lines(ns))
+    d.listed = None                                                          # unknown quantity: the check decides
+    assert "vendor:100" in keys()
+    d.listed = 3
+    d.depth = lua.eval("{ qty = 3, cost = 300, profit = 450, net = 250, at = time() }")
+    assert "vendor:100" in keys()                                            # live listings decide, not the bound
+    assert ns.Flips.ReachesMinimum(lua.eval("{ kind = 'relist', profit = 1, listed = 1 }")) is True
+
+
+def read_for(lua, ns, d, body):
+    """A live read of deal d as Depth.apply records it: judged against the settings and sell value in force now."""
+    dp = lua.eval("{ at = time(), cost = 100, " + body + " }")
+    dp.net, dp.minProfit, dp.minKind = ns.Depth.NetSell(d), ns.Flips.MinProfit(), ns.Flips.MinFor(d.kind, d.itemID)
+    return dp
+
+
+def test_checked_deals_that_are_not_worth_buying_are_dropped_and_counted_in_the_window():
+    lua, ns = ui_client()
+    g = lua.globals()
+    lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, "
+                "GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 100")
+    d = ns.Flips.found["vendor:100"]
+    for body, worth in [("qty = 0, profit = 0", False), ("qty = 5, profit = 99", False),
+                        ("qty = 5, profit = 99, partial = true", True), ("qty = 5, profit = 99, ownUnknown = true", True),
+                        ("qty = 0, profit = 0, partial = true", True), ("qty = 0, profit = 0, ownUnknown = true", True),
+                        ("qty = 0, profit = 0, unreadable = 2", True), ("qty = 5, profit = 100", True)]:
+        d.depth = read_for(lua, ns, d, body)
+        assert ns.Depth.NotWorth(d) == (not worth), body
+    d.depth = read_for(lua, ns, d, "qty = 0, profit = 0")
+    d.depth.at = lua.eval("time() - 100000")                                 # stale: check again
+    assert ns.Depth.NotWorth(d) is False
+    # review #122: a read judged under an older minimum or sell value says nothing under the new one
+    d.depth = read_for(lua, ns, d, "qty = 0, profit = 0")
+    assert ns.Depth.NotWorth(d) is True
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 50")
+    assert ns.Depth.NotWorth(d) is False
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 100 FIREForeverDB.settings.minVendorProfit = 7")
+    assert ns.Depth.NotWorth(d) is False
+    lua.execute("FIREForeverDB.settings.minVendorProfit = 100")
+    assert ns.Depth.NotWorth(d) is True
+    d.sellAt = 400
+    assert ns.Depth.NotWorth(d) is False
+    d.sellAt = 250
+    d.depth = read_for(lua, ns, d, "qty = 5, profit = 99")
+    ns.Depth.SetStatus("SKIP Thing: the 5 listed under the vendor price make only +99c together", "skip")
+    ns.UI.Show("Buy")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert "vendor:100" not in [i.key for i in shown_items(g) if i.key]
+    assert any(t.startswith("SKIP Thing:") for t in texts)                   # the verdict is in the window
+    assert any("1 checked and not worth buying" in t for t in texts)
+    assert printed(lua) == [] or not any("SKIP" in l for l in printed(lua))
+    lua.execute("time = function() return 1000000 + 1000 end")             # the status ages out of the window
+    ns.Changed("buy")
+    ns.UI.Show("Buy")
+    assert not any(isinstance(w._text, str) and w._text.startswith("SKIP Thing:") for w in g.STUB.frames.values())
+
+
+def test_a_completed_buy_is_withdrawn_when_its_basis_changes():
+    # review #122: BUY advice must not outlive the listings, gold or funding settings it was computed from.
+    def fresh_buy():
+        lua, ns, g = verdict_client(BOOK)
+        ns.Depth.Await("vendor:100", 100)
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        assert ns.Depth.CurrentStatus().kind == "buy"
+        return lua, ns, g
+    changes = [("GetMoney = function() return 99999 end", "your gold changed"),
+               ("FIREForeverDB.settings.reserveGold = 5", "your settings changed"),
+               ("FIREForeverDB.settings.minFlipProfit = 2000", "your settings changed"),
+               ("FIREForeverDB.settings.minVendorProfit = 5", "your settings changed"),
+               ("FIREForeverDB.reserveUnreadable = true", "your settings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth = nil", "the listings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth.at = time() - 100000", "the listings changed"),
+               ("FIREFOREVER_NS.Flips.found['vendor:100'].depth = { at = time() }", "the listings changed")]
+    for code, why in changes:
+        lua, ns, g = fresh_buy()
+        lua.globals().FIREFOREVER_NS = ns
+        lua.execute(code)
+        st = ns.Depth.CurrentStatus()
+        assert st.kind == "info" and why in st.text and "withdrawn" in st.text and "BUY " not in st.text[:4], (code, st.text)
+        assert ns.Depth.CurrentStatus().text == st.text                       # stays withdrawn, no new BUY by itself
+    for event in ["COMMODITY_PURCHASE_SUCCEEDED", "AUCTION_HOUSE_CLOSED"]:
+        lua, ns, g = fresh_buy()
+        g.STUB.FireEvent(event)
+        st = ns.Depth.CurrentStatus()
+        assert st.kind == "info" and "withdrawn" in st.text and st.text.startswith("The BUY advice for Thing"), event
+    lua, ns, g = fresh_buy()                                                  # a new search on a deal withdraws it
+    lua.execute(AH_READY)
+    lua.execute("Auctionator = { API = { v1 = { MultiSearchExact = function(c, n) end } } }")
+    g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+    ns.Handoff.Buy(lua.eval("{ key = 'vendor:100', kind = 'vendor', itemID = 100, buy = 90, sellAt = 250 }"))
+    assert "withdrawn" not in ns.Depth.CurrentStatus().text and ns.Depth.CurrentStatus().kind == "info"
+    lua, ns, g = fresh_buy()                                                  # unchanged basis: the BUY stands
+    assert ns.Depth.CurrentStatus().kind == "buy"
+
+
+def test_a_completed_buy_is_withdrawn_when_another_item_is_searched():
+    # review #122: manual searches of another item (commodity or not) withdraw BUY advice and redraw the window.
+    for event, arg in [("COMMODITY_SEARCH_RESULTS_UPDATED", "4242"), ("ITEM_SEARCH_RESULTS_UPDATED", "{ itemID = 4242 }")]:
+        for api in (True, False):                                             # also with the item API missing
+            lua, ns, g = verdict_client(BOOK)
+            ns.Depth.Await("vendor:100", 100)
+            g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+            assert ns.Depth.CurrentStatus().kind == "buy"
+            lua.execute("C_AuctionHouse.GetNumItemSearchResults = " + ("function() return 0 end" if api else "nil")
+                        + " REDRAWS = 0")
+            lua.globals().FIREFOREVER_NS = ns
+            lua.execute("local orig = FIREFOREVER_NS.Changed FIREFOREVER_NS.Changed = function(...) REDRAWS = REDRAWS + 1 "
+                        "return orig(...) end")
+            g.STUB.FireEvent(event, lua.eval(arg))
+            assert ns.Depth.status.kind == "info" and "withdrawn (results for another item)" in ns.Depth.status.text, \
+                (event, api, ns.Depth.status.text)
+            assert lua.eval("REDRAWS") >= 1, (event, api)
+    lua, ns, g = verdict_client(BOOK)                                         # the BUY's own item keeps it
+    ns.Depth.Await("vendor:100", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Depth.CurrentStatus().kind == "buy"
 
 
 def test_money_short_never_overstates():
@@ -2996,7 +3137,7 @@ def test_atrdb_says_why_when_unreadable():
     assert len(list(ns.AtrDB.Points(100).values())) == 0
 
 
-def test_vendor_tab_lists_only_vendor_flips():
+def test_buy_tab_is_the_only_deal_list_and_vendor_deals_lead_it():
     lua, ns = ui_client()
     g = lua.globals()
     lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
@@ -3005,10 +3146,11 @@ def test_vendor_tab_lists_only_vendor_flips():
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     kinds = sorted(r.kind for r in ns.Flips.BuyRows(100000).values())
     assert "vendor" in kinds
-    ns.UI.Show("Vendor")
+    assert "Vendor" not in list(ns.UI.order.values())                       # no second tab with the same rows
+    ns.UI.Show("Buy")
     shown = [w.item for w in g.STUB.frames.values() if w.kind == "Button" and w.item is not None and w._shown is not False]
-    assert shown and all(i.kind == "vendor" for i in shown), [i.kind for i in shown]
-    assert g.FIREForeverFrame.heading._text == "Vendor deals"
+    assert shown and any(i.kind == "vendor" for i in shown) and not any(i.recipeID for i in shown)
+    assert g.FIREForeverFrame.heading._text == "Buy"
 
 
 CRAFT = """
@@ -3046,8 +3188,8 @@ def test_crafts_find_vendor_backed_profit_from_remembered_recipes():
     assert [(r.recipeID, r.vendor.revenue, r.cost, r.vendor.profit) for r in rows] == [(1, 500, 150, 350)]
     assert rows[0].reagents[1].source == "merchant?" and skipped["not profitable"] == 1   # cached: an estimate
     assert rows[0].ah is None and rows[0].ahWhy == "not enough AH history"
-    ns.UI.Show("Vendor")
-    assert not any(i.recipeID for i in shown_items(g))                       # craft rows moved out of Vendor
+    ns.UI.Show("Buy")
+    assert not any(i.recipeID for i in shown_items(g))                       # craft rows are not in the Buy list
     ns.UI.Show("Professions")
     assert any(i.recipeID == 1 for i in shown_items(g))
     texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
@@ -3487,7 +3629,7 @@ def test_buy_view_shows_the_plan():
 
 
 def test_funded_plans_redraw_when_gold_or_bags_change_in_every_view():
-    for view in ("Buy", "Vendor"):                                        # each in its own client
+    for view in ("Buy",):
         lua, ns = ui_client()
         lua.execute("C_AuctionHouse = { GetBrowseResults = function() return " + BROWSE + " end }" + DEPTH)
         g = lua.globals()
@@ -3606,7 +3748,7 @@ def test_ui_opens_every_view_without_errors():
     lua.execute("ERRS = {} seterrorhandler(function(e) ERRS[#ERRS+1] = e end)")
     g.STUB.Slash("/fireforever", "")
     assert g.FIREForeverFrame.IsShown(g.FIREForeverFrame)
-    for tab in ("Overview", "Buy", "Vendor", "Sell", "Market", "Portfolio", "Reports", "Settings"):
+    for tab in ("Overview", "Buy", "Sell", "Market", "Portfolio", "Reports", "Settings"):
         ns.UI.Select(tab)
     assert g.FIREForeverFrame.heading._text == "Settings"
     footer = g.FIREForeverFrame.footer._text
@@ -5405,12 +5547,13 @@ def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
     assert not any(s.startswith("-") for s in texts)                                  # no losses or dashes
     lua.execute("C_AuctionHouse = { IsThrottledMessageSystemReady = function() return READY ~= false end, GetBrowseResults = function() return " + BROWSE + " end }")
     g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    ns.UI.Show("Vendor")
+    ns.UI.Show("Buy")
     keys = [i.key for i in shown_items(g) if i.key]
     assert keys, "a vendor deal is listed"
-    ns.Flips.found[keys[0]].depth = lua.eval("{ qty = 0, cost = 0, profit = 0, net = 1, at = time() }")
+    deal = ns.Flips.found[keys[0]]
+    deal.depth = read_for(lua, ns, deal, "qty = 0, profit = 0")
     ns.Changed("buy")
-    ns.UI.Show("Vendor")
+    ns.UI.Show("Buy")
     assert keys[0] not in [i.key for i in shown_items(g) if i.key]                     # nothing at a profit now
     assert not any(w._text == "none at price" for w in g.STUB.frames.values())
 

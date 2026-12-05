@@ -267,11 +267,20 @@ function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
         .. "cut, minus the deposit.%s", name, money(r.unit), where, ns.Deals.POST_HOURS, money(r.net), paid)
 end
 
--- Buy row clicked. Returns the message shown (for tests).
+-- Buy-click feedback goes to the Buy window's status line, not chat. Returns the message (for tests).
+local function tell(kind, fmt, ...)
+    local msg = string.format(fmt, ...)
+    ns.Log("handoff: %s", msg)
+    if ns.Depth then ns.Depth.SetStatus(msg, kind) end
+    return msg
+end
+
+-- Buy row clicked: the search starts, and BUY or SKIP follows in the window when the listings load.
 function Handoff.Buy(row)
     local name = ns.Prices.Item(row.itemID) or ("item " .. row.itemID)
     if row.kind ~= "vendor" then
-        return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
+        return tell("info", "%s: market estimate only. Deposits and resale outcomes are unverified; no purchase "
+            .. "advised.", name)
     end
     -- One verdict context: armed just before the search is sent (its results can arrive at once), or for a search
     -- by hand; any earlier context is dropped when no search goes out.
@@ -282,14 +291,16 @@ function Handoff.Buy(row)
     elseif res ~= "ok" then
         ns.Depth.Cancel("search not sent: " .. tostring(res))
     end
-    if res == "busy" then return say("Not now (%s): click %s again in a moment.", busy, name) end
-    if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
-    if res == "combat" then return say("Not in combat.") end
+    if res == "busy" then return tell("info", "Not now (%s): click %s again in a moment.", busy, name) end
+    if res == "closed" then return tell("info", "Open the auction house first, then click %s again.", name) end
+    if res == "combat" then return tell("info", "Not in combat.") end
     if res == "manual" then
-        return say("Search \"%s\" in the AH by hand. Buy nothing until FIREForever says BUY or SKIP.", name)
+        return tell("info", "Search \"%s\" in the AH by hand. Buy nothing until FIREForever says BUY or SKIP.", name)
     end
-    if res == "failed" then return say("Auctionator search failed: click %s again in a moment.", name) end
-    return say("Searching %s in Auctionator. Buy nothing until FIREForever says BUY or SKIP.", name)
+    if res == "failed" then return tell("info", "Auctionator search failed: click %s again in a moment.", name) end
+    -- Results that arrived during the search already gave the verdict (or stopped the check): keep that text.
+    if not ns.Depth.pending and ns.Depth.status then return ns.Depth.status.text end
+    return tell("info", "Searching %s in Auctionator. Buy nothing until FIREForever says BUY or SKIP.", name)
 end
 
 -- One bag slot that still holds this item, tradeable and not locked. Fails closed: if binding or

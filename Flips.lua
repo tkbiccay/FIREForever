@@ -501,11 +501,24 @@ function Flips.OnBrowseResults(event, added)
     end
 end
 
+Flips.tooSmall = 0 -- vendor leads the last BuyRows left out (see ReachesMinimum)
+
+-- A vendor lead whose browse quantity (all listings at every price) times its per-unit profit (the best any unit
+-- can make: the browse price is the cheapest) is under the whole-deal minimum can never be funded, so it is not
+-- worth a click. Unknown quantity or live listings (fresh depth) are left to the check; kind other than vendor too.
+function Flips.ReachesMinimum(d)
+    if d.kind ~= "vendor" then return true end
+    local n = d.listed
+    if type(n) ~= "number" or n ~= n or n < 1 then return true end
+    if ns.Depth and ns.Depth.Fresh(d) then return true end
+    return d.profit * n >= Flips.MinProfit()
+end
+
 -- Rows for the Buy view, best profit per item first. Per item only: browse totalQuantity counts
 -- listings at every price, so "N at the lowest price" is not known.
 -- gold: your copper, to flag deals you cannot afford one of. Re-applies the current minimum.
 function Flips.BuyRows(gold)
-    local rows = {}
+    local rows, small = {}, 0
     for _, key in ipairs(Flips.order) do
         local d = Flips.found[key]
         local market = d.kind == "relist" or d.kind == "merchant"
@@ -513,8 +526,13 @@ function Flips.BuyRows(gold)
         local de = d.kind == "disenchant"
         local value = de and ns.Disenchant.Offer(d.itemID, d.itemKey, d.buy, ns.Disenchant.skill, d.source)
         if value then d.sellAt, d.profit = value, value - d.buy end
-        if d.profit >= Flips.MinFor(d.kind, d.itemID) and (not market or (sold and sold >= ns.Deals.MIN_SOLD))
-            and (not de or value) then
+        local show = d.profit >= Flips.MinFor(d.kind, d.itemID)
+            and (not market or (sold and sold >= ns.Deals.MIN_SOLD)) and (not de or value)
+        if show and not Flips.ReachesMinimum(d) then
+            show = false
+            small = small + 1
+        end
+        if show then
             if d.kind == "relist" then d.sold = sold end
             rows[#rows + 1] = { key = key, kind = d.kind, itemID = d.itemID, buy = d.buy, sellAt = d.sellAt,
                 profit = d.profit, listed = d.listed, days = d.days, where = d.where, seenAt = d.seenAt,
@@ -526,6 +544,11 @@ function Flips.BuyRows(gold)
         if a.profit ~= b.profit then return a.profit > b.profit end
         return a.key < b.key
     end)
+    if small ~= Flips.tooSmall then
+        ns.Log("flips: %d vendor leads left out: even buying every listed unit would make less than the minimum %s",
+            small, money(Flips.MinProfit()))
+    end
+    Flips.tooSmall = small
     return rows
 end
 

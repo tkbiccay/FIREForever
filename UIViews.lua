@@ -230,22 +230,23 @@ local function planText(alloc, tot)
         ns.Setting("reserveGold") > 0 and string.format(" (%dg kept back)", ns.Setting("reserveGold")) or "")
 end
 
--- Buy and Vendor flips share one view; kind filters the rows. The plan is always allocated across every deal,
--- so gold is never counted twice between the two tabs.
-local function buyView(content, kind)
+-- The one Buy list. Vendor deals (AH items cheaper than a vendor pays: sure profit) come first; resale and
+-- merchant rows are estimates only. The plan is allocated across every deal, so gold is never counted twice.
+local STATUS_COLOR = { buy = "good", skip = "warn", info = "accent" }
+local function buyView(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, kind == "vendor"
-        and ("AH items cheaper than a vendor pays. Buy them, then sell them to any vendor: sure profit. Click a row "
-            .. "with the AH open to see how many to buy.")
-        or ("Vendor deals first. Click a vendor deal with the AH open to check live prices and see "
-            .. "how many to buy. Resale and merchant rows are estimates only."))
+    note(v, "Click a vendor deal with the AH open. The search starts and the answer shows below: BUY (how many, "
+        .. "price limits, profit) or SKIP. Buy only after BUY. Resale and merchant rows are estimates only.")
     local plan = UI.Text(v, "GameFontHighlightSmall", C.text)
     plan:SetPoint("TOPLEFT", 0, -26)
     plan:SetPoint("RIGHT", v, "RIGHT")
+    local status = UI.Text(v, "GameFontHighlightSmall", C.accent)
+    status:SetPoint("TOPLEFT", 0, -44)
+    status:SetPoint("RIGHT", v, "RIGHT")
     local tbl = UI.Table(v, { { "Item", 130 }, { "Then", 56 }, { "Price", 62, "RIGHT" },
         { "Sell for", 62, "RIGHT" }, { "Profit", 58, "RIGHT" }, { "Plan", 96, "RIGHT" }, { "Sells", 56, "RIGHT" } })
-    tbl:SetPoint("TOPLEFT", 0, -46)
+    tbl:SetPoint("TOPLEFT", 0, -78)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Handoff.Buy(d) end
     local cover = UI.Text(v, "GameFontDisableSmall", C.dim)
@@ -254,32 +255,28 @@ local function buyView(content, kind)
     function v.Refresh()
         ns.Flips.SweepPending()
         local s = ns.Flips.scan
-        cover:SetText(s.results == 0 and "No AH search yet this session." or string.format(
+        local coverText = s.results == 0 and "No AH search yet this session." or string.format(
             "Last search: %d items checked%s. Only profitable deals are listed.", s.evaluated,
-            ns.Flips.pendingCount > 0 and string.format(", %d still loading", ns.Flips.pendingCount) or ""))
+            ns.Flips.pendingCount > 0 and string.format(", %d still loading", ns.Flips.pendingCount) or "")
         local gold = GetMoney and GetMoney()
         local rows = ns.Flips.BuyRows(gold)
         local alloc, tot = ns.Depth.Plan(rows, gold)
-        -- Profitable now only: a deal whose fresh live listings hold nothing at a profitable price is hidden
-        -- (it returns when the listings change).
-        local live = {}
+        -- Worth a click only: a deal whose fresh live check found it not worth buying is dropped (it returns
+        -- when the listings change); so are leads that could never reach the minimum (counted in the footer).
+        local live, checked = {}, 0
         for _, r in ipairs(rows) do
-            local deal = ns.Flips.found[r.key]
-            local dp = deal and deal.depth
-            if not (dp and dp.qty == 0 and ns.Depth.Fresh(deal)) then live[#live + 1] = r end
+            if ns.Depth.NotWorth(ns.Flips.found[r.key]) then checked = checked + 1 else live[#live + 1] = r end
         end
         rows = live
-        if kind then
-            local only = {}
-            for _, r in ipairs(rows) do if r.kind == kind then only[#only + 1] = r end end
-            table.sort(only, function(a, b)
-                local pa, pb = alloc[a.key] and alloc[a.key].profit or 0, alloc[b.key] and alloc[b.key].profit or 0
-                if pa ~= pb then return pa > pb end
-                if a.profit ~= b.profit then return a.profit > b.profit end
-                return a.key < b.key
-            end)
-            rows = only
+        local cs = ns.Depth.CurrentStatus()
+        status:SetText(cs and cs.text or "")
+        color(status, C[STATUS_COLOR[cs and cs.kind or "info"]] or C.accent)
+        local small = ns.Flips.tooSmall or 0
+        if small + checked > 0 then
+            coverText = coverText .. string.format(" Left out: %d too small to be worth a click, %d checked "
+                .. "and not worth buying.", small, checked)
         end
+        cover:SetText(coverText)
         local text = planText(alloc, tot)
         plan:SetText(text or "No funded plan. Check vendor deals with the AH open.")
         color(plan, text and C.good or C.dim)
@@ -344,7 +341,6 @@ local function buyView(content, kind)
 end
 
 views.Buy = function(content) return buyView(content) end
-views.Vendor = function(content) return buyView(content, "vendor") end
 
 -- Professions: remembered recipes, priced at the cheaper of AH and merchant (merchant prices are leads). Vendor
 -- column: the vendor exit (P0) at those prices, an estimate until planned. AH column: market risk (P1), shown,
