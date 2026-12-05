@@ -41,19 +41,31 @@ function Handoff.Search(itemID, name)
 end
 
 -- Whether an item may sit in the AH Sell slot, apart from the price advice (which ends when its listings are
--- read). True while an item FIREForever placed is still locked in its bag slot, or while the AH shows a Sell tab
--- (a hand-placed item cannot be told apart: conservative), or when the tab cannot be told.
-Handoff.held = nil -- { itemID, slot } placed by a Sell click
+-- read). Needs positive evidence of a safe state: an item FIREForever placed counts until its bag slot is read as
+-- unlocked or empty (a failed or unclear read keeps it), and with the AH open the frame must show a known
+-- non-Sell tab (a hand-placed item cannot be seen; a missing frame, mode or constant counts as busy).
+Handoff.held = nil -- { itemID, slot } placed by a Sell click; cleared on a confirmed release or AH close
 function Handoff.SellSlotBusy()
     local h = Handoff.held
     if h then
-        local okI, info = pcall(C_Container.GetContainerItemInfo, h.slot[1], h.slot[2])
-        if okI and type(info) == "table" and info.isLocked == true then return true end
-        Handoff.held = nil -- released: back in the bag, posted or moved
+        local cc = rawget(_G, "C_Container")
+        local get = type(cc) == "table" and cc.GetContainerItemInfo
+        local okI, info = false, nil
+        if type(get) == "function" then okI, info = pcall(get, h.slot[1], h.slot[2]) end
+        if okI and info == nil then
+            Handoff.held = nil -- the slot is empty: the item was posted or moved
+        elseif okI and type(info) == "table" and info.isLocked == false then -- a secret is never == false
+            Handoff.held = nil -- back in the bag, unlocked
+        else
+            return true
+        end
     end
+    if not Handoff.ahOpen then return false end
     local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
-    if type(f) ~= "table" or type(modes) ~= "table" then return false end -- no AH frame: nothing can be held
-    if f.displayMode == nil then return true end
+    if type(f) ~= "table" or type(modes) ~= "table" or modes.CommoditiesSell == nil or modes.ItemSell == nil
+        or f.displayMode == nil then
+        return true
+    end
     return f.displayMode == modes.CommoditiesSell or f.displayMode == modes.ItemSell
 end
 

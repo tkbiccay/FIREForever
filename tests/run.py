@@ -475,7 +475,10 @@ C_Container = {
 
 
 AH_READY = ("C_AuctionHouse = C_AuctionHouse or {} C_AuctionHouse.IsThrottledMessageSystemReady = "
-            "C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end")
+            "C_AuctionHouse.IsThrottledMessageSystemReady or function() return READY ~= false end "
+            "AuctionHouseFrameDisplayMode = AuctionHouseFrameDisplayMode or { Buy = 1, CommoditiesSell = 2, "
+            "ItemSell = 3 } AuctionHouseFrame = AuctionHouseFrame or {} "
+            "AuctionHouseFrame.displayMode = AuctionHouseFrame.displayMode or 1")
 
 
 def ui_client():
@@ -1817,12 +1820,36 @@ def test_sell_slot_stays_busy_after_the_advice_ends_and_on_a_sell_tab():
     lua.execute("for k in pairs(LOCKED or {}) do LOCKED[k] = nil end "
                 "local f = C_Container.GetContainerItemInfo C_Container.GetContainerItemInfo = function(b, s) "
                 "local i = f(b, s) if type(i) == 'table' then i.isLocked = false end return i end")
+    lua.execute("AuctionHouseFrame.displayMode = 1")                         # back on the Buy tab
     assert "Searching" in ns.Handoff.Buy(row)                                   # released: searches again
     lua.execute("AuctionHouseFrameDisplayMode = { Buy = 1, CommoditiesSell = 2, ItemSell = 3 } "
                 "AuctionHouseFrame = AuctionHouseFrame or {} AuctionHouseFrame.displayMode = 2 SEARCHED = nil")
     assert "Sell slot" in ns.Handoff.Buy(row) and g.SEARCHED is None           # on a Sell tab: maybe placed by hand
     lua.execute("AuctionHouseFrame.displayMode = 1")
     assert "Searching" in ns.Handoff.Buy(row)
+
+
+def test_sell_slot_needs_positive_evidence_of_a_safe_state():
+    row = "{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }"
+    for setup in ("AuctionHouseFrameDisplayMode = nil",                         # constants missing
+                  "AuctionHouseFrameDisplayMode = { Buy = 1 }",                  # Sell constants missing
+                  "AuctionHouseFrame.displayMode = nil",                         # tab unknown
+                  "AuctionHouseFrame = nil"):                                    # frame missing
+        lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
+        g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
+        lua.execute(setup)
+        assert "Sell slot" in ns.Handoff.Buy(lua.eval(row)) and g.SEARCHED is None, setup
+    for read in ("error('x')", "return { isLocked = 'S' }", "return { }"):     # lock read fails or is unclear
+        lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+        lua.execute("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
+        ns.Handoff.Sell(ah)
+        lua.execute("AuctionHouseFrame.displayMode = 1 C_Container.GetContainerItemInfo = function() %s end" % read)
+        assert "Sell slot" in ns.Handoff.Buy(lua.eval(row)) and g.SEARCHED is None, read
+        assert ns.Handoff.held is not None, read                                 # kept until a confirmed release
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    ns.Handoff.Sell(ah)
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")
+    assert ns.Handoff.held is None                                               # AH closed: released
 
 
 def test_ah_handoffs_fail_closed_while_the_ah_is_busy_or_unknown():
@@ -1931,14 +1958,16 @@ SELL_SLOT = """
 GetTime = function() return CLOCK or 0 end
 ItemLocation = { CreateFromBagAndSlot = function(self, b, s) return { bag = b, slot = s } end }
 LOCKED = {}
-AuctionHouseFrame = { SetPostItem = function(self, loc)
+AuctionHouseFrameDisplayMode = { Buy = 1, CommoditiesSell = 2, ItemSell = 3 }
+AuctionHouseFrame = { displayMode = 1, SetPostItem = function(self, loc)
   POSTED = loc.bag .. ":" .. loc.slot
   if not NO_LOCK then LOCKED[POSTED] = true end
+  self.displayMode = AuctionHouseFrameDisplayMode.CommoditiesSell -- placing an item opens the Sell tab
 end }
 local f = C_Container.GetContainerItemInfo
 C_Container.GetContainerItemInfo = function(b, s)
   local i = f(b, s)
-  if i and LOCKED[b .. ":" .. s] then i.isLocked = true end
+  if i then i.isLocked = LOCKED[b .. ":" .. s] and true or false end
   return i
 end
 """
