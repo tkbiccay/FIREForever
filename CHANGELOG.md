@@ -5,6 +5,9 @@
 - Plans stay current (audit #99, #107): Buy, Vendor and Professions redraw their funded plan when your gold, bags
   or keep list change and age it every 30 seconds; the next step counts only deals not yet checked, and away from
   the AH it never puts checking deals before selling what you hold.
+- Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
+  again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
+  dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
 
 ## 0.28.1 - 2026-12-04
 

@@ -341,6 +341,10 @@ function Depth.Plan(rows, gold)
                 .. "listings after every planned unit, then set aside)", n, id)
         end
     end
+    if ns.db and ns.db.reserveUnreadable then -- damaged reserve: spend nothing until the player sets it
+        ns.Log("plan: gold reserve setting damaged, nothing funded until it is set again")
+        gold = 0
+    end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
     return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books, held)
 end
