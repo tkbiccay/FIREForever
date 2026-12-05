@@ -7,6 +7,20 @@
   stock and Favor offers get an AH value only when known to be tradable with one price; Favor offers rank by the
   total gold your Favor buys and are called recorded offers to check at the vendor (cached, at most 20 item loads a
   time); a recipe whose output has no price says so instead of "not profitable"; profession probes are guarded.
+- AH mail (audit #98, #106): a multi-item invoice with no total is never booked at the per-item price; a settled
+  invoice that cannot be recorded is remembered until that same mail is recorded (or you run `/fireforever ledger
+  ack`), and reports for its period, and for a purchase every later period, say some data is missing.
+- AH reliability (audit #100, #101): a background relist check never overwrites a newer sighting of the same item,
+  and an older (cached) price never replaces a newer one; Buy, Sell and craft searches wait ("Not now") while a
+  scan is running, an item is in the Sell slot, or the AH is not ready, instead of interrupting it (check 38).
+- Plans stay current (audit #99, #107): Buy, Vendor and Professions redraw their funded plan when your gold, bags
+  or keep list change and age it every 30 seconds; the next step counts only deals not yet checked, and away from
+  the AH it never puts checking deals before selling what you hold.
+- Damaged saved ledger entries (audit #103) are set aside on load (ledger.damaged, never replayed, never lost);
+  profit reports say how many and stay marked incomplete.
+- Damaged saved data fails safe (audit #102, #104, #105): a damaged gold reserve pauses buy plans until you set it
+  again (never a smaller reserve); other damaged settings return to their defaults; damaged price or gold history is
+  dropped and the price count recounted; the alt-junk next step waits for an unreadable keep list to be reset.
 
 ## 0.28.1 - 2026-12-04
 

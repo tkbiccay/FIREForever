@@ -391,6 +391,101 @@ end
 -- inferred = true marks an event worked out from indirect evidence: reported apart.
 -- An event dated at or before the checkpoint (a late invoice) cannot be replayed in order: it is kept in
 -- L.late, never counted, and reported as such; its id is known, so it is not imported again.
+-- A stored event is usable for replay: the same rules Add enforces, on what Add stores (time may be the seen time,
+-- craft carries at and its copied reagents, a void reason may be set). Pure.
+local KINDS = { buy = true, sell = true, deposit = true, craft = true }
+function Ledger.StoredOK(e)
+    if type(e) ~= "table" or type(e.id) ~= "string" or not KINDS[e.kind] or type(e.item) ~= "string" then
+        return false
+    end
+    if not int(e.t) or not pos(e.qty) or not int(e.gross) or e.gross < 0 then return false end
+    if e.n ~= nil and not int(e.n) then return false end
+    if e.itemID ~= nil and not pos(e.itemID) then return false end
+    if e.fee ~= nil and (not int(e.fee) or e.fee < 0 or e.fee > e.gross) then return false end
+    if e.deposit ~= nil and not pos(e.deposit) then return false end
+    if e.seen ~= nil and (not int(e.seen) or e.kind ~= "buy") then return false end
+    if e.arrived ~= nil and (not int(e.arrived) or e.arrived < e.t) then return false end
+    if e.void ~= nil and type(e.void) ~= "string" then return false end
+    if e.inferred ~= nil and e.inferred ~= true then return false end
+    if e.kind == "craft" then
+        if not pos(e.itemID) or e.gross ~= 0 or (e.at ~= nil and (not int(e.at) or e.at > e.t)) then return false end
+        if not array(e.reagents, function(r)
+            return type(r) == "table" and type(r.item) == "string" and pos(r.itemID) and pos(r.qty)
+        end) or #e.reagents == 0 then return false end
+    elseif e.reagents ~= nil or e.at ~= nil then
+        return false
+    end
+    return true
+end
+
+-- On load: every saved event list becomes dense and holds only usable events. Damaged entries are moved,
+-- untouched, to L.damaged (never replayed, never lost); their ids are released so a clean copy can be
+-- recorded again. Reports stay marked incomplete while L.damaged holds anything. Returns how many were moved.
+function Ledger.Sanitize(L)
+    local moved, released = 0, {}
+    local function aside(from, key, e)
+        L.damaged = type(L.damaged) == "table" and L.damaged or {}
+        L.damaged[#L.damaged + 1] = { from = from, key = tostring(key), event = e }
+        moved = moved + 1
+    end
+    -- ids: a damaged set is kept aside and rebuilt from the events kept below (dedup evidence of folded events is
+    -- lost with it: history is marked incomplete by the damaged entry).
+    if type(L.ids) ~= "table" then
+        if L.ids ~= nil then
+            aside("ids", "ids", L.ids)
+        elseif L.base ~= nil then -- history was folded: the dedup evidence for it is gone
+            aside("ids", "ids", "missing")
+        end
+        L.ids = {}
+    else -- every entry must be a string id set to true; anything else is set aside
+        for k, v in pairs(L.ids) do
+            if type(k) ~= "string" or v ~= true then
+                aside("ids", k, v)
+                L.ids[k] = nil
+            end
+        end
+    end
+    local seen = {}
+    for _, f in ipairs({ "events", "late" }) do
+        local list = L[f]
+        if list ~= nil then
+            local nums, others, clean = {}, {}, {}
+            if type(list) == "table" then
+                for k in pairs(list) do
+                    if type(k) == "number" then nums[#nums + 1] = k else others[#others + 1] = k end
+                end
+                table.sort(nums)
+            else
+                aside(f, f, list)
+                list = {}
+            end
+            for _, k in ipairs(nums) do
+                local e = list[k]
+                if Ledger.StoredOK(e) and not seen[e.id] then
+                    if e.kind == "craft" and e.at == nil then e.at = e.t end -- older valid record: same moment
+                    seen[e.id] = true
+                    clean[#clean + 1] = e
+                else -- damaged, or a second copy of an id already kept: never replayed twice
+                    aside(f, k, e)
+                    if type(e) == "table" and type(e.id) == "string" then released[e.id] = true end
+                end
+            end
+            for _, k in ipairs(others) do
+                aside(f, k, list[k])
+                if type(list[k]) == "table" and type(list[k].id) == "string" then released[list[k].id] = true end
+            end
+            L[f] = clean
+        else
+            L[f] = f == "events" and {} or nil
+        end
+    end
+    -- Every kept event is known; an id set aside is released (a clean copy may be recorded again) only if no kept
+    -- event claims it.
+    for id in pairs(seen) do L.ids[id] = true end
+    for id in pairs(released) do if not seen[id] then L.ids[id] = nil end end
+    return moved
+end
+
 function Ledger.Add(db, ev)
     local L = db.ledger
     if type(ev) ~= "table" or type(ev.id) ~= "string" then return nil, "no id" end
@@ -508,7 +603,7 @@ function Ledger.Compact(db, keep)
     -- are pruned; newer ids stay, so a folded event is never re-imported.
     local limit = cutT - 31 * 86400
     for id in pairs(L.ids) do
-        local hour = tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
+        local hour = type(id) == "string" and tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
         if hour and hour * 3600 < limit then L.ids[id] = nil end
     end
     Ledger.lastDropped = count -- the adapter logs it
@@ -552,9 +647,22 @@ function Ledger.Report(db, fromT, toT, now)
     r.profit = r.profit - r.netDeposits
     r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
     r.late = type(L.late) == "table" and #L.late or 0
+    -- Settled invoices that could not be recorded (Mail.lua): a sale or purchase may be missing in their period.
+    r.unrecorded = 0
+    -- A missing sale belongs to its own period; a missing purchase also leaves every later period's cost basis
+    -- uncertain (FIFO); an unknown date counts everywhere.
+    for _, u in pairs(type(L.unresolved) == "table" and L.unresolved or {}) do
+        local ut = type(u) == "table" and tonumber(u.t) or nil
+        local buy = type(u) == "table" and u.kind == "buyer"
+        if not ut or ((buy or not fromT or ut >= fromT) and (not toT or ut <= toT)) then
+            r.unrecorded = r.unrecorded + 1
+        end
+    end
+    r.damaged = type(L.damaged) == "table" and #L.damaged or 0
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))
-    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0) or nil
+    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.damaged > 0
+        or r.unrecorded > 0) or nil
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end

@@ -715,8 +715,10 @@ function Crafts.Search(r)
         if not name then return ns.Print("Item data still loading: try again in a moment.") end
         names[#names + 1] = name
     end
-    local status = ns.Handoff.SearchNames(names)
-    if status == "ok" then
+    local status, busy = ns.Handoff.SearchNames(names)
+    if status == "busy" then
+        ns.Print(string.format("Not now (%s): click again in a moment.", tostring(busy)))
+    elseif status == "ok" then
         Crafts.shopping = { recipeID = r.recipeID, name = r.name, owner = charKey(), at = time and time() or 0 }
         ns.Print(string.format("Searching the reagents for %s: FIREForever reads the listings and plans how many "
             .. "to craft. You buy and craft.", tostring(r.name)))

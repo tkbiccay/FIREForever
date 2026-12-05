@@ -123,8 +123,14 @@ views.Overview = function(content)
         color(cards.gold.sub, not g.change and C.dim or g.change >= 0 and C.good or C.bad)
 
         local buy = ns.Flips.BuyRows(gold)
+        -- Leads still worth a click: vendor deals not yet checked, or whose check has aged out. A fresh check
+        -- that found nothing profitable, or what gold cannot fund, is not a step to repeat.
+        local spendable = math.max(0, (gold or 0) - (ns.Setting("reserveGold") or 0) * 10000)
+        if ns.db and ns.db.reserveUnreadable then spendable = 0 end
         local actionable = 0
-        for _, row in ipairs(buy) do if row.kind == "vendor" then actionable = actionable + 1 end end
+        for _, row in ipairs(buy) do
+            if ns.Depth.Actionable(ns.Flips.found[row.key], spendable) then actionable = actionable + 1 end
+        end
         cards.buy.title:SetText("OPPORTUNITIES  >")
         cards.buy.value:SetText(#buy == 0 and "None yet" or (#buy == 1 and "1 deal" or (#buy .. " deals")))
         local alloc, plan = ns.Depth.Plan(buy, gold)
@@ -764,7 +770,9 @@ views.Reports = function(content)
         local notes = {}
         if r.incomplete then
             notes[#notes + 1] = "Some data is missing for this period (older version or summarised history"
-                .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "") .. ")."
+                .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "")
+                .. ((r.unrecorded or 0) > 0 and string.format("; %d AH mails could not be read", r.unrecorded) or "")
+                .. ((r.damaged or 0) > 0 and string.format("; %d damaged entries set aside", r.damaged) or "") .. ")."
         end
         if r.unknownUnits > 0 then
             notes[#notes + 1] = string.format("%d units sold with no recorded purchase: %s of sales not counted as "
@@ -864,10 +872,10 @@ views.Settings = function(content)
         local function load() e:SetText(string.format("%g", ns.Setting(key) / scale)) end
         e:SetScript("OnEnterPressed", function()
             local n = tonumber(e:GetText())
-            local min = (key == "staleDays" or key == "reserveGold" or key == "goalGold") and 0 or 1
             if key == "relistCapPct" and n then n = math.min(n, 100) end
-            if n and n >= min and n < math.huge then
+            if n and ns.SettingValid(key, n * scale) then -- the same rule saved values must meet
                 ns.db.settings[key] = n * scale
+                if key == "reserveGold" then ns.db.reserveUnreadable = nil end
                 ns.Log("settings: %s = %d", key, n * scale)
                 ns.Changed("settings")
             end
