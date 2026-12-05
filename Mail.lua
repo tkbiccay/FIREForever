@@ -65,14 +65,99 @@ function Mail.Quantity(inv, attach)
     return found[1][2], table.concat(names, "+")
 end
 
+-- Unresolved settled invoices (pure, after a whole inbox read). markers: { [key] = { ident, hour, expires, kind,
+-- item, why, t } }; oks / fails: { ident, hour, expires } of this read (expires: when that mail expires, to the
+-- second, or nil when its age is not precise). A marker is cleared only on positive evidence that its own mail
+-- was recorded: one clean read of the same identity expiring at the same moment (MATCH_SECONDS), with no other
+-- mail of that identity close enough to be confused with it (else it is marked ambiguous and kept). A marker
+-- whose mail had no precise age (one per unreadable mail, reused across reads), was ambiguous, or was collected
+-- unreadable stays until the player acknowledges it
+-- (/fireforever ledger ack). Markers are dated at the trade (arrival, minus the sale delay for sales); unknown
+-- arrival: t nil (every period).
+Mail.MATCH_SECONDS = 10
+local function sameMail(a, b) return a and b and math.abs(a - b) <= Mail.MATCH_SECONDS end
+function Mail.Reconcile(markers, oks, fails)
+    local claimed, used = {}, {}
+    -- Another mail of the same identity this close in expiry cannot be told apart from it: ambiguous.
+    local function crowded(ident, exp, self)
+        for _, list in ipairs({ oks, fails }) do
+            for _, x in ipairs(list) do
+                if x ~= self and x.ident == ident and x.expires and math.abs(x.expires - exp) <= 2 * Mail.MATCH_SECONDS
+                then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    for _, f in ipairs(fails) do
+        local hit
+        for key, m in pairs(markers) do
+            -- the same mail failing again: same expiry when dated; an undated marker of that identity otherwise
+            if not claimed[key] and type(m) == "table" and m.ident == f.ident
+                and ((f.expires and sameMail(m.expires, f.expires)) or (not f.expires and not m.expires)) then
+                hit = key
+                break
+            end
+        end
+        if not hit then
+            local k = 1
+            repeat
+                hit = f.ident .. "|" .. tostring(f.expires or "?") .. "#" .. k
+                k = k + 1
+            until not markers[hit] and not claimed[hit]
+            markers[hit] = { ident = f.ident, hour = f.hour, expires = f.expires, kind = f.kind, item = f.item,
+                t = f.hour and (f.hour * 3600 - (f.kind == "seller" and Mail.SALE_DELAY or 0)) or nil }
+        end
+        local m = markers[hit]
+        m.why = f.why
+        if m.expires and crowded(f.ident, m.expires, f) then m.ambiguous = true end
+        claimed[hit] = true
+    end
+    -- Saved markers whose expiries overlap cannot be told apart either: all of them become ambiguous.
+    for k1, a in pairs(markers) do
+        if type(a) == "table" and a.expires then
+            for k2, b in pairs(markers) do
+                if k1 ~= k2 and type(b) == "table" and b.ident == a.ident and b.expires
+                    and math.abs(b.expires - a.expires) <= 2 * Mail.MATCH_SECONDS then
+                    a.ambiguous, b.ambiguous = true, true
+                end
+            end
+        end
+    end
+    for key, m in pairs(markers) do
+        if not claimed[key] and type(m) == "table" and m.expires and not m.ambiguous then
+            local found
+            for i, x in ipairs(oks) do
+                if not used[i] and x.ident == m.ident and sameMail(x.expires, m.expires) then
+                    if crowded(m.ident, m.expires, x) then -- two candidates: cannot tell which was ours
+                        m.ambiguous = true
+                        found = nil
+                        break
+                    end
+                    found = found or i
+                end
+            end
+            if found then
+                used[found] = true -- one clean read clears one marker
+                markers[key] = nil
+            end
+        end
+    end
+end
+
 function Mail.EventFrom(inv, hour, attach)
     if inv.type ~= "buyer" and inv.type ~= "seller" then return nil, "not a settled invoice" end
     if type(inv.item) ~= "string" or inv.item == "" then return nil, "no item name" end
     local qty, qtyFrom = Mail.Quantity(inv, attach)
     if not qty then return nil, qtyFrom end
-    -- The amount paid or received is `bid` (the mail frame shows it for both); buyout only if bid is 0.
-    local gross = (tonumber(inv.bid) or 0) > 0 and inv.bid or inv.buyout
-    gross = tonumber(gross)
+    -- The amount paid or received is `bid` (the mail frame shows it for both). Buyout is the price per item on
+    -- commodity invoices, so it stands for the total only when one item changed hands.
+    local gross = tonumber(inv.bid)
+    if not gross or gross <= 0 then
+        if qty ~= 1 then return nil, "total unknown" end
+        gross = tonumber(inv.buyout)
+    end
     if not gross or gross <= 0 or gross ~= math.floor(gross) then return nil, "amount unknown" end
     local kind = inv.type == "buyer" and "buy" or "sell"
     local fee = kind == "sell" and tonumber(inv.consignment) or nil -- missing: unknown, never assumed zero
@@ -158,6 +243,7 @@ function Mail.Scan()
     if not who then return ns.Log("mail: no character GUID, invoices not read") end
     local L, now = ns.db.ledger, time()
     if type(L.present) ~= "table" then L.present = {} end
+    if type(L.unresolved) ~= "table" then L.unresolved = {} end
     if type(L.ahSenders) ~= "table" then L.ahSenders = {} end
     if type(L.legacyClaims) ~= "table" then L.legacyClaims = {} end
     if not tonumber(L.scopedSince) then L.scopedSince = math.floor(now / 3600) end -- set once, on upgrade
@@ -166,6 +252,7 @@ function Mail.Scan()
     local complete = okN and whole(n) and whole(total) and total == n
     n = okN and whole(n) and n or 0
     local added, known, skipped, why, used = 0, 0, 0, {}, {}
+    local oks, fails = {}, {} -- settled invoices read (or known) and not readable this read, for the markers
     local unreadable = 0
     for i = 1, n do
         local okH, _, _, sender, subject, _, _, daysLeft = pcall(GetInboxHeaderInfo, i)
@@ -191,6 +278,15 @@ function Mail.Scan()
                 if okA then attach = { itemID = tonumber(aID), count = tonumber(aCount) } end
             end
             local ev, reason, id, same
+            -- A settled invoice that cannot be recorded is remembered (durably, once per invoice) until it is,
+            -- so reports know a sale or purchase may be missing even after the mail is collected.
+            local settled = iType == "buyer" or iType == "seller"
+            -- identity of this mail for unresolved-invoice markers: fields that do not change once readable
+            local ident = settled and table.concat({ who, tostring(iType), tostring(item), tostring(player) }, "|")
+                or nil
+            local mhour = okH and ageOK and daysLeft ~= math.floor(daysLeft) and arrivalHour(daysLeft, now) or nil
+            -- when this mail expires: the same for one mail across reads, different for another (to the second)
+            local mexp = mhour and math.floor(now + daysLeft * 86400 + 0.5) or nil
             if okH and ageOK and daysLeft ~= math.floor(daysLeft) then
                 local hour = arrivalHour(daysLeft, now)
                 ev, reason = Mail.EventFrom({ type = iType, item = item, player = player, bid = bid,
@@ -230,6 +326,11 @@ function Mail.Scan()
                 if ev.kind == "buy" and type(now) == "number" then ev.seen = math.floor(now) end
                 local res, bad = ns.Ledger.Add(ns.db, ev)
                 if res == nil then complete = false end
+                if ident then
+                    local list = res ~= nil and oks or fails
+                    list[#list + 1] = { ident = ident, hour = mhour, expires = mexp, kind = iType,
+                        item = tostring(item), why = tostring(bad) }
+                end
                 if res ~= nil then used[id], visitSeen[id] = true, true end -- only accepted or known events
                 if res then added = added + 1 elseif res == false then known = known + 1 else
                     skipped = skipped + 1
@@ -241,12 +342,18 @@ function Mail.Scan()
             elseif reason == "already recorded" then
                 known = known + 1
                 if id then used[id], visitSeen[id] = true, true end
+                if ident then oks[#oks + 1] = { ident = ident, hour = mhour, expires = mexp } end
             else
                 skipped = skipped + 1
                 why[reason] = (why[reason] or 0) + 1
+                if ident and reason ~= "not a settled invoice" then
+                    fails[#fails + 1] = { ident = ident, hour = mhour, expires = mexp, kind = iType,
+                        item = tostring(item), why = tostring(reason) }
+                end
             end
         end
     end
+    Mail.Reconcile(L.unresolved, oks, fails)
     -- Update which ids are in the inbox now (see above), dropping any older than a mail lifetime.
     for id in pairs(used) do if id:sub(1, #who + 1) == who .. "|" then present[id] = true end end
     if complete then
@@ -360,3 +467,22 @@ ns.RegisterEvent("PLAYER_LOGOUT", function()
     end
     burst = nil
 end) -- a pending burst still waits its quiet time
+
+-- Unread AH mails that could not be recorded stay in reports as missing until their own mail is read, or until
+-- the player says they are done with them.
+ns.AddCommand("ledger", "ack  - stop reporting AH mails that could not be read (they stay missing from totals)",
+    function(args)
+        local L = ns.db and ns.db.ledger
+        local n = 0
+        for _ in pairs(L and type(L.unresolved) == "table" and L.unresolved or {}) do n = n + 1 end
+        if (type(args) == "table" and args[1] or args) ~= "ack" then
+            return ns.Print(("%d AH mails could not be read. /fireforever ledger ack stops reporting them as "
+                .. "missing (their sales or purchases stay out of the totals)."):format(n))
+        end
+        if L then
+            L.acknowledged = (tonumber(L.acknowledged) or 0) + n
+            L.unresolved = {}
+        end
+        ns.Log("ledger: %d unresolved AH mails acknowledged", n)
+        ns.Print(("%d unread AH mails acknowledged."):format(n))
+    end)

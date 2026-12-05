@@ -58,6 +58,14 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             depth.unreadable = unreadable or 0
             if depth.unreadable > 0 then depth.partial = true end
             d.depth, changed = depth, true
+            -- What this check found, kept apart from depth (which any new search clears) for the next step:
+            -- valid while the deal's price and target are unchanged and for CHECK_SECONDS.
+            -- fundable: passes the same gates the plan uses (complete, readable, own auctions known, whole-deal
+            -- minimum profit at the setting in force).
+            Depth.checked[d.key] = { buy = d.buy, sellAt = d.sellAt, at = depth.at, qty = depth.qty,
+                minUnit = depth.lots and depth.lots[1] and depth.lots[1].unit or nil, minProfit = ns.Flips.MinProfit(),
+                fundable = depth.qty > 0 and not depth.partial and not depth.ownUnknown
+                    and depth.profit >= ns.Flips.MinProfit() }
             local maxUnit = math.min(ns.Deals.MaxBuy(net, minProfit) or 0, Depth.MaxCap(d) or math.huge)
             ns.Log("depth: %s %d (%s): %d units at or under %s, cost %s, profit %s%s%s", kind, itemID, source,
                 depth.qty, ns.Money.Format(maxUnit),
@@ -244,6 +252,26 @@ function Depth.OnPurchase()
     Depth.Invalidate("purchase made")
 end
 
+Depth.checked = {}
+Depth.CHECK_SECONDS = 1800
+-- Whether a vendor lead is still worth a click for the next step (not for funding: plans use fresh depth only).
+-- Not when a check of this same deal (same price, target and minimum-profit setting) found nothing the plan could
+-- fund (nothing profitable, below the whole-deal minimum, incomplete, unreadable or own auctions unknown), or what
+-- it found costs more per unit than the gold you can spend; nor when even its asking price is more than that.
+function Depth.Actionable(d, spendable)
+    if not d or d.kind ~= "vendor" then return false end
+    if type(spendable) == "number" and type(d.buy) == "number" and d.buy > spendable then return false end
+    local c = Depth.checked[d.key]
+    local now = time and time() or 0
+    if c and c.buy == d.buy and c.sellAt == d.sellAt and c.minProfit == ns.Flips.MinProfit()
+        and now - c.at >= 0 and now - c.at <= Depth.CHECK_SECONDS then
+        if not c.fundable then return false end
+        if type(spendable) == "number" and c.minUnit and c.minUnit > spendable then return false end
+        return not Depth.Fresh(d) -- a profitable check whose listings were cleared: worth checking again
+    end
+    return not (d.depth and Depth.Fresh(d))
+end
+
 function Depth.Fresh(d)
     local age = d.depth and time and time() - d.depth.at
     return age and age >= 0 and age <= Depth.FRESH_SECONDS
@@ -312,6 +340,10 @@ function Depth.Plan(rows, gold)
             ns.Log("plan: %d of item %d in bags count before buying (valued at replacement cost: the next "
                 .. "listings after every planned unit, then set aside)", n, id)
         end
+    end
+    if ns.db and ns.db.reserveUnreadable then -- damaged reserve: spend nothing until the player sets it
+        ns.Log("plan: gold reserve setting damaged, nothing funded until it is set again")
+        gold = 0
     end
     local reserve = (ns.Setting("reserveGold") or 0) * 10000
     return ns.Deals.Allocate(plans, gold or 0, reserve, ns.Setting("relistCapPct"), books, held)

@@ -40,15 +40,68 @@ function Handoff.Search(itemID, name)
     return Handoff.SearchNames({ name })
 end
 
--- The same for several items at once (a craft's reagents). Same answers as Search.
+-- Whether an item may sit in the AH Sell slot, apart from the price advice (which ends when its listings are
+-- read). Needs positive evidence of a safe state: an item FIREForever placed counts until its bag slot is read as
+-- unlocked or empty (a failed or unclear read keeps it), and with the AH open the frame must show a known
+-- non-Sell tab (a hand-placed item cannot be seen; a missing frame, mode or constant counts as busy).
+Handoff.held = nil -- { itemID, slot } placed by a Sell click; cleared on a confirmed release or AH close
+Handoff.SAFE_TABS = { "Buy", "ItemBuy", "CommoditiesBuy", "Auctions" } -- Blizzard display modes with no Sell slot
+-- A value the client hides in combat, or whose check fails, is never compared.
+local function isHidden(v)
+    local secret = rawget(_G, "issecretvalue")
+    if type(secret) ~= "function" then return false end
+    local ok, r = pcall(secret, v)
+    return not ok or r == true
+end
+function Handoff.SellSlotBusy()
+    local h = Handoff.held
+    if h then
+        local cc = rawget(_G, "C_Container")
+        local get = type(cc) == "table" and cc.GetContainerItemInfo
+        local okI, info = false, nil
+        if type(get) == "function" then okI, info = pcall(get, h.slot[1], h.slot[2]) end
+        if okI and info == nil then
+            Handoff.held = nil -- the slot is empty: the item was posted or moved
+        elseif okI and type(info) == "table" and not isHidden(info.isLocked) and info.isLocked == false then
+            Handoff.held = nil -- back in the bag, unlocked
+        else
+            return true
+        end
+    end
+    if not Handoff.ahOpen then return false end
+    local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
+    if type(f) ~= "table" or type(modes) ~= "table" then return true end
+    local mode = f.displayMode
+    if mode == nil or isHidden(mode) then return true end
+    for _, name in ipairs(Handoff.SAFE_TABS) do -- only tabs known to hold no Sell slot are safe
+        if modes[name] ~= nil and mode == modes[name] then return false end
+    end
+    return true
+end
+
+-- Why no AH query may be started now (nil: it may). Fails closed: one-click scan running (its request may still
+-- be out), an item possibly in the Sell slot (its listing query shares the throttle), or the AH not provably ready.
+function Handoff.Busy()
+    if ns.Scan and ns.Scan.Active() then return "a scan is running" end
+    if Handoff.SellSlotBusy() then return "an item may be in the Sell slot: use the Buy tab" end
+    local cah = rawget(_G, "C_AuctionHouse")
+    local ready = type(cah) == "table" and cah.IsThrottledMessageSystemReady
+    if type(ready) ~= "function" then return "AH readiness unknown" end
+    local ok, r = pcall(ready)
+    if not (ok and r == true) then return "the AH is busy" end
+    return nil
+end
+
+-- The same for several items at once (a craft's reagents). Same answers as Search, plus "busy" (and why).
 function Handoff.SearchNames(names)
     if not Handoff.ahOpen then return "closed" end
     if inCombat() then return "combat" end
+    local busy = Handoff.Busy()
+    if busy then return "busy", busy end
     local a = rawget(_G, "Auctionator")
     local api = type(a) == "table" and type(a.API) == "table" and a.API.v1
     if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" or #names == 0 then return "manual" end
     for _, n in ipairs(names) do if type(n) ~= "string" or n == "" then return "manual" end end
-    if ns.Scan then ns.Scan.Superseded("a Buy click searched") end
     Handoff.posting = nil -- a new search replaces the sell item's listings
     if ns.Depth then ns.Depth.Invalidate("new search") end
     ns.Flips.handoffUntil = (time and time() or 0) + 10 -- its results must not reset scan coverage
@@ -191,7 +244,8 @@ function Handoff.Buy(row)
     if row.kind ~= "vendor" then
         return say("%s: market estimate only. Deposits and resale outcomes are unverified; no purchase advised.", name)
     end
-    local res = Handoff.Search(row.itemID, name)
+    local res, busy = Handoff.Search(row.itemID, name)
+    if res == "busy" then return say("Not now (%s): click %s again in a moment.", busy, name) end
     if res == "closed" then return say("Open the auction house first, then click %s again.", name) end
     if res == "combat" then return say("Not in combat.") end
     if res == "manual" then
@@ -289,11 +343,11 @@ function Handoff.Sell(row)
         if lastClick.id == row.itemID and now - lastClick.at < 0.5 then return nil end -- double click
         lastClick.id, lastClick.at = row.itemID, now
     end
-    Handoff.posting = nil -- a new Sell click (not a double click) replaces any earlier post advice
     local price = string.format("Suggested %s each (%s after the cut)%s", money(row.unit),
         money(ns.Deals.Net(row.unit)), row.stale and ", price may be stale" or "")
     local s, why = sellableSlot(row)
     if not s then
+        Handoff.posting = nil -- this click replaces any earlier post advice
         ns.Bags.dirty = true
         ns.Changed("sell")
         if why == "unknown" then
@@ -301,8 +355,21 @@ function Handoff.Sell(row)
         end
         return say("%s is no longer in your bags, or is bound or locked; the list will refresh.", name)
     end
+    local busy = ns.Scan and ns.Scan.Active() and "a scan is running"
+    if not busy then
+        local cah = rawget(_G, "C_AuctionHouse")
+        local ready = type(cah) == "table" and cah.IsThrottledMessageSystemReady
+        local ok, r = false, nil
+        if type(ready) == "function" then ok, r = pcall(ready) end
+        if not (ok and r == true) then busy = "the AH is busy" end
+    end
+    if busy then -- placing the item makes the client query its listings: never while another query may be out
+        return say("Not now (%s): click %s again in a moment. %s.", busy, name, price) -- earlier advice kept
+    end
+    Handoff.posting = nil -- a new Sell click (not a double click) replaces any earlier post advice
     local placed, reason = toSellSlot(s)
     if placed then
+        Handoff.held = { itemID = row.itemID, slot = s }
         Handoff.posting = { itemID = row.itemID, slot = s, unit = row.unit, stale = row.stale and true or nil,
             at = time and time() or 0 }
         return say("%s is in the AH sell slot. %s. The price to post follows when its listings load.", name,
@@ -327,6 +394,6 @@ ns.RegisterEvent("PLAYER_LOGIN", function() -- after a /reload with the AH open
     local ah = rawget(_G, "AuctionHouseFrame")
     if type(ah) == "table" and type(ah.IsShown) == "function" then Handoff.ahOpen = ah:IsShown() and true or false end
 end)
-ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting = false, nil end)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting, Handoff.held = false, nil, nil end)
 -- A posted auction ends the advice for it (event name unverified on Forever: harmless if absent).
 ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function() Handoff.posting = nil end)

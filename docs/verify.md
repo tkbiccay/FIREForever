@@ -531,3 +531,13 @@ exist. Once matched, deposits can enter relist and craft -> AH estimates (roadma
 Favor), then up to three offers from your faction's Favor vendors with what a vendor pays. At the vendor
 (Redridge for Alliance, near the Crossroads for Horde), check one offer's Favor cost and the item's vendor price.
 Report a wrong balance, a wrong cost, or "you hold an unknown amount".
+
+## 38. AH busy guards (audit #101)
+
+At the AH, start a one-click Scan, then click a Buy row and a Sell row while it runs: each says "Not now (a scan is
+running)" and nothing is searched or placed. With an item in the Sell slot (after a Sell click, also after its price advice is printed, and when you placed it
+by hand on a Sell tab), click a Buy row: "Not now (an item may be in the Sell slot: use the Buy tab)". After the scan ends, both clicks work as before. Report any search or
+item placement that happens while the message says "Not now".
+Also, on the Browse/Buy tab: `/dump AuctionHouseFrame.displayMode, AuctionHouseFrameDisplayMode` and report the
+output. Searches are allowed only on tabs named Buy, ItemBuy, CommoditiesBuy or Auctions: if Forever names them
+differently, every Buy click says "Not now" until `Handoff.SAFE_TABS` is updated.
