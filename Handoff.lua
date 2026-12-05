@@ -159,12 +159,12 @@ function Handoff.DepositQuotes(itemID, slot, qty)
         if ok then where = l end
     end
     if type(commodity) ~= "function" and not where then return nil end
-    local out, secret = {}, rawget(_G, "issecretvalue")
+    local out = {}
     for d = 1, 3 do
         local ok, v = false, nil
         if type(commodity) == "function" then ok, v = pcall(commodity, itemID, d, qty) end
         if not (ok and type(v) == "number") and where then ok, v = pcall(item, where, d, qty) end
-        local hidden = type(secret) == "function" and select(2, pcall(secret, v)) == true
+        local hidden = ns.Hidden(v)
         if ok and not hidden and type(v) == "number" and v >= 0 and v == math.floor(v) then out[d] = v end
     end
     return out

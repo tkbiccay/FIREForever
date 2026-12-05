@@ -13,10 +13,12 @@ ns.Quests = Quests
 local pending = false -- the panel is open and a choice still lacks item data
 
 local function choiceID(i)
-    local link = type(GetQuestItemLink) == "function" and GetQuestItemLink("choice", i)
-    local id = type(link) == "string" and link:match("item:(%d+)")
+    local okL, link = false, nil
+    if type(GetQuestItemLink) == "function" then okL, link = pcall(GetQuestItemLink, "choice", i) end
+    local id = okL and not ns.Hidden(link) and type(link) == "string" and link:match("item:(%d+)")
     if id then return tonumber(id), link end
-    local _, _, _, _, _, itemID = GetQuestItemInfo("choice", i)
+    local ok, _, _, _, _, _, itemID = pcall(GetQuestItemInfo, "choice", i)
+    if not ok or ns.Hidden(itemID) then return nil, nil end
     return tonumber(itemID), nil
 end
 
@@ -27,13 +29,20 @@ function Quests.Advise()
         ns.Log("quest: reward API missing")
         return "none"
     end
-    local n = tonumber(GetNumQuestChoices()) or 0
+    local okN, nChoices = pcall(GetNumQuestChoices)
+    local n = okN and not ns.Hidden(nChoices) and tonumber(nChoices) or 0
     if n < 2 then return "none" end
     local today = ns.Flips.Today()
     local choices, links = {}, {}
     for i = 1, n do
         local itemID, link = choiceID(i)
-        local _, _, count = GetQuestItemInfo("choice", i)
+        local okC, _, _, count = pcall(GetQuestItemInfo, "choice", i)
+        count = okC and not ns.Hidden(count) and tonumber(count) or nil
+        if not count or count < 1 or count ~= math.floor(count) then -- never invent a quantity
+            if not pending then ns.Log("quest: choice %d quantity unreadable (%s)", i, tostring(count)) end
+            pending = true
+            return "wait"
+        end
         local info = itemID and ns.Prices.Class(itemID) or { cached = false }
         if not info.cached then
             local load = itemID and C_Item and C_Item.RequestLoadItemDataByID
@@ -43,7 +52,7 @@ function Quests.Advise()
             return "wait"
         end
         local ah = ns.Prices.Auction(itemID)
-        choices[i] = { count = tonumber(count) or 1, vendor = ns.Prices.Vendor(itemID), ah = ah,
+        choices[i] = { count = count, vendor = ns.Prices.Vendor(itemID), ah = ah,
             ageDays = ah and ns.Prices.AuctionAge(itemID) or nil, bindType = info.bindType,
             liquid = ah ~= nil and ns.Deals.Liquid(ns.AtrDB.Liquidity(itemID, today - 1)) or false }
         links[i] = link or select(2, ns.Prices.Item(itemID)) or ("item " .. itemID)

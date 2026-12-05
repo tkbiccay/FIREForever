@@ -42,8 +42,14 @@ function Crafts.ReadOpenProfession()
     end
     local okB, base = pcall(t.GetBaseProfessionInfo)
     if not okB or type(base) ~= "table" or not base.professionID or base.professionID == 0 then return nil end
-    if type(t.IsTradeSkillLinked) == "function" and t.IsTradeSkillLinked() then return nil end -- someone else's
-    if type(t.IsTradeSkillGuild) == "function" and t.IsTradeSkillGuild() then return nil end
+    -- someone else's (linked or guild) window, or a probe that fails: not this character's recipes
+    for _, name in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild" }) do -- each checked on its own
+        local probe = t[name]
+        if type(probe) == "function" then
+            local okP, other = pcall(probe)
+            if not okP or ns.Hidden(other) or (other ~= false and other ~= nil) then return nil end
+        end
+    end
     local ok, ids = pcall(t.GetAllRecipeIDs)
     if not ok or type(ids) ~= "table" then return nil end
     local learned = {}
@@ -560,6 +566,8 @@ function Crafts.RecipeStatus(e)
     local status, kind
     if not r then
         status, kind = "no price: " .. tostring(why), "none"
+    elseif r.vendorWhy == "output has no vendor price" and not r.ah then -- the output has no value to compare
+        status, kind = "no price for what it makes (" .. tostring(r.ahWhy or "no AH price") .. ")", "none"
     elseif r.vendor and r.vendor.profit >= ns.Flips.MinFor("vendor") then
         status, kind = "+" .. ns.Money.Short(r.vendor.profit) .. " sure", "sure"
     elseif r.ah and r.ah.profit >= ns.Flips.MinFor("relist") then

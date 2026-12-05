@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Audit P2 follow-ups (display and advice): hidden-value checks fail closed everywhere; quest rewards with an
+  unreadable quantity wait instead of assuming 1; a bank-only character snapshot is counted; other characters'
+  stock and Favor offers get an AH value only when known to be tradable with one price; Favor offers rank by the
+  total gold your Favor buys and are called recorded offers to check at the vendor (cached, at most 20 item loads a
+  time); a recipe whose output has no price says so instead of "not profitable"; profession probes are guarded.
 - Audit P2 money follow-ups: sale totals take the AH cut on the whole sale (conservative); a stale price is never the
   final price to post at; deposits age by the clock even when nothing else happens; sales of crafted items are
   reported apart from vendor sales worked out from bags; old craft and deposit ids and old late mails no longer

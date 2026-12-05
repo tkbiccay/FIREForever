@@ -5060,6 +5060,14 @@ def test_favor_ranks_offers_by_gold_per_favor_for_your_side_and_balance():
     assert [x.itemID for x in r.est.values()] == [11]     # AH only where it beats the vendor
     assert [x.itemID for x in F.Rank(o, "H", None, value).sure.values()] == [13, 11, 10]   # balance unknown
     assert len(list(F.Rank(o, "H", 0, value).sure.values())) == 0
+    ab = lua.eval("""{ { npc = 1, side = "H", itemID = 21, favor = 6 }, { npc = 1, side = "H", itemID = 22, favor = 5 } }""")
+    v2 = lua.eval("function(id) return ({ [21] = { sure = 120000 }, [22] = { sure = 90000 } })[id] end")
+    top = F.Rank(ab, "H", 10, v2).sure[1]
+    assert (top.itemID, top.units, top.total) == (22, 2, 180000)              # 18g beats 12g with 10 Favor
+    ae = lua.eval("""{ { npc = 1, side = "H", itemID = 21, favor = 6 }, { npc = 1, side = "H", itemID = 23, favor = 5 } }""")
+    v3 = lua.eval("function(id) return ({ [21] = { sure = 120000 }, [23] = { sure = 1, est = 80000 } })[id] end")
+    r3 = F.Rank(ae, "H", 10, v3)
+    assert r3.est[1].total == 160000 and r3.sure[1].itemID == 21               # 16g on the AH beats 12g at a vendor
     crates = F.Crates()
     assert len(list(crates.items())) == 30 and crates[248688].level == 10    # every recorded crate parsed
     c = lua.eval("{ level = 10, fill = { { 7, 20 }, { 8, 2 } } }")
@@ -5095,6 +5103,21 @@ def test_favor_balance_command_and_next_step():
     ns.Prices.AuctionAge = lua.eval("function() return 0 end")
     g.SlashCmdList["FIREFOREVER"]("favor")
     assert any("in your bags: filling it costs about 14s" in l for l in printed(lua)), printed(lua)
+    # AH alternative named by total gold with a known balance: 95 Favor buys 3 x 5,000 (vendor) = 15,000 (167c per
+    # Favor), or 1 x 95-Favor item netting 15,501 on the AH (163c per Favor): named by total, not by ratio
+    lua.eval("function(F) F.Offers = function() return { { npc = 1, side = 'H', itemID = 102, favor = 30 }, "
+             "{ npc = 1, side = 'H', itemID = 103, favor = 95 } } end end")(ns.Favor)
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = 1, bindType = id == 103 and 0 or 1 } end")
+    ns.Prices.HasVariants = lua.eval("function() return false end")
+    ns.Prices.Vendor = lua.eval("function(id) return ({ [102] = 5000, [103] = 1 })[id] end")
+    ns.Prices.Auction = lua.eval("function(id) return ({ [103] = 16316, [2592] = 10, [4306] = 20, [2319] = 30 })[id] end")
+    ns.AtrDB.Liquidity = lua.eval("function() return { scans = 14, days = 14, median = 10, low = 10, sold = 5 } end")
+    lua.execute("STUB.printed = {}")
+    g.SlashCmdList["FIREFOREVER"]("favor")
+    assert any("Or " in l and "may fetch 1g 55s 1c" in l for l in printed(lua)), printed(lua)
+    lua.eval("function(F) F.Offers = function() return { { npc = 1, side = 'H', itemID = 102, favor = 30 } } end end")(
+        ns.Favor)
+    ns.Prices.Vendor = lua.eval("function(id) return ({ [102] = 5000, [101] = 100 })[id] end")
     best = ns.Favor.Best()
     assert best.units == 3 and best.vendor == "Gor'mak" and best.favor == 30
     lua.execute("BAL = nil")
@@ -5104,6 +5127,77 @@ def test_favor_balance_command_and_next_step():
                            "name = 'Thing', vendor = 'Gor\\'mak' } }"))
     assert step.step == "favor" and "+1g 50s" in step.detail
     assert C.Next(lua.eval("{ now = 10, lastScan = 9, favor = { units = 1, gold = 50, favor = 30 } }")).step == "done"
+
+
+def test_audit_p2_guards_fail_closed():
+    lua, ns = new_client()
+    lua.execute("issecretvalue = function() error('no') end")
+    assert ns.Hidden(5) is True                                              # a failing check is never "safe"
+    lua.execute("issecretvalue = function(v) return false end")
+    assert ns.Hidden(5) is False
+    lua.execute("issecretvalue = nil")
+    assert ns.Hidden(5) is False
+    # bank-only snapshot is counted (no ipairs hole)
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.stock = lua.eval('{ ["Player-1-ALT"] = { who = "Mule", bank = { [55] = 4 } } }')
+    ns.Prices.Class = lua.eval("function(id) return { cached = true, quality = 0, bindType = 1 } end")
+    ns.Prices.Vendor = lua.eval("function(id) return 100 end")
+    ns.Prices.Auction = lua.eval("function(id) return 1000 end")
+    ns.Prices.AuctionAge = lua.eval("function(id) return 0 end")
+    acc = list(ns.Bags.Account().values())[0]
+    assert (acc.units, acc.vendor, acc.ah) == (4, 400, 0)                    # bound: vendor value only
+    assert ns.Bags.Held(55).others[1].n == 4 and ns.Bags.AltJunk().vendor == 400
+
+
+def test_recipe_without_an_output_price_says_no_price_not_unprofitable():
+    lua, ns = ui_client()
+    ns.Crafts.Analyze = lua.eval("function() return { vendorWhy = 'output has no vendor price', ahWhy = 'binds on "
+                                 "pickup' } end")
+    st = ns.Crafts.RecipeStatus(lua.eval("{ recipeID = 1, line = 185, skill = 1, outputID = 9, qty = 1, learn = 't',"
+                                         " profession = 'Cooking' }"))
+    assert st[0].startswith("no price for what it makes (binds on pickup)") and st[1] != "profit"
+    ns.Crafts.Analyze = lua.eval("function() return { vendor = nil, vendorWhy = 'not profitable' } end")
+    st = ns.Crafts.RecipeStatus(lua.eval("{ recipeID = 1, line = 185, skill = 1, outputID = 9, qty = 1, learn = 't',"
+                                         " profession = 'Cooking' }"))
+    assert st[0].startswith("not profitable")
+
+
+def test_guild_or_linked_profession_window_is_never_remembered_as_ours():
+    for setup in ("C_TradeSkillUI.IsTradeSkillLinked = nil C_TradeSkillUI.IsTradeSkillGuild = function() return true end",
+                  "C_TradeSkillUI.IsTradeSkillLinked = function() return true end C_TradeSkillUI.IsTradeSkillGuild = nil",
+                  "C_TradeSkillUI.IsTradeSkillLinked = nil C_TradeSkillUI.IsTradeSkillGuild = function() error('x') end",
+                  "C_TradeSkillUI.IsTradeSkillLinked = nil C_TradeSkillUI.IsTradeSkillGuild = function() return 'S' end "
+                  "issecretvalue = function(v) return v == 'S' end"):
+        lua, ns = ui_client()
+        lua.execute(CRAFT + setup)
+        lua.globals().STUB.FireEvent("TRADE_SKILL_SHOW")
+        assert len(list(ns.Crafts.Rows()[0].values())) == 0, setup               # nothing learned from it
+    lua, ns = ui_client()
+    lua.execute(CRAFT + "C_TradeSkillUI.IsTradeSkillLinked = nil C_TradeSkillUI.IsTradeSkillGuild = nil")
+    lua.globals().STUB.FireEvent("TRADE_SKILL_SHOW")
+    assert len(list(ns.Crafts.Rows()[0].values())) > 0                         # no probes at all: our window
+
+
+def test_quest_protected_fields_are_never_used():
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT + " issecretvalue = function(v) return v == 'SECRET' end")
+    lua.execute("GetNumQuestChoices = function() return 'SECRET' end")
+    assert ns.Quests.Advise() == "none"
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT + " issecretvalue = function(v) return v == 'SECRET' end")
+    lua.execute("GetQuestItemLink = function() return 'SECRET' end "
+                "local f = GetQuestItemInfo GetQuestItemInfo = function(t, i) local a, b, c, d, e = f(t, i) "
+                "return a, b, c, d, e, 'SECRET' end")
+    assert ns.Quests.Advise() == "wait"                                       # no id: waits, never parses a secret
+
+
+def test_quest_reward_quantity_is_never_invented():
+    lua, ns = new_client()
+    lua.execute(QUEST_CLIENT)
+    lua.execute("local f = GetQuestItemInfo GetQuestItemInfo = function(t, i) local a, b, c, d, e, id = f(t, i) "
+                "if i == 2 then c = nil end return a, b, c, d, e, id end")
+    assert ns.Quests.Advise() == "wait"
+    assert any("quantity unreadable" in l for l in log_lines(ns))
 
 
 def test_tabs_show_profitable_rows_only_and_keep_reasons_in_the_log():
