@@ -68,18 +68,34 @@ end
 -- Unresolved settled invoices (pure, after a whole inbox read). markers: { [key] = { ident, hour, expires, kind,
 -- item, why, t } }; oks / fails: { ident, hour, expires } of this read (expires: when that mail expires, to the
 -- second, or nil when its age is not precise). A marker is cleared only on positive evidence that its own mail
--- was recorded: a clean read of the same identity expiring at the same moment (MATCH_SECONDS). A marker whose
--- mail had no precise age, or whose mail was collected unreadable, stays until the player acknowledges it
+-- was recorded: one clean read of the same identity expiring at the same moment (MATCH_SECONDS), with no other
+-- mail of that identity close enough to be confused with it (else it is marked ambiguous and kept). A marker
+-- whose mail had no precise age (one per unreadable mail, reused across reads), was ambiguous, or was collected
+-- unreadable stays until the player acknowledges it
 -- (/fireforever ledger ack). Markers are dated at the trade (arrival, minus the sale delay for sales); unknown
 -- arrival: t nil (every period).
 Mail.MATCH_SECONDS = 10
 local function sameMail(a, b) return a and b and math.abs(a - b) <= Mail.MATCH_SECONDS end
 function Mail.Reconcile(markers, oks, fails)
-    local claimed = {}
+    local claimed, used = {}, {}
+    -- Another mail of the same identity this close in expiry cannot be told apart from it: ambiguous.
+    local function crowded(ident, exp, self)
+        for _, list in ipairs({ oks, fails }) do
+            for _, x in ipairs(list) do
+                if x ~= self and x.ident == ident and x.expires and math.abs(x.expires - exp) <= 2 * Mail.MATCH_SECONDS
+                then
+                    return true
+                end
+            end
+        end
+        return false
+    end
     for _, f in ipairs(fails) do
         local hit
-        for key, m in pairs(markers) do -- the same mail failing again
-            if not claimed[key] and type(m) == "table" and m.ident == f.ident and sameMail(m.expires, f.expires) then
+        for key, m in pairs(markers) do
+            -- the same mail failing again: same expiry when dated; an undated marker of that identity otherwise
+            if not claimed[key] and type(m) == "table" and m.ident == f.ident
+                and ((f.expires and sameMail(m.expires, f.expires)) or (not f.expires and not m.expires)) then
                 hit = key
                 break
             end
@@ -87,22 +103,33 @@ function Mail.Reconcile(markers, oks, fails)
         if not hit then
             local k = 1
             repeat
-                hit = f.ident .. "|" .. tostring(f.expires or f.hour or "?") .. "#" .. k
+                hit = f.ident .. "|" .. tostring(f.expires or "?") .. "#" .. k
                 k = k + 1
             until not markers[hit] and not claimed[hit]
             markers[hit] = { ident = f.ident, hour = f.hour, expires = f.expires, kind = f.kind, item = f.item,
                 t = f.hour and (f.hour * 3600 - (f.kind == "seller" and Mail.SALE_DELAY or 0)) or nil }
         end
-        markers[hit].why = f.why
+        local m = markers[hit]
+        m.why = f.why
+        if m.expires and crowded(f.ident, m.expires, f) then m.ambiguous = true end
         claimed[hit] = true
     end
     for key, m in pairs(markers) do
-        if not claimed[key] and type(m) == "table" and m.expires then
-            for _, x in ipairs(oks) do
-                if x.ident == m.ident and sameMail(x.expires, m.expires) then -- its own mail, now recorded
-                    markers[key] = nil
-                    break
+        if not claimed[key] and type(m) == "table" and m.expires and not m.ambiguous then
+            local found
+            for i, x in ipairs(oks) do
+                if not used[i] and x.ident == m.ident and sameMail(x.expires, m.expires) then
+                    if crowded(m.ident, m.expires, x) then -- two candidates: cannot tell which was ours
+                        m.ambiguous = true
+                        found = nil
+                        break
+                    end
+                    found = found or i
                 end
+            end
+            if found then
+                used[found] = true -- one clean read clears one marker
+                markers[key] = nil
             end
         end
     end
