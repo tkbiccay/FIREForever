@@ -71,7 +71,7 @@ end
 -- A saved price series decodes exactly: { last = whole day, p = "" or "o:v,o:v" } with distinct offsets below
 -- PRICE_DAYS and whole positive prices. Anything else is damaged.
 function History.PriceSeriesOK(s)
-    local function whole(n) return type(n) == "number" and n == n and n == math.floor(n) and n < 2 ^ 53 end
+    local whole = History.Whole -- finite, whole, within +-2^53 (defined below; used at call time)
     if type(s) ~= "table" or not whole(s.last) or type(s.p) ~= "string" then return false end
     if s.p == "" then return true end
     if not s.p:match("^%d+:%d+$") and not s.p:match("^%d+:%d+[%d:,]*%d$") then return false end
