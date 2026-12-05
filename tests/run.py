@@ -1544,6 +1544,129 @@ def test_mail_quantity_sources_must_agree():
     assert Q(bid=500, buyout=600) == (None, "quantity unknown")                     # won by bid: unknown
 
 
+def test_mail_never_books_a_per_item_buyout_as_a_multi_item_total():
+    lua, ns = new_client()
+    E = lambda **inv: ns.Mail.EventFrom(lua.table_from(dict(inv, item="Silverleaf")), 10, None)
+    for kind in ("seller", "buyer"):
+        ev = E(type=kind, bid=0, buyout=11, subject="Auction successful: Silverleaf (17)", consignment=0)
+        assert tuple(ev) == (None, "total unknown")                                  # 11c is per item, not 187c
+        ev = E(type=kind, buyout=11, subject="Auction successful: Silverleaf (17)", consignment=0)
+        assert tuple(ev) == (None, "total unknown")                                  # missing total
+        ev = E(type=kind, bid=0, buyout=2260, subject="Auction successful: Battle Slayer (1)", consignment=0)
+        assert ev.gross == 2260 and ev.qty == 1                                      # one item: buyout is the total
+        ev = E(type=kind, bid=187, buyout=11, consignment=9)
+        assert ev.gross == 187 and ev.qty == 17
+
+
+def test_mail_unreadable_settled_invoices_stay_known_until_recorded():
+    lua, ns = mail_client(INBOX)
+    g = lua.globals()
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # repeated reads count once
+    marks = list(ns.db.ledger.unresolved.values())
+    assert len(marks) == 1 and marks[0].item == "Silk" and marks[0].why == "quantity unknown"
+    r = ns.Ledger.Report(ns.db)
+    assert r.unrecorded == 1 and r.incomplete
+    lua.execute("table.remove(MAIL, 5)")                                       # collected before it was readable
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")
+    assert ns.Ledger.Report(ns.db).unrecorded == 1                              # still known to be missing
+    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 0                    # a sale: only its own period
+    m = list(ns.db.ledger.unresolved.values())[0]
+    assert m.t == m.hour * 3600 - ns.Mail.SALE_DELAY                            # dated at the sale, not the read
+    lua.execute('MAIL[5] = { days = 25.2, subj = "Auction successful: Silk (1)", inv = { "seller", "Silk", "Y", '
+                '500, 0, 0, 25 } }')
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # the same mail, readable now
+    assert len(list(ns.db.ledger.unresolved.values())) == 0
+    lua.execute('MAIL[6] = { days = 24.0, subj = "Auction successful: Wool (2)", inv = { "seller", "Wool", "Z", '
+                '40, 20, 0, 2 } }')
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # age not precise this read
+    marks = list(ns.db.ledger.unresolved.values())
+    assert len(marks) == 1 and marks[0].t is None                               # unknown date: every period
+    assert ns.Ledger.Report(ns.db, 10 ** 10).unrecorded == 1
+    lua.execute("MAIL[6].days = 24.3")
+    g.STUB.FireEvent("MAIL_INBOX_UPDATE")                                       # recorded now, but no proof that the
+    assert len(list(ns.db.ledger.unresolved.values())) == 1                     # undated marker was this mail: kept
+    ns.HandleSlash("ledger ack")
+    assert len(list(ns.db.ledger.unresolved.values())) == 0 and ns.db.ledger.acknowledged == 1
+
+
+def test_unresolved_invoice_markers_never_clear_on_a_guess():
+    lua, ns = new_client()
+    R = lambda markers, oks, fails: ns.Mail.Reconcile(markers, lua.table_from([lua.table_from(o) for o in oks]),
+                                                      lua.table_from([lua.table_from(f) for f in fails]))
+    I = "me|seller|Silk|Y"
+    fail = lambda e, h=100: dict(ident=I, hour=h, expires=e, kind="seller", item="Silk", why="q")
+    ok = lambda e, h=100: dict(ident=I, hour=h, expires=e)
+    m = lua.table()
+    R(m, [ok(5000)], [fail(5100)])                                             # readable twin A, unreadable B
+    R(m, [ok(5000)], [])                                                       # B collected unreadable
+    R(m, [ok(5000), ok(5200)], [])                                             # a new identical sale C, same hour
+    assert len(list(m.values())) == 1                                          # B is still missing
+    R(m, [ok(5103)], [])                                                       # B's own mail read cleanly
+    assert len(list(m.values())) == 0
+    m = lua.table()
+    R(m, [], [dict(ident=I, hour=None, expires=None, kind="seller", item="Silk", why="age")])   # no precise age
+    R(m, [ok(9000, 900)], [])                                                  # weeks later, the same identity
+    assert len(list(m.values())) == 1 and list(m.values())[0].t is None
+    m = lua.table()
+    R(m, [], [fail(5100)])
+    R(m, [], [fail(5104, 101)])                                                # same mail, hour drifted: one marker
+    assert len(list(m.values())) == 1
+    R(m, [], [fail(5104), fail(7000)])                                         # a second unreadable mail
+    assert len(list(m.values())) == 2
+    # two separate invoices within the match window: never clear each other; one read clears one marker
+    m = lua.table()
+    R(m, [], [fail(5100), fail(5105)])
+    assert len(list(m.values())) == 2 and all(x.ambiguous for x in m.values())
+    R(m, [ok(5102)], [])
+    assert len(list(m.values())) == 2                                          # ambiguous: kept for ack
+    m = lua.table()
+    R(m, [], [fail(5100), fail(8000)])
+    R(m, [ok(5101), ok(5103)], [])                                             # two candidates for one marker
+    assert len(list(m.values())) == 2
+    m = lua.table()
+    R(m, [], [fail(5100)])
+    R(m, [], [fail(5130)])                                                     # another mail, 30 s apart
+    R(m, [ok(5100)], [])
+    assert len(list(m.values())) == 1                                          # one read, one marker
+    m = lua.table()                                                            # overlapping markers, separate reads
+    R(m, [], [fail(5100)])
+    R(m, [], [fail(5115)])
+    R(m, [ok(5107)], [])
+    R(m, [ok(5107)], [])
+    assert len(list(m.values())) == 2 and all(x.ambiguous for x in m.values())  # kept for acknowledgement
+    # repeated undated failures of one mail: one marker, never cleared automatically
+    m = lua.table()
+    undated = dict(ident=I, hour=None, expires=None, kind="seller", item="Silk", why="age")
+    for _ in range(3):
+        R(m, [], [undated])
+    assert len(list(m.values())) == 1
+    R(m, [], [undated, undated])                                               # two undated mails now
+    assert len(list(m.values())) == 2
+    R(m, [ok(5100)], [])
+    assert len(list(m.values())) == 2
+
+def test_profit_note_names_every_missing_part_once():
+    lua, ns = ui_client()
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.ledger.damaged = lua.eval('{ { from = "events", key = "1", event = 5 } }')
+    ns.db.ledger.unresolved = lua.eval('{ a = { kind = "seller" } }')
+    r = ns.Ledger.Report(ns.db)
+    assert r.incomplete and r.damaged == 1 and r.unrecorded == 1
+    ns.UI.Show("Reports")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    note = [t for t in texts if "Some data is missing" in t]
+    assert note and "history; 1 AH mails could not be read; 1 damaged entries set aside). " in note[0] \
+        and note[0].count(")") == 1, note
+
+
+def test_an_unrecorded_purchase_leaves_later_periods_incomplete():
+    lua, L, db, add = ledger_lua()
+    db.ledger.unresolved = lua.eval('{ a = { kind = "buyer", t = 1000 }, b = { kind = "seller", t = 1000 } }')
+    assert L.Report(db, 5000).unrecorded == 1                                   # the purchase: later FIFO uncertain
+    assert L.Report(db, None, 500).unrecorded == 0                              # nothing before it
+
+
 def test_net_after_cut_matches_the_invoices():
     lua, ns = new_client()
     N = ns.Deals.Net

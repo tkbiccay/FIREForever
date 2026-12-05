@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AH mail (audit #98, #106): a multi-item invoice with no total is never booked at the per-item price; a settled
+  invoice that cannot be recorded is remembered until that same mail is recorded (or you run `/fireforever ledger
+  ack`), and reports for its period, and for a purchase every later period, say some data is missing.
 - AH reliability (audit #100, #101): a background relist check never overwrites a newer sighting of the same item,
   and an older (cached) price never replaces a newer one; Buy, Sell and craft searches wait ("Not now") while a
   scan is running, an item is in the Sell slot, or the AH is not ready, instead of interrupting it (check 38).
