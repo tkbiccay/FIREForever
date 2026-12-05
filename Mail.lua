@@ -114,6 +114,17 @@ function Mail.Reconcile(markers, oks, fails)
         if m.expires and crowded(f.ident, m.expires, f) then m.ambiguous = true end
         claimed[hit] = true
     end
+    -- Saved markers whose expiries overlap cannot be told apart either: all of them become ambiguous.
+    for k1, a in pairs(markers) do
+        if type(a) == "table" and a.expires then
+            for k2, b in pairs(markers) do
+                if k1 ~= k2 and type(b) == "table" and b.ident == a.ident and b.expires
+                    and math.abs(b.expires - a.expires) <= 2 * Mail.MATCH_SECONDS then
+                    a.ambiguous, b.ambiguous = true, true
+                end
+            end
+        end
+    end
     for key, m in pairs(markers) do
         if not claimed[key] and type(m) == "table" and m.expires and not m.ambiguous then
             local found

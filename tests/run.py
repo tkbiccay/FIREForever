@@ -1568,6 +1568,12 @@ def test_unresolved_invoice_markers_never_clear_on_a_guess():
     R(m, [], [fail(5130)])                                                     # another mail, 30 s apart
     R(m, [ok(5100)], [])
     assert len(list(m.values())) == 1                                          # one read, one marker
+    m = lua.table()                                                            # overlapping markers, separate reads
+    R(m, [], [fail(5100)])
+    R(m, [], [fail(5115)])
+    R(m, [ok(5107)], [])
+    R(m, [ok(5107)], [])
+    assert len(list(m.values())) == 2 and all(x.ambiguous for x in m.values())  # kept for acknowledgement
     # repeated undated failures of one mail: one marker, never cleared automatically
     m = lua.table()
     undated = dict(ident=I, hour=None, expires=None, kind="seller", item="Silk", why="age")
