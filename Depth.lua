@@ -36,6 +36,29 @@ end
 -- read of an item within REPEAT_SECONDS is not processed again.
 Depth.REPEAT_SECONDS = 2
 local lastApply = {}
+
+-- After a Buy click the player waits for a verdict: BUY (how many, the price limit, cost, profit) or SKIP, said
+-- once when the complete listings for that deal load (found in game 2026-12-05: single units bought for 1c-7c
+-- because the click message read as advice to buy). Depth.awaiting[itemID] = { key, at }.
+Depth.awaiting = {}
+Depth.AWAIT_SECONDS = 120
+function Depth.Await(key, itemID)
+    Depth.awaiting[itemID] = { key = key, at = time and time() or 0 }
+end
+
+-- Pure text of the verdict for a complete check. d: the deal; depth: Deals.Depth result; maxUnit: price limit.
+function Depth.Verdict(name, depth, maxUnit, fundable, need)
+    local M = ns.Money.Format
+    if depth.qty == 0 then
+        return ("SKIP %s: nothing is listed at or under %s any more."):format(name, M(maxUnit))
+    end
+    if fundable then
+        return ("BUY %s: %d at or under %s each. Costs %s, sure profit +%s when sold to a vendor."):format(name,
+            depth.qty, M(maxUnit), M(depth.cost), M(depth.profit))
+    end
+    return ("SKIP %s: the %d listed under the vendor price make only +%s together (a deal needs +%s). Not worth "
+        .. "the clicks."):format(name, depth.qty, M(depth.profit), M(need))
+end
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
     local parts = { source, tostring(full), tostring(ownUnknown), own, unreadable or 0 }
     for _, l in ipairs(listings) do
@@ -74,6 +97,18 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
                 ownUnknown and " (own auctions unknown: not planned)" or "")
             if depth.unreadable > 0 then
                 ns.Log("depth: %d %s listing rows unreadable (missing price or quantity)", depth.unreadable, source)
+            end
+            local w = Depth.awaiting[itemID]
+            if w and w.key == d.key and kind == "vendor" then
+                if depth.at - w.at < 0 or depth.at - w.at > Depth.AWAIT_SECONDS then
+                    Depth.awaiting[itemID] = nil
+                elseif not depth.partial and not ownUnknown then -- incomplete: wait for the full list
+                    Depth.awaiting[itemID] = nil
+                    local msg = Depth.Verdict(ns.Prices.Item(itemID) or ("item " .. itemID), depth, maxUnit,
+                        Depth.checked[d.key].fundable, ns.Flips.MinProfit())
+                    ns.Print(msg)
+                    ns.Log("depth: verdict %s", msg)
+                end
             end
         end
     end

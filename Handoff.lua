@@ -278,8 +278,9 @@ function Handoff.Buy(row)
         return say("Search \"%s\" in the AH. Buy only listings at or under %s each.", name, money(row.buy))
     end
     if res == "failed" then return say("Auctionator search failed; search \"%s\" in the AH by hand.", name) end
-    return say("Searching %s in Auctionator. Buy only listings at or under %s each (worth %s to %s).", name,
-        money(row.buy), money(row.sellAt), row.kind == "vendor" and "a vendor" or "relist")
+    ns.Depth.Await(row.key or ("vendor:" .. row.itemID), row.itemID)
+    return say("Searching %s in Auctionator. Checking the listings: wait for BUY or SKIP (never pay over %s each).",
+        name, money(math.max(0, row.sellAt - 1)))
 end
 
 -- One bag slot that still holds this item, tradeable and not locked. Fails closed: if binding or

@@ -549,3 +549,10 @@ Confirmed 2026-12-05 `[in-game]`: Browse shows displayMode = `AuctionHouseFrameD
 Shopping tab displayMode is nil and `AuctionatorShoppingFrame:IsShown()` is true. From 0.29.2 that Shopping tab
 counts as safe (when neither Auctionator's Selling tab nor a Blizzard sell frame is shown): Buy clicks after the
 first search should keep searching. Report any "Not now" on the Shopping tab.
+
+## 39. Buy verdict (0.29.3)
+
+With the AH open, click a vendor deal on the Buy list. Chat says "Searching ... wait for BUY or SKIP". Within a few
+seconds one line follows: `BUY <item>: N at or under X each. Costs Y, sure profit +Z when sold to a vendor.` or
+`SKIP <item>: ...`. Buy only after a BUY line, only up to N, only at or under X. Report a click that gives no
+verdict (and whether the listings had finished loading).

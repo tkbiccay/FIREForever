@@ -2318,7 +2318,7 @@ def test_buy_click_searches_auctionator_only_with_the_ah_open():
     assert "Open the auction house first" in ns.Handoff.Buy(row)
     g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
     msg = ns.Handoff.Buy(row)
-    assert g.SEARCHED == "FIREForever:Thing" and "Buy only listings at or under 1s each" in msg
+    assert g.SEARCHED == "FIREForever:Thing" and "wait for BUY or SKIP" in msg and "2s 49c" in msg
     lua.execute("InCombatLockdown = function() return true end SEARCHED = nil")
     assert ns.Handoff.Buy(row) == "Not in combat." and g.SEARCHED is None
 
@@ -2608,6 +2608,40 @@ def test_live_depth_is_read_when_listings_load_and_feeds_the_plan():
     lua.execute("time = function() return 1000000 + 301 end")
     alloc, tot = ns.Depth.Plan(rows, 100000)                        # stale depth: out of the plan
     assert tot.qty == 0
+
+
+def test_buy_click_gives_one_buy_or_skip_verdict_when_the_full_list_loads():
+    # Seen in game 2026-12-05: single units bought for 1c-7c. 11 units at +15s 10c together: under the 50s minimum.
+    lua, ns = flips_client(BROWSE)
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 5000 STUB.printed = {}")
+    ns.Depth.Await("vendor:100", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    out = printed(lua)
+    assert any(": SKIP " in l and "make only +15s 10c" in l and "needs +50s" in l for l in out), out
+    lua.execute("STUB.printed = {}")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert not any("SKIP" in l or "BUY" in l for l in printed(lua))     # said once
+    lua.execute("FIREForeverDB.settings.minFlipProfit = 1000")
+    ns.Depth.Await("vendor:100", 100)
+    lua.execute("C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 90, "
+                "quantity = 11, numOwnerItems = 0 }, { unitPrice = 140, quantity = 5, numOwnerItems = 0 }, "
+                "{ unitPrice = 200, quantity = 99, numOwnerItems = 0 } })[i] end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert any(": BUY " in l and "16 at or under" in l for l in printed(lua)), printed(lua)
+    lua.execute("HAS_FULL = false C_AuctionHouse.HasFullCommoditySearchResults = function() return false end "
+                "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 1, "
+                "quantity = 1, numOwnerItems = 0 } })[i] end STUB.printed = {}")
+    ns.Depth.Await("vendor:100", 100)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert not any("SKIP" in l or "BUY" in l for l in printed(lua))     # partial list: no verdict yet
+    lua.execute("time = function() return 1000000 + 500 end STUB.printed = {} "
+                "C_AuctionHouse.HasFullCommoditySearchResults = function() return true end")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert not any("SKIP" in l or "BUY" in l for l in printed(lua))     # too late: the wait expired
+    assert ns.Depth.awaiting[100] is None
 
 
 def test_money_short_never_overstates():
