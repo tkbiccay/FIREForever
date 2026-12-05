@@ -919,6 +919,16 @@ def test_gear_vendor_flips_need_a_click_worth_of_profit():
         assert ns.Flips.MinFor("vendor", 100) == (100 if stack == 1 else 1)
 
 
+def test_gear_plan_depth_skips_listings_under_a_click_of_profit():
+    # review #120 (nonblocking): mixed prices for one gear item: only listings 1s or more under vendor count.
+    lua, ns = new_client()
+    lua.execute(INFO_OK.replace('nil, nil, "", nil, 250', 'nil, 1, "", nil, 250'))
+    listings = lua.eval("{ { unitPrice = 240, quantity = 1 }, { unitPrice = 150, quantity = 1 }, "
+                        "{ unitPrice = 100, quantity = 1 }, { unitPrice = 160, quantity = 1 } }")
+    d = ns.Deals.Depth(listings, 250, ns.Flips.MinFor("vendor", 100))
+    assert d.qty == 2 and d.cost == 250 and d.profit == 250 and d.worst == 150
+
+
 def test_guard_treats_non_equip_ignore_as_not_equipment():
     lua, ns = new_client()
     info = lambda loc: lua.table_from({"cached": True, "classID": 7, "bindType": 0, "quality": 1,
@@ -2253,7 +2263,21 @@ def test_auctionators_shopping_tab_is_safe_only_when_seen():
              ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
                                                                                        frame("return true")), False),
              ("AuctionatorShoppingFrame = %s AuctionHouseFrame.CommoditiesSellFrame = %s" % (
-                 frame("return true"), frame("error('x')")), False)]
+                 frame("return true"), frame("error('x')")), False),
+             # review #120: a frame that exists but cannot be read fails closed
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = {}" % frame("return true"), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = 'x'" % frame("return true"), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return nil")), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s" % (frame("return true"),
+                                                                                       frame("return 1")), False),
+             ("AuctionatorShoppingFrame = %s AuctionatorSellingFrame = %s" % (frame("return true"),
+                                                                              frame("return false")), True),
+             ("AuctionatorShoppingFrame = %s" % frame("return 1"), False),
+             ("AuctionatorShoppingFrame = %s AuctionHouseFrame.ItemSellFrame = %s issecretvalue = function(v) "
+              "return v == 'S' end" % (frame("return true"), frame("return 'S'")), False),
+             ("AuctionatorShoppingFrame = %s issecretvalue = function(v) return v == true end" % frame(
+                 "return true"), False)]
     for setup, safe in cases:
         lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
         g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
