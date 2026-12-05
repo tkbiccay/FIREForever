@@ -587,9 +587,12 @@ the output, FIREForever either reads the requirement from the client (shown on t
 
 Open the AH once (sales figures load only then), then open the "What to learn" tab. For a few seconds it says
 "Working it out...", then lists professions, Sure ones first, each with Skill (have > needed), Per day, "Levelling,
-at least", Pays back and Kind. Hover a row for its top crafts, each marked sure or AH estimate, and what was left out.
+at least", Pays back and Exit (Vendor or AH; one profession can have both rows). Hover a row for its top crafts, each marked sure or AH estimate, and what was left out.
 Check: (1) the tab fills in without a chat line or a Lua error (`/fireforever debug log` should show "learn: ranked N
 professions"); (2) for the top row, open the craft's reagents and output on the AH and confirm the profit per craft
 is roughly right and the output actually sells (look at its price history); (3) report any row that looks too good,
 with the item names: the guards (price history, liquidity, usual-price costing) may need tightening. Nothing is
 bought or funded from this tab.
+(4) Close the AH while the tab is open: AH rows disappear (no sales figures), Vendor rows stay; reopen the AH and
+they come back. Levelling and Pays back are minimums, not quotes: report if a row's levelling cost is far below
+what the first few skill points cost you.

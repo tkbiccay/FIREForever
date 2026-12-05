@@ -556,18 +556,18 @@ views.Learn = function(content)
     local function signed(n) return (n >= 0 and "+" or "-") .. money(math.abs(n)) end
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
-    note(v, "Which profession is worth levelling, from today's prices. Sure = a vendor pays more than the reagents "
-        .. "cost. Est. = AH resale (likely, not sure). Levelling is a minimum: it counts one craft per skill "
-        .. "point at the cheapest craft. Open the AH once so sales figures load.")
+    note(v, "Which profession might be worth levelling, from today's prices. Vendor = a vendor pays more than the "
+        .. "reagents cost (the exit is sure; supply is not checked). AH = resale estimate, before deposits, from "
+        .. "past prices. Levelling and Pays back are optimistic: a minimum, not a quote.")
     local tbl = UI.Table(v, { { "Profession", 96 }, { "Skill", 70, "RIGHT" }, { "Per day", 76, "RIGHT" },
-        { "Levelling, at least", 100, "RIGHT" }, { "Pays back", 70, "RIGHT" }, { "Kind", 48, "RIGHT" } })
+        { "Levelling, at least", 100, "RIGHT" }, { "Pays back", 70, "RIGHT" }, { "Exit", 48, "RIGHT" } })
     tbl:SetPoint("TOPLEFT", 0, -32)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
     foot:SetPoint("BOTTOMLEFT")
     foot:SetPoint("RIGHT", v, "RIGHT")
     function v.Refresh()
-        local rows = ns.Crafts.LearnRows()
+        local rows, _, sales = ns.Crafts.LearnRows()
         tbl:SetData(rows or {}, function(r, d)
             r.cells[1]:SetText(d.name)
             r.cells[2]:SetText(d.have .. " > " .. d.need)
@@ -576,21 +576,23 @@ views.Learn = function(content)
             r.cells[4]:SetText(d.levelling and money(d.levelling) or "not priced")
             r.cells[5]:SetText(d.payback and (d.payback < 1 and "< 1 day" or (math.ceil(d.payback) .. " days"))
                 or "?")
-            r.cells[6]:SetText(d.sure and "Sure" or "Est.")
+            r.cells[6]:SetText(d.sure and "Vendor" or "AH")
             color(r.cells[6], d.sure and C.good or C.warn)
             local lines = {}
             for _, c in ipairs(d.top) do
-                lines[#lines + 1] = string.format("%s (skill %d): %s each, %s%s", c.name or ("item " .. c.outputID),
-                    c.skill, signed(c.profit), c.kind == "sure" and "sure" or "AH estimate",
+                lines[#lines + 1] = string.format("%d x %s (skill %d): %s each%s", c.crafts,
+                    c.name or ("item " .. c.outputID), c.skill, signed(c.profit),
                     c.learnCost > 0 and (", recipe costs " .. money(c.learnCost)) or "")
             end
-            r.tip = string.format("%s. Counts up to %d crafts at skill %d or less. Left out: %d with no source or "
-                .. "skill on record, %d without a full price.", table.concat(lines, "; "), #d.top, d.need,
-                d.left.unknown, d.left.unpriced)
+            r.tip = string.format("%s. %s Left out: %d with no source or skill on record, %d without a full price.",
+                table.concat(lines, "; "), d.sure and "A vendor buys the output at a fixed price; profit assumes the "
+                .. "reagents at their lowest listed price, so a bigger batch may cost more."
+                or "AH estimate before deposits, priced at the lower of the usual and the current price: a "
+                .. "sale is not guaranteed.", d.left.unknown, d.left.unpriced)
         end, rows and "No profession has a craft that makes money at today's prices." or "Working it out...")
-        foot:SetText(string.format("Sure crafts assume %d crafts a day; AH crafts assume you take %d%% of the day's "
-            .. "sales. These are assumptions, not promises. Levelling cost and recipe prices are not guaranteed.",
-            ns.Learn.VENDOR_CRAFTS_PER_DAY, math.floor(ns.Learn.SHARE * 100)))
+        foot:SetText(string.format("Scenario, not a forecast: at most %d crafts a day in all, AH crafts take %d%% of "
+            .. "the day's sales.%s", ns.Learn.CRAFTS_PER_DAY, math.floor(ns.Learn.SHARE * 100),
+            sales == false and "  No sales figures: open the AH to rank AH crafts." or ""))
     end
     return v
 end

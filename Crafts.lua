@@ -858,63 +858,106 @@ end)
 
 
 -- What to learn (Learn.lua): the whole recipe list priced and ranked by profession, computed in small steps
--- (a few ms per frame) and kept for LEARN_SECONDS. Returns rows (nil while the first run is working) and the time
--- they were made. Shown only: nothing here funds a purchase.
-Crafts.LEARN_SECONDS = 300
-local learnRows, learnAt, learnJob, learnFrame
-local function learnEnv(now)
+-- (a few ms per frame). Shown only: nothing here funds a purchase. The result is tied to the context it was made
+-- in (LearnContext: market confirmation, skills, settings, day); when that changes, the cache is dropped and a
+-- running job is thrown away and restarted, and results expire after LEARN_SECONDS (prices move).
+-- Returns rows (nil while a run is working), the time they were made, and whether sales figures were available.
+Crafts.LEARN_SECONDS = 120
+local learnRows, learnAt, learnKey, learnJob, learnJobKey, learnFrame, learnSales
+
+function Crafts.LearnContext(now)
     local profs = catalogSkills(now)
+    local lines = {}
+    for line, p in pairs(profs) do lines[#lines + 1] = line .. "=" .. p.rank end
+    table.sort(lines)
+    -- Sales figures available? Any item will do: the reason says whether the faction AH is confirmed and open.
+    local n, why = ns.Prices.SoldPerDay(2589)
+    local sales = n ~= nil or why == "not in sales data"
+    return table.concat({ tostring(sales),
+        tostring(ns.Handoff and ns.Handoff.ahOpen or false), table.concat(lines, ","),
+        tostring(ns.Setting("staleDays")), tostring(ns.Flips.MinFor("vendor")), tostring(ns.Flips.MinFor("relist")),
+        tostring(ns.Flips.Today()), tostring(charKey()) }, "|"), profs
+end
+
+local function learnEnv(profs)
     local today = ns.Flips.Today()
-    return {
+    local stale = ns.Setting("staleDays") or 2
+    local salesSeen = false
+    local env = {
         recipes = Crafts.AllRecipes(),
         analyze = function(r)
             if not r.slots then return nil end
             local a = Crafts.Analyze(r.recipeID, today, nil, { outputID = r.outputID, qty = r.qty, slots = r.slots })
-            return a and ns.Learn.Conservative(a, function(id)
+            if not a then return nil end
+            for _, g in ipairs(a.reagents) do
+                if g.source == "merchant?" then return nil end -- cached merchant price: a lead, not evidence
+            end
+            return ns.Learn.Conservative(a, function(id)
                 local st = ns.Flips.StatsFor(ns.db, id, today, nil)
                 return st and (st.days or 0) >= ns.Flips.MIN_DAYS and st.median or nil
+            end, function(id)
+                local p, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
+                return p and age and age <= stale and p or nil
             end)
         end,
-        sold = function(id) return (ns.Prices.SoldPerDay(id)) end,
+        sold = function(id)
+            local n = ns.Prices.SoldPerDay(id)
+            if n then salesSeen = true end
+            return n
+        end,
         skill = function(line) return profs[line] and profs[line].rank or 0 end,
         learnCost = function(raw)
             if raw == "t" or raw == "a" then return 0 end
             local id = raw and tonumber(raw:match("^i(%d+)$"))
             if not id then return nil end
             local p, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
-            if p and age and age <= (ns.Setting("staleDays") or 2) then return p end
+            if p and age and age <= stale then return p end
             return nil
         end,
         minSure = ns.Flips.MinFor("vendor"), minEst = ns.Flips.MinFor("relist"),
         yield = coroutine.yield,
     }
+    return env, function() return salesSeen end
 end
 
 function Crafts.LearnRows(force)
     local now = time and time() or 0
-    if learnRows and not force and now - (learnAt or 0) < Crafts.LEARN_SECONDS then return learnRows, learnAt end
+    local key, profs = Crafts.LearnContext(now)
+    if learnRows and learnKey ~= key then learnRows, learnAt, learnKey, learnSales = nil, nil, nil, nil end
+    if learnRows and not force and now - (learnAt or 0) < Crafts.LEARN_SECONDS then
+        return learnRows, learnAt, learnSales
+    end
+    if learnJob and learnJobKey ~= key then learnJob = nil end -- made for another context: thrown away
     if not learnJob and type(CreateFrame) == "function" then
-        local env = learnEnv(now)
-        learnJob = coroutine.create(function() return ns.Learn.Evaluate(env) end)
+        local env, sawSales = learnEnv(profs)
+        local job = coroutine.create(function() return ns.Learn.Evaluate(env) end)
+        learnJob, learnJobKey = job, key
         learnFrame = learnFrame or CreateFrame("Frame")
         learnFrame:SetScript("OnUpdate", function()
             local clock = rawget(_G, "debugprofilestop")
             local start = type(clock) == "function" and clock()
             for _ = 1, 40 do
-                local ok, result = coroutine.resume(learnJob)
+                if learnJob ~= job then break end -- replaced or thrown away
+                if Crafts.LearnContext(time and time() or 0) ~= key then
+                    learnJob = nil -- the market context changed mid-run: no mixed ranking
+                    ns.Log("learn: context changed during the run, restarting")
+                    ns.Changed("learn")
+                    break
+                end
+                local ok, result = coroutine.resume(job)
                 if not ok then
                     ns.Log("learn: %s", tostring(result)); learnJob = nil; break
                 end
-                if coroutine.status(learnJob) == "dead" then
-                    learnRows, learnAt, learnJob = result, now, nil
-                    ns.Log("learn: ranked %d professions", #result)
+                if coroutine.status(job) == "dead" then
+                    learnRows, learnAt, learnKey, learnSales, learnJob = result, now, key, sawSales(), nil
+                    ns.Log("learn: ranked %d tracks (sales figures %s)", #result, learnSales and "used" or "missing")
                     ns.Changed("learn")
                     break
                 end
                 if start and clock() - start >= 4 then break end
             end
-            if not learnJob then learnFrame:SetScript("OnUpdate", nil) end
+            if learnJob ~= job then learnFrame:SetScript("OnUpdate", nil) end
         end)
     end
-    return learnRows, learnAt
+    return learnRows, learnAt, learnSales
 end
