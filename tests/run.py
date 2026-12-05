@@ -1579,6 +1579,20 @@ def test_unresolved_invoice_markers_never_clear_on_a_guess():
     R(m, [ok(5100)], [])
     assert len(list(m.values())) == 2
 
+def test_profit_note_names_every_missing_part_once():
+    lua, ns = ui_client()
+    lua.globals().STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.db.ledger.damaged = lua.eval('{ { from = "events", key = "1", event = 5 } }')
+    ns.db.ledger.unresolved = lua.eval('{ a = { kind = "seller" } }')
+    r = ns.Ledger.Report(ns.db)
+    assert r.incomplete and r.damaged == 1 and r.unrecorded == 1
+    ns.UI.Show("Reports")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    note = [t for t in texts if "Some data is missing" in t]
+    assert note and "history; 1 AH mails could not be read; 1 damaged entries set aside). " in note[0] \
+        and note[0].count(")") == 1, note
+
+
 def test_an_unrecorded_purchase_leaves_later_periods_incomplete():
     lua, L, db, add = ledger_lua()
     db.ledger.unresolved = lua.eval('{ a = { kind = "buyer", t = 1000 }, b = { kind = "seller", t = 1000 } }')
