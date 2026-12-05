@@ -203,11 +203,17 @@ function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
         if total and matched == 1 then cost = total end
     end
     local deal = ns.Flips.found["relist:" .. itemID]
-    local r, why = ns.Deals.PostPrice(cheapest, complete, p.unit, (ns.Prices.Vendor(itemID)), cost,
-        deal and deal.sellAt or nil)
+    -- A stale price is never the final price to post at (only a PROVISIONAL one while listings still load): with
+    -- no other seller it is only mentioned, not advised.
+    local r, why = ns.Deals.PostPrice(cheapest, complete, (not p.stale or not complete) and p.unit or nil,
+        (ns.Prices.Vendor(itemID)), cost, deal and deal.sellAt or nil)
     ns.Log("post: item %d, cheapest other %s, complete %s: %s %s", itemID, cheapest and money(cheapest) or "none",
         tostring(complete), r and r.action or "no advice", r and money(r.unit) or tostring(why))
     if complete then Handoff.posting = nil else p.provisional = true end
+    if not r and p.stale and not cheapest then
+        return say("%s: nobody else lists it and the last price seen (%s) is stale: no price advised. Set it "
+            .. "yourself.", name, money(p.unit or 0))
+    end
     if not r then return say("%s: no price to post at (%s).", name, why) end
     local paid = cost and "" or " What you paid is unknown."
     if r.action == "vendor" then
@@ -364,7 +370,8 @@ function Handoff.Sell(row)
     local placed, reason = toSellSlot(s)
     if placed then
         Handoff.held = { itemID = row.itemID, slot = s }
-        Handoff.posting = { itemID = row.itemID, slot = s, unit = row.unit, at = time and time() or 0 }
+        Handoff.posting = { itemID = row.itemID, slot = s, unit = row.unit, stale = row.stale and true or nil,
+            at = time and time() or 0 }
         return say("%s is in the AH sell slot. %s. The price to post follows when its listings load.", name,
             price)
     end

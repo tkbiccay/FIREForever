@@ -161,7 +161,7 @@ views.Overview = function(content)
         cards.sell.sub:SetText(string.format("On the AH %s, to a vendor %s.  Wait on %d, no price for %d.",
             money(ah), money(vendor), hold, unpriced.count))
 
-        local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil)
+        local rep = ns.Ledger.Report(ns.db, time() - 7 * 86400, nil, time()) -- deposits age by the clock
         if rep.sales > 0 or rep.buys > 0 or rep.depositsPaid > 0 then
             local rate = perHourText(7)
             foot:SetText(string.format("Last 7 days: profit about %s%s from %d sales "
@@ -691,7 +691,7 @@ views.Portfolio = function(content)
             local id = l.itemID or ns.Prices.IDFromName(l.item)
             local unit, source = unitValue(id, today)
             l.value = unit and unit * l.qty or nil
-            l.net = unit and not l.partial and (ns.Deals.Net(unit) * l.qty - l.cost) or nil
+            l.net = unit and not l.partial and (ns.Deals.Net(unit * l.qty) - l.cost) or nil
             l.source = source
             cost = cost + l.cost
             if l.value then value = value + l.value else unvalued = unvalued + 1 end
@@ -751,7 +751,7 @@ views.Reports = function(content)
     function v.Refresh()
         for p, b in pairs(buttons) do color(b.label, p == period and C.accent or C.text) end
         local fromT = period > 0 and (time() - period * 86400) or nil
-        local r = ns.Ledger.Report(ns.db, fromT, nil)
+        local r = ns.Ledger.Report(ns.db, fromT, nil, time()) -- deposits age by the clock, not the last event
         lines[1]:SetText(string.format("Profit about %s%s  |  from AH invoices, estimated basis %s%s"
             .. "  |  return %s  |  %d sales",
             r.profit >= 0 and "+" or "", money(r.profit), r.confirmedProfit >= 0 and "+" or "",
@@ -793,10 +793,20 @@ views.Reports = function(content)
             notes[#notes + 1] = string.format("%d posts or vendor buybacks could not be matched, so they are left "
                 .. "out rather than guessed.", open)
         end
-        if r.inferredSales > 0 or r.inferredDeposits > 0 then
+        local provisional, mixed = r.provisionalProfit or 0, r.mixedProfit or 0
+        local vendorSales = r.inferredSales - (r.mixedSales or 0)
+        if vendorSales > 0 or r.inferredDeposits > 0 then
             notes[#notes + 1] = string.format("Worked out from bag and gold changes, not confirmed by the game: %d "
-                .. "vendor sales (%s profit) and %s deposits.", r.inferredSales,
-                money(r.inferredProfit), money(r.inferredDeposits))
+                .. "vendor sales (%s profit) and %s deposits.", vendorSales,
+                money(r.inferredProfit - provisional - mixed), money(r.inferredDeposits))
+        end
+        if (r.mixedSales or 0) > 0 then
+            notes[#notes + 1] = string.format("%d older estimated sales (%s profit): vendor sales from bag changes or "
+                .. "sales near a craft; the older summary does not say which.", r.mixedSales, money(mixed))
+        end
+        if (r.provisionalSales or 0) > 0 then
+            notes[#notes + 1] = string.format("%d sales of crafted items, or of reagents near a craft, are estimated "
+                .. "(%s profit): what they cost is not certain.", r.provisionalSales, money(provisional))
         end
         local copies = tonumber(L.legacyAmbiguous) or 0
         if copies > 0 then

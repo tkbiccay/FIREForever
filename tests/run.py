@@ -641,9 +641,9 @@ def test_bags_sell_rows_merge_stacks_and_explain_unpriced():
     lua, ns = ui_client()
     rows, unpriced, _ = ns.Bags.SellRows()
     rows = list(rows.values())
-    # 100: slots 1+2 = 3 items, AH 1234 -> 1173 after the cut (61c cut, rounded down), beats vendor 250.
+    # 100: slots 1+2 = 3 items, AH 1234 each: 3702 sold at once, 185c cut (rounded down) -> 3517, beats vendor.
     # 2: no auction price, vendor 250 x 3. 6: bound and vendors for 0 -> not shown, with reason.
-    assert [(r.itemID, r.count, r.where, r.total) for r in rows] == [(100, 3, "ah", 1173 * 3), (2, 3, "vendor", 750)]
+    assert [(r.itemID, r.count, r.where, r.total) for r in rows] == [(100, 3, "ah", 3517), (2, 3, "vendor", 750)]
     assert unpriced.count == 1 and unpriced.reasons["bound, no vendor price"] == 1
 
 
@@ -1543,6 +1543,76 @@ def test_mail_quantity_sources_must_agree():
     assert Q(bid=190, buyout=11) == (None, "quantity unknown")                      # not a whole multiple
     assert Q(bid=500, buyout=600) == (None, "quantity unknown")                     # won by bid: unknown
 
+
+def test_sale_totals_take_the_cut_on_the_whole_sale():
+    lua, ns = new_client()
+    D = ns.Deals
+    r = D.SellAdvice(100, 19, 0, None, False, 2)
+    assert r.total == 1805 and D.Net(19) * 100 == 1900                     # 1,900c at once: 95c cut, not 0
+    r = D.SellAdvice(100, 19, 0, 18.5, False, 2)
+    assert r.where == "vendor"                                             # 1,850 at the vendor beats 1,805
+    q = D.QuestPick(lua.eval("{ { count = 100, vendor = 1, ah = 19, ageDays = 0, bindType = 0, liquid = true } }"))
+    assert q.est == 1805
+
+
+def test_deposits_age_by_the_clock_when_trading_stops():
+    lua, ns = ui_client()
+    db = ns.db
+    ns.Ledger.Add(db, lua.table_from({"id": "d", "t": 1000000, "kind": "deposit", "item": "auction deposit",
+                                      "qty": 1, "gross": 60}))
+    lua.execute("time = function() return 1000000 + 10 * 86400 end")
+    r = ns.Ledger.Report(db, None, None, 1000000 + 10 * 86400)
+    assert (r.depositsHeld, r.depositsLost) == (0, 60)                     # long gone, no later event needed
+    ns.UI.Show("Reports")
+    texts = [w._text for w in lua.globals().STUB.frames.values() if isinstance(w._text, str)]
+    assert not any("held" in t.lower() and "60c" in t for t in texts)
+
+
+def test_compaction_prunes_live_ids_and_backs_off_when_blocked():
+    lua, L, db, add = ledger_lua()
+    D = 86400
+    for i in range(5):
+        add(id="craft|Cast-%d" % i, t=i * D, kind="buy", item="Ore", qty=1, gross=1)   # live-style ids
+        add(id="seller|Ore|x|1|1|%d#1" % (i * 24), t=i * D + 1, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 2) > 0
+    ids = set(db.ledger.ids.keys())
+    assert "craft|Cast-0" not in ids and "craft|Cast-4" in ids                  # old live ids pruned, recent kept
+    assert "seller|Ore|x|1|1|0#1" in ids                                        # mail ids: mail-lifetime rule
+    # an id folded while younger than a day is pruned by a later compaction; ids of unfolded events stay
+    lua, L, db, add = ledger_lua()
+    add(id="craft|A", t=10 * D, kind="buy", item="Ore", qty=1, gross=1)
+    add(id="craft|B", t=10 * D + 100, kind="buy", item="Ore", qty=1, gross=1)
+    add(id="craft|C", t=10 * D + 200, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0 and db.ledger.ids["craft|A"] and db.ledger.liveIds["craft|A"]   # too young
+    for i in range(3):
+        add(id="craft|N%d" % i, t=13 * D + i, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0
+    ids = set(db.ledger.ids.keys())
+    assert "craft|A" not in ids and "craft|B" not in ids and "craft|N2" in ids
+    assert "craft|A" not in set(db.ledger.liveIds.keys())
+    lua, L, db, add = ledger_lua()
+    L.MAX_EVENTS, L.DROP_BATCH = 3, 2
+    lua.execute("CALLS = 0")
+    L.Compact = lua.eval("function(db, keep) CALLS = CALLS + 1 return 0 end")
+    for i in range(12):                                                         # every compaction is blocked
+        add(id="s%d" % i, t=100 + i, kind="sell", item="Ore", qty=1, gross=10, fee=0)
+    # over the cap from the 6th event on (7 events): tries at 6, 8, 10, 12 -> 4, not 7
+    assert lua.globals().CALLS == 4, lua.globals().CALLS
+
+
+def test_older_summaries_report_estimated_sales_as_mixed_never_split():
+    lua, L, db, add = ledger_lua()
+    db.ledger.base = lua.eval('{ t = 100, lots = {}, deposits = {}, totals = { inferredSales = 3, '
+                              'inferredProfit = 900 } }')                       # written before the split
+    add(id="s", t=200, kind="sell", item="Ore", qty=1, gross=10, fee=0)
+    r = L.Report(db)
+    assert (r.mixedSales, r.mixedProfit, r.inferredSales) == (3, 900, 3)
+    add(id="b2", t=20000, kind="buy", item="Ore", qty=1, gross=1)              # beyond the recent-sale horizon
+    add(id="b3", t=30000, kind="buy", item="Ore", qty=1, gross=1)
+    assert L.Compact(db, 1) > 0
+    r = L.Report(db)
+    assert (r.mixedSales, r.mixedProfit) == (3, 900)                            # carried through compaction
+    assert L.Report(db, 150).mixedSales == 0                                    # a period after the summary
 
 def test_mail_never_books_a_per_item_buyout_as_a_multi_item_total():
     lua, ns = new_client()
@@ -3290,11 +3360,12 @@ def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
     ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
     assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
     mp = ns.Flips.MinProfit()
+    mk = ns.Flips.MinFor("vendor")
     D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0, fundable = false, "
-                                     "minProfit = %d }" % mp)                  # nothing
+                                     "minProfit = %d, minKind = %d }" % (mp, mk))                  # nothing
     D.Invalidate("a Buy click searched")                                      # checking B clears every depth
     D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150, "
-                                     "fundable = true, minProfit = %d }" % mp)
+                                     "fundable = true, minProfit = %d, minKind = %d }" % (mp, mk))
     D.Invalidate("a Buy click searched")
     assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
     assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
@@ -3338,6 +3409,17 @@ def test_checked_leads_use_the_plans_gates_through_real_reads():
     assert ns.Depth.checked["vendor:100"].fundable
     ns.Depth.Invalidate("a Buy click searched")
     assert ns.Depth.Actionable(ns.Flips.found["vendor:100"], 10 ** 7)
+    lua, ns = flips_client(BROWSE)                                            # #112 P2: vendor minimum is part of
+    g = lua.globals()                                                         # the checked-deal signature
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    ns.db.settings.minFlipProfit = 10 ** 7
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    ns.Depth.Invalidate("a Buy click searched")
+    deal = ns.Flips.found["vendor:100"]
+    assert not ns.Depth.Actionable(deal, 10 ** 7)
+    ns.db.settings.minVendorProfit = ns.db.settings.minVendorProfit + 1          # setting changed: worth a recheck
+    assert ns.Depth.Actionable(deal, 10 ** 7)
 
 
 def test_ui_opens_every_view_without_errors():
@@ -4642,6 +4724,18 @@ def test_post_price_incomplete_and_unknown_listings_are_not_confident():
     assert not ns.Handoff.Posting(ah.itemID)
     lua, ns, g, ah = post_client("{}", "false")
     assert "PROVISIONAL" in posted(lua, ns, g, ah)
+    stale = ah.stale
+    lua.execute("FULL = true")
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)        # complete: nobody else lists it
+    msg = printed(lua)[-1]
+    if stale:
+        assert "is stale: no price advised" in msg and "POST at" not in msg, msg
+    else:
+        assert "POST at" in msg and "nobody else lists it" in msg, msg
+    lua, ns, g, ah = post_client("{}")
+    ah.stale = not stale                                                   # the other case too
+    msg = posted(lua, ns, g, ah)
+    assert ("is stale: no price advised" in msg) == (not stale), msg
     lua, ns, g, ah = post_client("'throw'")
     assert "PROVISIONAL" in posted(lua, ns, g, ah)
     lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5 } }")
@@ -5447,6 +5541,7 @@ def test_ledger_reagent_sales_and_purchases_near_a_craft_are_never_confirmed_pro
     add(id="s", t=10 * H, kind="sell", item="Cloth", itemID=4306, qty=1, gross=1158, fee=58)
     r = L.Report(db)
     assert r.inferredProfit == r.profit and r.confirmedProfit == 0 and r.sales == 1
+    assert r.provisionalSales == 1 and r.inferredSales == 0                    # not called a vendor sale
     # Later-read purchase dated (rounded down) before the craft: not evidence it came first. The craft's output
     # is partial, and cloth bought around it stays provisional, also after compaction.
     lua, L, db, add, craft = _craft_ledger()

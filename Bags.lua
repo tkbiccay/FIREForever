@@ -251,12 +251,13 @@ function Bags.Account()
                         r.units = r.units + n
                         r.vendor = r.vendor + (ns.Prices.Vendor(id) or 0) * n
                         -- AH value only for items that never bind and have one price (snapshots hold counts,
-                        -- not binding): anything else counts at the vendor only.
+                        -- not binding): anything else counts at the vendor only. The cut is taken on the whole
+                        -- sale: conservative.
                         local c = ns.Prices.Class(id)
                         local ah, age = ns.Prices.Auction(id), ns.Prices.AuctionAge(id)
                         if ah and age and age <= (ns.Setting("staleDays") or 2) and c.cached and c.bindType == 0
                             and ns.Prices.HasVariants(id) == false then
-                            r.ah = r.ah + ns.Deals.Net(ah) * n
+                            r.ah = r.ah + ns.Deals.Net(ah * n)
                         end
                     end
                 end

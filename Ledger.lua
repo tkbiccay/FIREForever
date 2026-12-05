@@ -165,6 +165,10 @@ local function checkpoint(L)
         if b[f] ~= nil and type(b[f]) ~= "table" then return nil, "damaged" end
     end
     for _, v in pairs(b.totals or {}) do if not int(v) then return nil, "damaged" end end
+    if b.mixed ~= nil and (type(b.mixed) ~= "table" or not int(b.mixed.inferredSales or 0)
+        or not int(b.mixed.inferredProfit or 0)) then
+        return nil, "damaged"
+    end
     for _, f in ipairs({ "near", "taint" }) do
         for k, v in pairs(b[f] or {}) do
             if (type(k) ~= "number" and type(k) ~= "string") or not int(v) then return nil, "damaged" end
@@ -337,7 +341,7 @@ end
 
 local TOTALS = { "profit", "proceeds", "cogs", "fees", "sales", "units", "unknownUnits", "unknownProceeds",
     "unresolvedSales", "inferredSales", "inferredProfit", "buys", "spent", "depositsPaid", "depositsRefunded",
-    "unmatchedRefunds", "inferredDeposits", "crafts", "craftsUnmatched" }
+    "unmatchedRefunds", "inferredDeposits", "crafts", "craftsUnmatched", "provisionalSales", "provisionalProfit" }
 
 local function newTotals()
     local r = { items = {} }
@@ -378,7 +382,10 @@ local function accumulate(r, e, x)
                 r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + known - x.cost
             elseif (x.craftUnits or 0) > 0 then -- basis from a recorded craft: provisional, not confirmed
                 local part = math.floor(proceeds * x.craftUnits / e.qty)
-                r.inferredSales, r.inferredProfit = r.inferredSales + 1, r.inferredProfit + part - x.craftCost
+                -- counted apart from vendor sales worked out from bags (inferred), but kept out of confirmed profit
+                r.provisionalSales = r.provisionalSales + 1
+                r.provisionalProfit = r.provisionalProfit + part - x.craftCost
+                r.inferredProfit = r.inferredProfit + part - x.craftCost
             end
             local it = r.items[e.item] or { profit = 0, units = 0, itemID = e.itemID }
             it.profit, it.units = it.profit + known - x.cost, it.units + m
@@ -533,7 +540,16 @@ function Ledger.Add(db, ev)
         return true, "late"
     end
     L.events[#L.events + 1] = e
-    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH then Ledger.Compact(db) end
+    -- Compact when over the cap; if a compaction could not move the cut (recent sales are kept unfolded), try
+    -- again only after another DROP_BATCH events, not on every new one.
+    if #L.events > Ledger.MAX_EVENTS + Ledger.DROP_BATCH
+        and #L.events >= (tonumber(L.compactRetryAt) or 0) then
+        if Ledger.Compact(db) == 0 then
+            L.compactRetryAt = #L.events + Ledger.DROP_BATCH
+        else
+            L.compactRetryAt = nil
+        end
+    end
     return true
 end
 
@@ -581,6 +597,10 @@ function Ledger.Compact(db, keep)
     end
     local totals = newTotals()
     for _, k in ipairs(TOTALS) do totals[k] = tonumber((base.totals or {})[k]) or 0 end
+    -- carried forward: the part of the totals from before craft sales were counted apart (see Report)
+    local mixed = base.mixed or (base.totals and base.totals.provisionalSales == nil and {
+        inferredSales = tonumber(base.totals.inferredSales) or 0, inferredProfit = tonumber(base.totals.inferredProfit)
+        or 0 }) or nil
     local s = fold(L, nil, function(e, x) accumulate(totals, e, x) end, key, old)
     totals.items = nil
     local lost = tonumber(base.lost) or 0
@@ -596,7 +616,7 @@ function Ledger.Compact(db, keep)
     for k, v in pairs(s.taint) do if v >= cutT then taint[k] = v end end
     L.base = { t = cutT - 1, lots = s.lots, labels = s.labels, deposits = deposits, names = idsOf,
         near = next(near) and near or nil, taint = next(taint) and taint or nil,
-        pending = pending, totals = totals, lost = lost, guessed = guessed,
+        pending = pending, totals = totals, lost = lost, guessed = guessed, mixed = mixed,
         historyIncomplete = (base.t ~= nil and (base.totals == nil or base.historyIncomplete)) or nil }
     L.events = kept
     -- Ids of events older than the cut by more than a mail lifetime cannot come back from the mailbox, so they
@@ -605,6 +625,29 @@ function Ledger.Compact(db, keep)
     for id in pairs(L.ids) do
         local hour = type(id) == "string" and tonumber(id:match("|(%-?%d+)#%d+$") or id:match("|(%-?%d+)$"))
         if hour and hour * 3600 < limit then L.ids[id] = nil end
+    end
+    -- Ids from live events (a craft's cast, a deposit seen at posting) are never offered again once the
+    -- session that saw them is over: a folded one older than a day is pruned too (mail ids keep the rule above).
+    -- A folded live id younger than that waits in L.liveIds (id -> time) and is pruned by a later compaction.
+    L.liveIds = type(L.liveIds) == "table" and L.liveIds or {}
+    for e in pairs(folded) do
+        if type(e.id) == "string" and not e.id:match("|%-?%d+#%d+$") and not e.id:match("|%-?%d+$") then
+            L.liveIds[e.id] = e.t
+        end
+    end
+    for id, t in pairs(L.liveIds) do
+        if type(t) ~= "number" or t < cutT - 86400 then
+            L.ids[id], L.liveIds[id] = nil, nil
+        end
+    end
+    -- Late mails older than a mail lifetime are kept as a count (Report.late still includes them), not as records.
+    if type(L.late) == "table" then
+        local keepLate = {}
+        for _, e in ipairs(L.late) do
+            if (tonumber(e.t) or 0) < limit then L.lateDropped = (tonumber(L.lateDropped) or 0) + 1
+            else keepLate[#keepLate + 1] = e end
+        end
+        L.late = keepLate
     end
     Ledger.lastDropped = count -- the adapter logs it
     return count
@@ -631,8 +674,13 @@ function Ledger.Report(db, fromT, toT, now)
         last = math.max(last, e.t)
         if not fromT or e.t >= fromT then accumulate(r, e, x) end
     end)
+    r.mixedSales, r.mixedProfit = 0, 0
     if base and not fromT and not (toT and toT <= base.t) then
         for _, k in ipairs(TOTALS) do r[k] = r[k] + (tonumber((base.totals or {})[k]) or 0) end
+        -- Summaries written before craft sales were counted apart hold both kinds in inferredSales: reported as
+        -- mixed, never split by a guess.
+        local m = base.mixed or (base.totals and base.totals.provisionalSales == nil and base.totals) or nil
+        if m then r.mixedSales, r.mixedProfit = tonumber(m.inferredSales) or 0, tonumber(m.inferredProfit) or 0 end
     end
     now = now or toT or last
     r.depositsHeld, r.depositsLost = 0, base and (tonumber(base.lost) or 0) or 0
@@ -646,7 +694,7 @@ function Ledger.Report(db, fromT, toT, now)
     r.netDeposits = r.depositsPaid - r.depositsRefunded
     r.profit = r.profit - r.netDeposits
     r.confirmedProfit = r.profit - r.inferredProfit + r.inferredDeposits
-    r.late = type(L.late) == "table" and #L.late or 0
+    r.late = (type(L.late) == "table" and #L.late or 0) + (tonumber(L.lateDropped) or 0)
     -- Settled invoices that could not be recorded (Mail.lua): a sale or purchase may be missing in their period.
     r.unrecorded = 0
     -- A missing sale belongs to its own period; a missing purchase also leaves every later period's cost basis
