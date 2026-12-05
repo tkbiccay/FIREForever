@@ -563,3 +563,22 @@ After a BUY, buying, closing the AH, changing the reserve or minimum profit, or 
 with "The BUY advice for <item> is withdrawn (...)": click the row again. There
 is no Vendor tab any more (it showed the same rows). Report a click with no answer although the listings finished
 loading and nothing else was searched, and any chat line from a Buy click.
+
+## 40. Where a craft's specialization requirement lives (needed before the Crafting tab can show it)
+
+Neither ForeverDB.net nor Blizzard's static data records specializations (docs/forever-api.md). This finds out
+whether the client does. Use a character that HAS a profession specialization, and open that profession's window
+once (so the client loads it). Then run each line and paste the output:
+
+1. `/run local ids = C_TradeSkillUI.GetAllRecipeIDs(); print(#ids)` expect a number above 0.
+2. `/run local i = C_TradeSkillUI.GetRecipeInfo(C_TradeSkillUI.GetAllRecipeIDs()[1]); for k, v in pairs(i) do print(k, tostring(v)) end`
+   expect a list of fields. Look for any key that mentions spec, requirement, unlock, learned or source.
+3. Pick a craft you know needs a specialization, click it in the profession window, and run
+   `/run local id = C_TradeSkillUI.GetSelectedRecipeID(); print(id); print(C_TradeSkillUI.GetRecipeDescription and C_TradeSkillUI.GetRecipeDescription(id))`
+   then paste what the recipe window shows under "Requires" (a screenshot is fine).
+4. `/run local id = C_TradeSkillUI.GetSelectedRecipeID(); local t = C_TooltipInfo and C_TooltipInfo.GetRecipeResultItem and C_TooltipInfo.GetRecipeResultItem(id); print(t and #t.lines or "no tooltip API")`
+   expect a line count or "no tooltip API".
+
+Any call that errors or prints nil is itself the answer: paste the error. Nothing here changes data. Based on
+the output, FIREForever either reads the requirement from the client (shown on the Crafting tab, tagged
+[in-game]) or uses a list you supply (tagged owner-supplied).
