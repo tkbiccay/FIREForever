@@ -377,6 +377,16 @@ def test_buggrabber_register_error_is_logged_not_raised():
     assert any("none available" in l for l in lines), lines
 
 
+def test_last_session_log_is_saved_at_logout():
+    lua, ns = new_client()
+    g = lua.globals()
+    g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+    ns.Log("hello %d", 7)
+    g.STUB.FireEvent("PLAYER_LOGOUT")
+    lines = list(ns.db.lastLog.lines.values())
+    assert any(l.endswith("hello 7") for l in lines) and len(lines) <= ns.LOG_MAX
+
+
 def test_log_is_capped():
     lua, ns = new_client()
     for i in range(ns.LOG_MAX + 50):
