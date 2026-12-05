@@ -1897,14 +1897,19 @@ def test_sell_slot_stays_busy_after_the_advice_ends_and_on_a_sell_tab():
 def test_sell_slot_needs_positive_evidence_of_a_safe_state():
     row = "{ kind = 'vendor', itemID = 100, buy = 100, sellAt = 250, profit = 150 }"
     for setup in ("AuctionHouseFrameDisplayMode = nil",                         # constants missing
-                  "AuctionHouseFrameDisplayMode = { Buy = 1 }",                  # Sell constants missing
+                  "AuctionHouseFrameDisplayMode = { CommoditiesSell = 1 }",      # no safe tab constant known
                   "AuctionHouseFrame.displayMode = nil",                         # tab unknown
-                  "AuctionHouseFrame = nil"):                                    # frame missing
+                  "AuctionHouseFrame = nil",                                     # frame missing
+                  "AuctionHouseFrame.displayMode = 999",                         # a mode not known to be safe
+                  "AuctionHouseFrame.displayMode = 'S' issecretvalue = function(v) return v == 'S' end "
+                  "AuctionHouseFrameDisplayMode.Buy = 'S'",                      # a hidden mode
+                  "issecretvalue = function() error('x') end"):                  # the check itself fails
         lua, ns, g = handoff_client("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
         g.STUB.FireEvent("AUCTION_HOUSE_SHOW")
         lua.execute(setup)
         assert "Sell slot" in ns.Handoff.Buy(lua.eval(row)) and g.SEARCHED is None, setup
-    for read in ("error('x')", "return { isLocked = 'S' }", "return { }"):     # lock read fails or is unclear
+    for read in ("error('x')", "return { isLocked = 'S' }", "return { }",     # lock read fails or is unclear
+                 "issecretvalue = function(v) return v == false end return { isLocked = false }"):
         lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
         lua.execute("Auctionator.API.v1.MultiSearchExact = function(c, n) SEARCHED = n[1] end")
         ns.Handoff.Sell(ah)

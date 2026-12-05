@@ -538,3 +538,6 @@ At the AH, start a one-click Scan, then click a Buy row and a Sell row while it 
 running)" and nothing is searched or placed. With an item in the Sell slot (after a Sell click, also after its price advice is printed, and when you placed it
 by hand on a Sell tab), click a Buy row: "Not now (an item may be in the Sell slot: use the Buy tab)". After the scan ends, both clicks work as before. Report any search or
 item placement that happens while the message says "Not now".
+Also, on the Browse/Buy tab: `/dump AuctionHouseFrame.displayMode, AuctionHouseFrameDisplayMode` and report the
+output. Searches are allowed only on tabs named Buy, ItemBuy, CommoditiesBuy or Auctions: if Forever names them
+differently, every Buy click says "Not now" until `Handoff.SAFE_TABS` is updated.

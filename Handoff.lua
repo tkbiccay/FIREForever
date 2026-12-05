@@ -45,6 +45,14 @@ end
 -- unlocked or empty (a failed or unclear read keeps it), and with the AH open the frame must show a known
 -- non-Sell tab (a hand-placed item cannot be seen; a missing frame, mode or constant counts as busy).
 Handoff.held = nil -- { itemID, slot } placed by a Sell click; cleared on a confirmed release or AH close
+Handoff.SAFE_TABS = { "Buy", "ItemBuy", "CommoditiesBuy", "Auctions" } -- Blizzard display modes with no Sell slot
+-- A value the client hides in combat, or whose check fails, is never compared.
+local function isHidden(v)
+    local secret = rawget(_G, "issecretvalue")
+    if type(secret) ~= "function" then return false end
+    local ok, r = pcall(secret, v)
+    return not ok or r == true
+end
 function Handoff.SellSlotBusy()
     local h = Handoff.held
     if h then
@@ -54,7 +62,7 @@ function Handoff.SellSlotBusy()
         if type(get) == "function" then okI, info = pcall(get, h.slot[1], h.slot[2]) end
         if okI and info == nil then
             Handoff.held = nil -- the slot is empty: the item was posted or moved
-        elseif okI and type(info) == "table" and info.isLocked == false then -- a secret is never == false
+        elseif okI and type(info) == "table" and not isHidden(info.isLocked) and info.isLocked == false then
             Handoff.held = nil -- back in the bag, unlocked
         else
             return true
@@ -62,11 +70,13 @@ function Handoff.SellSlotBusy()
     end
     if not Handoff.ahOpen then return false end
     local f, modes = rawget(_G, "AuctionHouseFrame"), rawget(_G, "AuctionHouseFrameDisplayMode")
-    if type(f) ~= "table" or type(modes) ~= "table" or modes.CommoditiesSell == nil or modes.ItemSell == nil
-        or f.displayMode == nil then
-        return true
+    if type(f) ~= "table" or type(modes) ~= "table" then return true end
+    local mode = f.displayMode
+    if mode == nil or isHidden(mode) then return true end
+    for _, name in ipairs(Handoff.SAFE_TABS) do -- only tabs known to hold no Sell slot are safe
+        if modes[name] ~= nil and mode == modes[name] then return false end
     end
-    return f.displayMode == modes.CommoditiesSell or f.displayMode == modes.ItemSell
+    return true
 end
 
 -- Why no AH query may be started now (nil: it may). Fails closed: one-click scan running (its request may still
