@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.29.1 - 2026-12-05
+
 - Deferred audit items: saved price history is checked by decoding it (duplicate days, out-of-range days, zero or
   malformed prices are dropped); ids of craft and deposit events folded by older versions are pruned.
 - The last session's debug log (500 lines) is kept in saved data at logout, so a test session can be read from the
