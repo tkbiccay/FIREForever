@@ -770,7 +770,8 @@ views.Reports = function(content)
         local notes = {}
         if r.incomplete then
             notes[#notes + 1] = "Some data is missing for this period (older version or summarised history"
-                .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "") .. ")."
+                .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "")
+                .. ((r.damaged or 0) > 0 and string.format("; %d damaged entries set aside", r.damaged) or "") .. ")."
         end
         if r.unknownUnits > 0 then
             notes[#notes + 1] = string.format("%d units sold with no recorded purchase: %s of sales not counted as "
