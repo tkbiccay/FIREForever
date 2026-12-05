@@ -903,6 +903,22 @@ def test_vendor_flips_count_any_margin_but_alert_only_at_the_minimum():
     assert not any("DEAL " in l for l in printed(lua))                   # below the 1s alert minimum
 
 
+def test_gear_vendor_flips_need_a_click_worth_of_profit():
+    # Seen in game 2026-12-05: gear (one per click) listed at 3c-16c under vendor price. Stackables keep 1c.
+    for stack, minPrice, want in [(1, 245, []), (1, 150, [("vendor", 100)]), (20, 245, [("vendor", 5)]),
+                                  (None, 245, [("vendor", 5)])]:
+        lua, ns = new_client()
+        lua.execute(INFO_OK.replace('nil, nil, "", nil, 250', 'nil, %s, "", nil, 250' % (stack or "nil"))
+                    + "C_AuctionHouse = { IsThrottledMessageSystemReady = function() return true end, "
+                    + "GetBrowseResults = function() return {{ itemKey = { itemID = 100 }, minPrice = %d }} end }"
+                    % minPrice)
+        g = lua.globals()
+        g.STUB.FireEvent("ADDON_LOADED", "FIREForever")
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        assert [(r.kind, r.profit) for r in ns.Flips.BuyRows(1000).values()] == want, (stack, minPrice)
+        assert ns.Flips.MinFor("vendor", 100) == (100 if stack == 1 else 1)
+
+
 def test_guard_treats_non_equip_ignore_as_not_equipment():
     lua, ns = new_client()
     info = lambda loc: lua.table_from({"cached": True, "classID": 7, "bindType": 0, "quality": 1,

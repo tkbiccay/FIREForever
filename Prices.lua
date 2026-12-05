@@ -108,15 +108,15 @@ function Prices.IDFromName(name)
     return id and tonumber(id) or nil
 end
 
--- Item facts the sell guard needs: { cached, quality, equipLoc, classID, bindType } (GetItemInfo returns 3,
--- 9, 12, 14). cached false until the client has the item. Never errors.
+-- Item facts the sell guard needs: { cached, quality, equipLoc, classID, bindType, stack } (GetItemInfo returns
+-- 3, 9, 12, 14, 8). cached false until the client has the item. Never errors.
 function Prices.Class(itemID)
     local getInfo = C_Item and C_Item.GetItemInfo
     if not validItemID(itemID) or type(getInfo) ~= "function" then return { cached = false } end
-    local ok, name, _, quality, level, _, _, _, _, equipLoc, _, _, classID, _, bindType = pcall(getInfo, itemID)
+    local ok, name, _, quality, level, _, _, _, stack, equipLoc, _, _, classID, _, bindType = pcall(getInfo, itemID)
     if not ok or name == nil then return { cached = false } end
     return { cached = true, quality = tonumber(quality), level = tonumber(level), equipLoc = equipLoc,
-        classID = tonumber(classID), bindType = tonumber(bindType) }
+        classID = tonumber(classID), bindType = tonumber(bindType), stack = tonumber(stack) }
 end
 
 -- Whether one itemID covers several priced variants: equippable gear (suffix "of the Bear", item level) is

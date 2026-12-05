@@ -6,6 +6,8 @@
 
 - Buy clicks keep working on Auctionator's Shopping tab (found in game: the AH reports no tab there, so every Buy
   click after the first search said "Not now"). Safe only while that tab is shown and no sell frame is.
+- Gear (one per click) is listed as a vendor deal only at 1s profit or more each (found in game: 25 gear "deals" at
+  3c to 16c each, none worth the click). Stackables keep the 1c minimum; the plan still needs 50s per deal.
 - `/fireforever favor` with 0 Favor says there is no Favor to spend, not "items load".
 
 ## 0.29.1 - 2026-12-05
