@@ -2880,9 +2880,12 @@ def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
     b = lua.eval("{ key = 'vendor:2', kind = 'vendor', itemID = 2, buy = 100, sellAt = 200 }")
     ns.Flips.found["vendor:1"], ns.Flips.found["vendor:2"] = a, b
     assert D.Actionable(a, 10 ** 6) and D.Actionable(b, 10 ** 6)                 # unchecked
-    D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0 }")          # nothing
+    mp = ns.Flips.MinProfit()
+    D.checked["vendor:1"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 0, fundable = false, "
+                                     "minProfit = %d }" % mp)                  # nothing
     D.Invalidate("a Buy click searched")                                      # checking B clears every depth
-    D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150 }")
+    D.checked["vendor:2"] = lua.eval("{ buy = 100, sellAt = 200, at = 1000000, qty = 5, minUnit = 150, "
+                                     "fundable = true, minProfit = %d }" % mp)
     D.Invalidate("a Buy click searched")
     assert not D.Actionable(a, 10 ** 6)                                       # exhausted: not asked again
     assert not D.Actionable(b, 120) and D.Actionable(b, 10 ** 6)              # unaffordable now; affordable later
@@ -2892,6 +2895,40 @@ def test_exhausted_or_unaffordable_leads_stay_checked_across_other_searches():
     a.buy = 100
     lua.execute("time = function() return 1000000 + 1801 end")              # the check expired
     assert D.Actionable(a, 10 ** 6)
+
+
+def test_checked_leads_use_the_plans_gates_through_real_reads():
+    for case in ("below minimum", "incomplete", "own unknown"):
+        lua, ns = flips_client(BROWSE)
+        g = lua.globals()
+        g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+        lua.execute(DEPTH)
+        if case == "below minimum":
+            ns.db.settings.minFlipProfit = 10 ** 7                            # whole deal far below the minimum
+        elif case == "incomplete":
+            lua.execute("C_AuctionHouse.HasFullCommoditySearchResults = function() return false end")
+        else:
+            lua.execute("local f = C_AuctionHouse.GetCommoditySearchResultInfo "
+                        "C_AuctionHouse.GetCommoditySearchResultInfo = function(id, i) local r = f(id, i) "
+                        "if r then r.numOwnerItems = nil end return r end")
+        g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+        deal = ns.Flips.found["vendor:100"]
+        assert ns.Depth.checked["vendor:100"] and not ns.Depth.checked["vendor:100"].fundable, case
+        alloc, _ = ns.Depth.Plan(ns.Flips.BuyRows(10 ** 7), 10 ** 7)
+        assert alloc["vendor:100"] is None, case                              # the plan agrees
+        ns.Depth.Invalidate("a Buy click searched")                           # another lead was checked
+        assert not ns.Depth.Actionable(deal, 10 ** 7), case                   # not asked again
+        C = ns.Cycle.Next(lua.eval("{ now = 10, lastScan = 9, ahOpen = true, deals = 0, "
+                                   "post = { n = 2, total = 500 } }"))
+        assert C.step == "post", case                                         # selling goes on
+    lua, ns = flips_client(BROWSE)                                            # a fundable check, cleared: ask again
+    g = lua.globals()
+    g.STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute(DEPTH)
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
+    assert ns.Depth.checked["vendor:100"].fundable
+    ns.Depth.Invalidate("a Buy click searched")
+    assert ns.Depth.Actionable(ns.Flips.found["vendor:100"], 10 ** 7)
 
 
 def test_ui_opens_every_view_without_errors():
