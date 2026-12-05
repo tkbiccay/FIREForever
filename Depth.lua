@@ -44,12 +44,30 @@ local lastApply = {}
 -- another item arrive, a purchase is made, the AH closes or AWAIT_SECONDS pass.
 Depth.pending = nil
 Depth.AWAIT_SECONDS = 120
+-- What the Buy window says about the last click (not chat): { text, kind = "info" | "buy" | "skip", at }.
+Depth.status = nil
+Depth.STATUS_SECONDS = 180
+function Depth.SetStatus(text, kind)
+    Depth.status = { text = text, kind = kind, at = time and time() or 0 }
+    ns.Changed("buy")
+end
+-- The status while it is recent, or nil.
+function Depth.CurrentStatus()
+    local s = Depth.status
+    local age = s and time and time() - s.at
+    if s and age and age >= 0 and age <= Depth.STATUS_SECONDS then return s end
+    return nil
+end
 function Depth.Await(key, itemID)
     Depth.pending = { key = key, itemID = itemID, at = time and time() or 0 }
 end
 function Depth.Cancel(reason)
-    if Depth.pending then ns.Log("depth: verdict for %s cancelled (%s)", Depth.pending.key, reason) end
+    local p = Depth.pending
+    if not p then return end
+    ns.Log("depth: verdict for %s cancelled (%s)", p.key, reason)
     Depth.pending = nil
+    Depth.SetStatus(("The check of %s stopped (%s). Click it again for BUY or SKIP."):format(
+        ns.Prices.Item(p.itemID) or ("item " .. p.itemID), reason), "info")
 end
 
 -- Price limit for buying the qty cheapest units of lots (cheapest first): the dearest unit among them.
@@ -84,8 +102,8 @@ function Depth.Verdict(name, depth, a, need, maxUnit)
         return ("SKIP %s: your free gold buys only %d for +%s (a deal needs +%s)."):format(name, a.qty,
             M(a.profit), M(need))
     end
-    return ("BUY %s: %d, cheapest first, none over %s each and %s in total. Sure profit +%s when sold to a "
-        .. "vendor."):format(name, a.qty, M(limit), M(a.cost), M(a.profit))
+    return ("BUY %s: buy all %d, cheapest first, none over %s each and %s in total. Sure profit +%s when sold "
+        .. "to a vendor (only if you buy all %d)."):format(name, a.qty, M(limit), M(a.cost), M(a.profit), a.qty)
 end
 local function apply(itemID, listings, full, own, ownUnknown, source, unreadable)
     local parts = { source, tostring(full), tostring(ownUnknown), own, unreadable or 0 }
@@ -142,7 +160,7 @@ local function apply(itemID, listings, full, own, ownUnknown, source, unreadable
             local maxUnit = ns.Deals.MaxBuy(d.depth.net, ns.Flips.MinFor(d.kind, d.itemID)) or 0
             local msg = Depth.Verdict(ns.Prices.Item(itemID) or ("item " .. itemID), d.depth, alloc[d.key],
                 ns.Flips.MinProfit(), maxUnit)
-            ns.Print(msg)
+            Depth.SetStatus(msg, msg:sub(1, 3) == "BUY" and "buy" or "skip")
             ns.Log("depth: verdict %s", msg)
         end
     end
@@ -349,6 +367,15 @@ function Depth.Actionable(d, spendable)
         return not Depth.Fresh(d) -- a profitable check whose listings were cleared: worth checking again
     end
     return not (d.depth and Depth.Fresh(d))
+end
+
+-- A vendor deal whose fresh, complete live check shows it is not worth buying (nothing left under the vendor
+-- price, or all of it together under the minimum): the Buy list drops it.
+function Depth.NotWorth(d)
+    local dp = d and d.depth
+    if not dp or d.kind ~= "vendor" or not Depth.Fresh(d) then return false end
+    if dp.qty == 0 then return true end
+    return not dp.partial and not dp.ownUnknown and dp.profit < ns.Flips.MinProfit()
 end
 
 function Depth.Fresh(d)

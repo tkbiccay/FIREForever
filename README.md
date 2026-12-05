@@ -19,7 +19,7 @@ first run): `.\update.ps1 -Path "<WoW folder>\<flavor>\Interface\AddOns"`, later
 
 ## Use
 
-- `/fireforever` opens the window (Overview, Buy, Vendor, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.
+- `/fireforever` opens the window (Overview, Buy, Sell, Auctions, Market, Portfolio, Reports, Settings). `/fireforever help` lists commands.
 - `/fireforever selftest`, then `/reload` and `.\tools\report.ps1 -Wow "<WoW folder>\<flavor>"`: in-game checks in one report.
 - `/fireforever debug log` prints what the addon did recently and any Lua errors.
 

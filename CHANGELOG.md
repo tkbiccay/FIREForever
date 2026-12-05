@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.29.4 - 2026-12-05
+
+- Buy clicks no longer write to chat: the search status and the BUY or SKIP answer show on a line in the Buy
+  window (BUY now says to buy all N for the quoted profit; a stopped check says so). Found in game: nearly every
+  checked lead was SKIP, and the chat flood was tiring.
+- Fewer dead leads: a vendor lead whose browse quantity times its best per-unit profit is under the whole-deal
+  minimum is left out, and a lead whose fresh check says not worth buying is dropped from the list. The footer
+  counts both.
+- The Vendor tab is gone: it showed the same rows as Buy, whose vendor deals already come first.
+
 ## 0.29.3 - 2026-12-05
 
 - A Buy click now says it is checking, then gives one verdict when the full list loads: BUY (how many your free
