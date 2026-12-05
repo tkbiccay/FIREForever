@@ -658,13 +658,11 @@ function Ledger.Report(db, fromT, toT, now)
             r.unrecorded = r.unrecorded + 1
         end
     end
-    local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
-        or (not fromT and (base.totals == nil or base.historyIncomplete)))
-    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.unrecorded > 0) or nil
     r.damaged = type(L.damaged) == "table" and #L.damaged or 0
     local beforeBase = base and ((fromT and fromT <= base.t) or (toT and toT <= base.t)
         or (not fromT and (base.totals == nil or base.historyIncomplete)))
-    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.damaged > 0) or nil
+    r.incomplete = (status ~= nil or beforeBase or s.unsure or r.late > 0 or r.damaged > 0
+        or r.unrecorded > 0) or nil
     r.roi = r.cogs > 0 and math.floor(r.profit * 100 / r.cogs + 0.5) or nil
     return r
 end

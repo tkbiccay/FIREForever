@@ -772,7 +772,6 @@ views.Reports = function(content)
             notes[#notes + 1] = "Some data is missing for this period (older version or summarised history"
                 .. (r.late > 0 and string.format("; %d late mails left out", r.late) or "")
                 .. ((r.unrecorded or 0) > 0 and string.format("; %d AH mails could not be read", r.unrecorded) or "")
-                .. ")."
                 .. ((r.damaged or 0) > 0 and string.format("; %d damaged entries set aside", r.damaged) or "") .. ")."
         end
         if r.unknownUnits > 0 then
