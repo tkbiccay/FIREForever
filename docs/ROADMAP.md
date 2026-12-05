@@ -39,6 +39,12 @@ Open in stage 1:
    20% of the vendor price per unit in 36 of 41 items (check 22 confirms it and the 8 and 24 hour factors).
 5. Neutral AH cut (check 26): verify fees and market scope before advising neutral-market trades.
 6. [v] Trading-window time proxy, union intervals and matching completed-day profit rate (check 31).
+7. [v] v0.28.1 independent audit (#108): all P1s fixed and approved in 0.29.0 (#109-#115). Deferred, kept open:
+   - #108 item 14: price history per market (faction / neutral); needed before relist funding is enabled
+     (`Depth.RELIST_FUNDING` stays false), after check 26.
+   - #109 P2: validate saved price series by decoding them, not only by their characters.
+   - #115 P2: prune live ids folded before liveIds existed (orphaned) and old late records.
+   - In game: checks 36 (deposit quotes), 37 (Favor) and 38 (AH busy guards, tab names) before relying on them.
 
 ## Stage 2: the opportunity model (after stage 1)
 

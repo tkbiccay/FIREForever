@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.29.0 - 2026-12-05
+
 - A checked deal is also reconsidered when the vendor-flip minimum changes (#112 follow-up).
 
 - Audit P2 follow-ups (display and advice): hidden-value checks fail closed everywhere; quest rewards with an
