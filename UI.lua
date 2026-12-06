@@ -380,6 +380,7 @@ local function build()
                 pending.buy = true
             end
             if current == "Auctions" then pending.owned = true end
+            if current == "Learn" then pending.learn = true end -- expiry and market context are rechecked
         end
         if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0

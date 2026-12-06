@@ -927,6 +927,7 @@ function Crafts.LearnRows(force)
     if learnRows and not force and now - (learnAt or 0) < Crafts.LEARN_SECONDS then
         return learnRows, learnAt, learnSales
     end
+    learnRows, learnAt, learnKey, learnSales = nil, nil, nil, nil -- expired (or forced): never shown while redone
     if learnJob and learnJobKey ~= key then learnJob = nil end -- made for another context: thrown away
     if not learnJob and type(CreateFrame) == "function" then
         local env, sawSales = learnEnv(profs)

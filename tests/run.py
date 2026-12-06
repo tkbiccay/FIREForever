@@ -804,6 +804,59 @@ def test_learn_job_is_thrown_away_when_the_market_context_changes_mid_run():
     assert any("context changed" in l for l in log_lines(ns))
 
 
+def test_learn_tab_refreshes_on_ah_close_market_confirmation_and_the_periodic_tick():
+    lua, ns = ui_client()
+    g = lua.globals()
+    calls = lua.eval("{ n = 0 }")
+    real = ns.Crafts.LearnRows
+    ns.Crafts.LearnRows = lua.eval("function(real, c) return function(...) c.n = c.n + 1 return real(...) end end")(real, calls)
+    ns.UI.Show("Learn")
+    frame = g.FIREForeverFrame
+    tick = lambda secs: frame.scripts["OnUpdate"](frame, secs)
+    tick(0.3)
+    base = calls.n
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")                        # the real event, not a direct call
+    tick(0.3)
+    assert calls.n > base, "AH close did not redraw the Learn tab"
+    base = calls.n
+    ns.Prices.ConfirmMarket("eu", "normal", "faction")             # market confirmation (event path)
+    tick(0.3)
+    assert calls.n > base, "market confirmation did not redraw the Learn tab"
+    base = calls.n
+    tick(31)                                                        # the periodic tick (expiry recheck)
+    assert calls.n > base, "periodic refresh does not include Learn"
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
+def test_learn_baseline_must_be_accessible_and_pays_its_recipe_once():
+    lua, ns, run = learn_eval()
+    # Skill 20; the skill-1 recipe is unpriced, the skill-200 recipe is priced: the latter cannot be the baseline.
+    out = run(lua.eval("""{ skill = function() return 20 end,
+        recipes = {
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Unpriced low", outputID = 11, qty = 1, skill = 1, learnRaw = "t", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "Priced high", outputID = 12, qty = 1, skill = 200, learnRaw = "t", slots = {} } },
+        analyze = function(r) if r.recipeID == 2 then return { cost = 1, vendor = { profit = 1000 } } end end }"""))
+    sure = list(out.values())[0]
+    assert sure.levelling is None and sure.payback is None          # not priced, never a craft the player cannot make
+    # A paid baseline recipe is counted once, and not again when it is also the top craft.
+    out = run(lua.eval("""{ skill = function() return 0 end,
+        learnCost = function(raw) if raw == "t" then return 0 end return 700 end,
+        recipes = {
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Paid cheap", outputID = 11, qty = 1, skill = 1, learnRaw = "i5", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
+        analyze = function(r)
+            if r.recipeID == 1 then return { cost = 10 } end
+            return { cost = 500, vendor = { profit = 1000 } } end }"""))
+    sure = list(out.values())[0]
+    assert sure.levelling == 11 * 10 + 700 + 700                    # climb x baseline, plus the top recipe, plus the baseline recipe once
+    out = run(lua.eval("""{ skill = function() return 0 end,
+        learnCost = function() return 700 end,
+        recipes = { { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
+        analyze = function(r) return { cost = 500, vendor = { profit = 1000 } } end }"""))
+    sure = list(out.values())[0]
+    assert sure.levelling == 11 * 500 + 700                          # baseline is the top craft: its recipe is not counted twice
+
+
 def test_bags_rescan_only_after_bag_update():
     lua, ns = ui_client()
     ns.Bags.Get()

@@ -88,20 +88,24 @@ local function track(kind, p, cands, eligible)
             end
         end
     end
-    -- Baseline: known-source crafts the player could make now (skill the player has, or the lowest there is) and
-    -- the target allows.
-    local lowest
-    for _, e in ipairs(eligible) do
-        if not lowest or e.skill < lowest then lowest = e.skill end
-    end
+    -- Baseline: a priced, known-source craft the player could genuinely make now (skill the player has, or the
+    -- lowest skill any known-source recipe of the profession needs, priced or not) and the target allows. If the
+    -- accessible recipes are unpriced there is no baseline: "not priced", never a craft the player cannot make.
+    local ceiling = math.max(p.have, p.lowest or 0)
     local base
     for _, e in ipairs(eligible) do
-        if e.skill <= best.skill and e.skill <= math.max(p.have, lowest or 0) and (not base or e.cost < base) then
-            base = e.cost
+        if e.skill <= best.skill and e.skill <= ceiling and (not base or e.cost < base.cost) then base = e end
+    end
+    -- The baseline recipe's own cost is paid once, unless it is already one of the counted crafts.
+    if base then
+        local counted = false
+        for _, t in ipairs(top) do
+            if t.recipeID == base.recipeID then counted = true end
         end
+        if not counted then learn = learn + base.learnCost end
     end
     local climb = math.max(0, best.skill - p.have)
-    local levelling = base and (climb * base + learn) or nil
+    local levelling = base and (climb * base.cost + learn) or nil
     return { line = p.line, name = p.name, kind = kind, sure = kind == "sure", have = p.have, need = best.skill,
         daily = daily, levelling = levelling, payback = levelling and daily > 0 and levelling / daily or nil,
         top = top, left = p.left, learn = learn }
@@ -121,7 +125,7 @@ function Learn.Evaluate(env)
         local p = by[r.line]
         if not p then
             p = { line = r.line, name = r.profession or tostring(r.line), have = env.skill(r.line) or 0,
-                sure = {}, est = {}, eligible = {}, left = { unknown = 0, unpriced = 0 } }
+                sure = {}, est = {}, eligible = {}, lowest = nil, left = { unknown = 0, unpriced = 0 } }
             by[r.line] = p
         end
         local skill = tonumber(r.skill)
@@ -129,11 +133,15 @@ function Learn.Evaluate(env)
         if not (r.slots and whole(skill) and skill > 0) or not learnCost then
             p.left.unknown = p.left.unknown + 1
         else
+            if not p.lowest or skill < p.lowest then p.lowest = skill end
             local a = env.analyze(r)
             if not a then
                 p.left.unpriced = p.left.unpriced + 1
             else
-                if a.cost and a.cost > 0 then p.eligible[#p.eligible + 1] = { skill = skill, cost = a.cost } end
+                if a.cost and a.cost > 0 then
+                    p.eligible[#p.eligible + 1] = { recipeID = r.recipeID, skill = skill, cost = a.cost,
+                        learnCost = learnCost }
+                end
                 local sure = a.vendor and a.vendor.profit >= env.minSure and a.vendor.profit or nil
                 local est = a.ah and a.ah.profit >= env.minEst and a.ah.profit or nil
                 local name = r.name or a.name

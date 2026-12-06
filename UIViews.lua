@@ -592,7 +592,8 @@ views.Learn = function(content)
         end, rows and "No profession has a craft that makes money at today's prices." or "Working it out...")
         foot:SetText(string.format("Scenario, not a forecast: at most %d crafts a day in all, AH crafts take %d%% of "
             .. "the day's sales.%s", ns.Learn.CRAFTS_PER_DAY, math.floor(ns.Learn.SHARE * 100),
-            sales == false and "  No sales figures: open the AH to rank AH crafts." or ""))
+            sales == false and ("  AH rows need sales figures: they load only while this faction's AH is open "
+                .. "and confirmed (/fireforever market).") or ""))
     end
     return v
 end
