@@ -16,6 +16,35 @@ Owner direction (2026-12-02):
 Key: `[x]` done and verified in game, `[v]` built, in-game check pending, `[ ]` todo, `[parked]` not now.
 Each item ships as one small PR with tests, a verify.md check and a CHANGELOG entry. History: CHANGELOG.md.
 
+## Road to 1.0 (owner direction 2026-12-06)
+
+Target loop: Login -> Collect -> Scan -> Follow recommendations -> Buy -> Craft -> Vendor/Post -> Farm if worthwhile ->
+Logout -> Reinvest -> Repeat. Primary KPI: realised net profit per active player minute (ledger, FIFO cost basis).
+Version numbers are milestones, not quotas. Stages 1-3 below are the detail; this section orders them, adds measurable
+exit criteria and says what blocks what. Status words: built, tested, reviewed (ChatGPT), verified (in game, with
+pasted evidence). A stage is done only when every criterion is verified.
+
+Where we are (v0.30.0, 2026-12-06): everything below is built, tested and reviewed; almost none is verified in game.
+The ledger (30 Nov to 5 Dec, one account) shows 12 vendor sales (2g 12s gross), 12 AH sales (79s gross, 3s 88c cut),
+17 purchases (2g 31s) and 88c deposits: about 54s net in five days. The vendor-flip pool on this AH is nearly used
+up (last scan: 60 leads, 52 too small). Realised profit, not features, is the gap.
+
+| Stage | Exit criteria (all measurable) | Depends on |
+|---|---|---|
+| 0.30-0.39 Foundation | (1) 0 open P0/P1 in the issue tracker and audit. (2) Checks 15-18, 20, 22-25, 33-41 each marked verified or closed with evidence in docs/verify.md. (3) Ledger completeness: every gold change in a 7-day window is explained by a ledger event or a named exclusion (Reports shows the unexplained amount; target 0). (4) Realised net profit and active minutes shown on Overview for 7 days. (5) Manual actions per cycle counted and listed (target: scan, buy clicks, post clicks, mail). | owner runs checks |
+| 0.40 Vendor-backed economy | (1) Craft -> vendor funded from verified reagent supply (merchant packs and stock verified, check 25). (2) AH -> vendor leads confirmed by live depth before any plan (done, check 14). (3) Deposits in every AH estimate from verified factors (check 36), 8h being the posting duration. (4) Favor spent for the most gold (check 37). (5) Over 14 days: realised vendor-backed profit per active minute above 0 and recommendation hit rate (bought and sold at or above the plan) reported. | Foundation 2, 3; deposit evidence |
+| 0.50 Market-backed economy | (1) Price history per market (faction/neutral; #108 item 14) and neutral cut verified (check 26). (2) Relist and craft -> AH funding stays off until a replay on real history and 14 days of ledger show hit rate and time to sell; advisory rows carry deposit-inclusive profit. (3) Exposure limits per item and in total, enforced in the allocator. | 0.40 (3); checks 26, 36 |
+| 0.60 Wider income | Each source (gathering, DE, cooldowns, farming, repeatable quests) enters the one opportunity model with certainty and gold per active minute from our own measured minutes; none funded until its yield is measured. Gathering mats: sell advice first (done in Sell), farm advice after. | 0.40; measured minutes |
+| 0.70 Account-wide | Stock of all characters (bags, banks, mail, auctions) counts as capital and is subtracted before any purchase (check 34 verified, bank indices); the profession investment ranking (What to learn, check 41) uses verified starting ranks. | check 34, 41 |
+| 0.80 Learning | Per item time to sell, fill rate and realised margin feed the relist target and the 10%/20-craft scenario assumptions; assumptions replaced by measured values where n >= 10 sales. | 14 days of ledger |
+| 0.90 Release candidate | Feature freeze; regression suite and CI green; independent financial and architecture audit with 0 open P0/P1; migration and rollback tested on a copy of real SavedVariables; CPU, memory and SavedVariables growth measured and bounded; every enabled strategy has verified scope, fees and deposits. | all above |
+| 1.0 | 1.0 acceptance criteria in the owner direction: zero P0/P1, complete cycle verified in game, reliable ledger, no misleading recommendations, sustained positive realised net profit per active minute over 14 days. | 0.90 |
+
+Highest-value work package now: close the verification and evidence gap for deposits (check 36) and the funded
+vendor craft path (check 25). Everything after 0.40 prices deposits and reagent supply, and both are unverified.
+Unblocked while waiting on the owner: nothing that changes money logic ships without that evidence; display and
+tooling work continues (see What to learn, check 41).
+
 ## Stage 1: correctness and the trading cycle (now)
 
 | Step | Status |
