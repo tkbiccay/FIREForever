@@ -159,6 +159,7 @@ local function clearMarket()
     confirmed = nil
     if ns.AtrDB then ns.AtrDB.ClearCaches() end
     if ns.Crafts then ns.Crafts.dirty = true end
+    ns.Changed("learn")
 end
 
 function Prices.ConfirmMarket(region, ruleset, house)
@@ -170,6 +171,7 @@ function Prices.ConfirmMarket(region, ruleset, house)
     if region ~= data.region or ruleset ~= data.ruleset then return false, "sales data scope mismatch" end
     confirmed = key
     ns.Changed("buy")
+    ns.Changed("learn")
     return true
 end
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", clearMarket)

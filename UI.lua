@@ -210,11 +210,11 @@ UI.W, UI.SIDEBAR, UI.ItemCell, UI.Color = W, SIDEBAR, itemCell, color
 ---------------------------------------------------------------------------
 -- Views live in UIViews.lua and register in UI.views; order is the sidebar order.
 ---------------------------------------------------------------------------
-local views, order = {}, { "Overview", "Buy", "Professions", "Sell", "Auctions", "Market", "Portfolio",
+local views, order = {}, { "Overview", "Buy", "Professions", "Learn", "Sell", "Auctions", "Market", "Portfolio",
     "Reports", "Settings" }
 UI.views, UI.order = views, order
 -- What the player reads: plain names for the sidebar and heading (view keys stay stable for code and tests).
-UI.LABEL = { Professions = "Crafting", Auctions = "My auctions", Market = "Prices",
+UI.LABEL = { Professions = "Crafting", Learn = "What to learn", Auctions = "My auctions", Market = "Prices",
     Portfolio = "Stock", Reports = "Profit" }
 local function label(name) return UI.LABEL[name] or name end
 
@@ -228,6 +228,7 @@ local NEEDS = {
         owned = true },
     Buy = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
     Professions = { buy = true, settings = true, item = true, scan = true, gold = true, sell = true },
+    Learn = { learn = true, settings = true, item = true, market = true },
     Sell = { sell = true, settings = true, item = true, market = true },
     Auctions = { owned = true, item = true, ledger = true },
     Market = { market = true, item = true },
@@ -379,6 +380,7 @@ local function build()
                 pending.buy = true
             end
             if current == "Auctions" then pending.owned = true end
+            if current == "Learn" then pending.learn = true end -- expiry and market context are rechecked
         end
         if wait >= 0.25 and next(pending) and needsRedraw() then
             wait = 0

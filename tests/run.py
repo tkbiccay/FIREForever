@@ -671,6 +671,205 @@ def test_bags_sell_rows_sellable_before_wait_even_when_wait_is_bigger():
     assert [(r.itemID, r.where) for r in list(rows.values())] == [(2, "vendor"), (100, "hold")]
 
 
+LEARN_ENV = """
+local ns = ...
+local function rec(id, line, name, out, skill, learn)
+    return { recipeID = id, line = line, profession = line == 171 and "Alchemy" or "Leatherworking", name = name,
+        outputID = out, qty = 1, skill = skill, learnRaw = learn, slots = {} }
+end
+local function env(over)
+    local e = {
+        recipes = {
+            rec(1, 171, "Cheap", 11, 10, "t"),
+            rec(2, 171, "Vendor craft", 12, 50, "t"),
+            rec(3, 171, "Unknown source", 13, 100, "?"),
+            rec(4, 171, "AH craft", 14, 200, "t"),
+            rec(5, 165, "AH only", 15, 50, "t"),
+            rec(6, 197, "No skill", 16, 0, "t"),
+        },
+        analyze = function(r)
+            if r.recipeID == 1 then return { cost = 10 } end
+            if r.recipeID == 2 then return { cost = 500, vendor = { profit = 1000 } } end
+            if r.recipeID == 3 then return { cost = 1, vendor = { profit = 9999 } } end
+            if r.recipeID == 4 then return { cost = 900, ah = { profit = 5000 } } end
+            if r.recipeID == 5 then return { cost = 100, ah = { profit = 400 } } end
+        end,
+        sold = function(id) return (id == 14 or id == 15) and 100 or nil end,
+        skill = function(line) return line == 171 and 20 or 0 end,
+        learnCost = function(raw) if raw == "t" or raw == "a" then return 0 end end,
+        minSure = 100, minEst = 100,
+    }
+    for k, v in pairs(over or {}) do e[k] = v end
+    return e
+end
+return function(over) return ns.Learn.Evaluate(env(over)) end
+"""
+
+
+def learn_eval():
+    lua, ns = new_client()
+    f = lua.eval("function(ns) " + LEARN_ENV.replace("local ns = ...", "") + " end")
+    return lua, ns, f(ns)
+
+
+def test_learn_keeps_vendor_and_ah_tracks_apart_and_sure_first():
+    lua, ns, run = learn_eval()
+    out = list(run().values())
+    assert [(p.name, p.kind) for p in out] == [("Alchemy", "sure"), ("Alchemy", "est"), ("Leatherworking", "est")]
+    sure, est = out[0], out[1]
+    # Vendor path stays a vendor path even though the AH craft earns more: skill 50, one craft type, 20 a day max.
+    assert sure.need == 50 and sure.daily == 1000 * 20 and [c.crafts for c in sure.top.values()] == [20]
+    assert est.need == 200 and est.daily == 5000 * 10          # 10% of 100/day sold = 10 crafts
+    assert [c.crafts for c in est.top.values()] == [10]
+
+
+def test_learn_one_budget_of_crafts_per_profession_track():
+    lua, ns, run = learn_eval()
+    two = lua.eval("""{ analyze = function(r)
+        if r.recipeID == 2 then return { cost = 500, vendor = { profit = 1000 } } end
+        if r.recipeID == 1 then return { cost = 10, vendor = { profit = 300 } } end
+    end }""")
+    sure = [p for p in run(two).values() if p.kind == "sure"][0]
+    # Skill-10 recipe at +300 and skill-50 at +1000: 20 crafts in all, best profit first: never 20 + 20.
+    assert sure.daily == 1000 * 20 and len(sure.top) == 1
+
+
+def test_learn_levelling_baseline_ignores_unknown_source_and_uncraftable_recipes():
+    lua, ns, run = learn_eval()
+    out = list(run().values())
+    sure = out[0]
+    # The 1c recipe of unknown source (skill 100) is not a baseline; nor are crafts above the target (skill 200).
+    # Cheapest known-source craft the player could make at skill 20 and the target (50) allows: "Cheap", 10c.
+    assert sure.levelling == (50 - 20) * 10
+    assert sure.left.unknown == 1
+
+
+def test_learn_est_needs_sales_data_and_unpriced_levelling_is_not_priced():
+    lua, ns, run = learn_eval()
+    out = list(run(lua.eval("{ sold = function() return nil end }")).values())
+    assert all(p.kind == "sure" for p in out)                  # AH crafts with no sales figure earn nothing
+    out = list(run(lua.eval("{ analyze = function(r) if r.recipeID == 2 then return { vendor = { profit = 1000 } } end end }")).values())
+    assert out[0].levelling is None and out[0].payback is None
+
+
+def test_learn_conservative_costs_outliers_and_needs_a_current_output_price():
+    lua, ns = new_client()
+    a = lua.eval("""{ cost = 100, outputID = 7, qty = 1, reagents = { { itemID = 1, qty = 2, price = 50, source = "AH" },
+        { itemID = 2, qty = 1, price = 1, source = "merchant" } },
+        vendor = { profit = 400, revenue = 500 }, ah = { unit = 570, target = 600, net = 570, profit = 470 } }""")
+    medians = lua.eval("function(id) if id == 1 then return 200 end if id == 2 then return 999 end end")
+    cur = lua.eval("function(id) return 400 end")
+    out = ns.Learn.Conservative(a, medians, cur)
+    assert out.cost == 2 * 200 + 1                              # only AH-priced reagents use the usual price
+    assert out.vendor.profit == 500 - 401
+    assert out.ah.target == 400 and out.ah.net == 380 and out.ah.profit == 380 - 401   # lower of target and current
+    none = ns.Learn.Conservative(a, medians, lua.eval("function() return nil end"))
+    assert none.ah is None and none.ahWhy == "no current output price"
+    assert a.cost == 100 and a.ah.profit == 470                 # input untouched
+
+
+def test_learn_rows_adapter_runs_in_steps_and_restarts_when_the_market_context_changes():
+    lua, ns = ui_client()
+    g = lua.globals()
+    rows, _, _ = ns.Crafts.LearnRows()
+    assert rows is None                                              # first call starts the job
+    def drive():
+        worker = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None][-1]
+        for _ in range(400):
+            if worker.scripts["OnUpdate"] is None:
+                break
+            worker.scripts["OnUpdate"](worker, 0.016)
+    drive()
+    rows, at, sales = ns.Crafts.LearnRows()
+    assert rows is not None and at is not None
+    assert not any("learn:" in l and "attempt" in l for l in log_lines(ns))
+    ns.Handoff.ahOpen = not ns.Handoff.ahOpen                        # AH opened or closed: context changed
+    rows, _, _ = ns.Crafts.LearnRows()
+    assert rows is None                                              # cache dropped: never a stale mixed ranking
+
+
+def test_learn_job_is_thrown_away_when_the_market_context_changes_mid_run():
+    lua, ns = ui_client()
+    g = lua.globals()
+    ns.Crafts.LearnRows()
+    worker = [f for f in g.STUB.frames.values() if f.scripts["OnUpdate"] is not None][-1]
+    worker.scripts["OnUpdate"](worker, 0.016)                        # a first step of the run
+    ns.Handoff.ahOpen = not ns.Handoff.ahOpen                        # AH closed mid-run
+    for _ in range(5):
+        if worker.scripts["OnUpdate"] is None:
+            break
+        worker.scripts["OnUpdate"](worker, 0.016)
+    rows, _, _ = ns.Crafts.LearnRows()
+    assert rows is None                                              # the half-made result was never published
+    assert any("context changed" in l for l in log_lines(ns))
+
+
+def test_learn_tab_refreshes_on_ah_close_market_confirmation_and_the_periodic_tick():
+    lua, ns = ui_client()
+    g = lua.globals()
+    calls = lua.eval("{ n = 0 }")
+    real = ns.Crafts.LearnRows
+    ns.Crafts.LearnRows = lua.eval("function(real, c) return function(...) c.n = c.n + 1 return real(...) end end")(real, calls)
+    ns.UI.Show("Learn")
+    frame = g.FIREForeverFrame
+    tick = lambda secs: frame.scripts["OnUpdate"](frame, secs)
+    tick(0.3)
+    base = calls.n
+    g.STUB.FireEvent("AUCTION_HOUSE_CLOSED")                        # the real event, not a direct call
+    tick(0.3)
+    assert calls.n > base, "AH close did not redraw the Learn tab"
+    base = calls.n
+    ns.Prices.ConfirmMarket("eu", "normal", "faction")             # market confirmation (event path)
+    tick(0.3)
+    assert calls.n > base, "market confirmation did not redraw the Learn tab"
+    base = calls.n
+    tick(31)                                                        # the periodic tick (expiry recheck)
+    assert calls.n > base, "periodic refresh does not include Learn"
+    assert not any("LUA ERROR" in l for l in log_lines(ns))
+
+
+def test_learn_baseline_never_exceeds_the_actual_skill_or_infers_a_starting_skill():
+    lua, ns, run = learn_eval()
+    two = """
+        recipes = {
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Low, price unavailable", outputID = 11, qty = 1, skill = 1, learnRaw = "?", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "High", outputID = 12, qty = 1, skill = 200, learnRaw = "t", slots = {} } },
+        analyze = function(r) if r.recipeID == 2 then return { cost = 1, vendor = { profit = 1000 } } end end }"""
+    # Existing profession at skill 20: the skill-200 craft is out of reach, so levelling is not priced.
+    sure = list(run(lua.eval("{ skill = function() return 20 end," + two)).values())[0]
+    assert sure.levelling is None and sure.payback is None
+    # Unlearned profession, no verified starting rank: nothing is inferred from the catalogue.
+    sure = list(run(lua.eval("{ skill = function() return 0 end," + two)).values())[0]
+    assert sure.levelling is None
+    # With a verified starting rank of 1, a skill-200 craft is still out of reach.
+    sure = list(run(lua.eval("{ skill = function() return 0 end, startRank = function() return 1 end," + two)).values())[0]
+    assert sure.levelling is None
+
+
+def test_learn_baseline_uses_only_what_the_player_can_craft_and_pays_its_recipe_once():
+    lua, ns, run = learn_eval()
+    recipes = """
+        recipes = {
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Paid cheap", outputID = 11, qty = 1, skill = 1, learnRaw = "i5", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
+        learnCost = function() return 700 end,
+        analyze = function(r)
+            if r.recipeID == 1 then return { cost = 10 } end
+            return { cost = 500, vendor = { profit = 1000 } } end }"""
+    # Verified start rank 5: climb 6 x 10c at the paid baseline, plus the top recipe's 700, plus the baseline's 700 once.
+    sure = list(run(lua.eval("{ skill = function() return 0 end, startRank = function() return 5 end," + recipes)).values())[0]
+    assert sure.levelling == 6 * 10 + 700 + 700
+    # Skill 11: the top craft is the cheapest accessible baseline too; its recipe is counted once, not twice.
+    only = """
+        recipes = { { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
+        learnCost = function() return 700 end,
+        analyze = function(r) return { cost = 500, vendor = { profit = 1000 } } end }"""
+    sure = list(run(lua.eval("{ skill = function() return 10 end, startRank = function() return 11 end," + only)).values())[0]
+    assert sure.levelling is None                                      # skill 10 cannot craft a skill-11 recipe
+    sure = list(run(lua.eval("{ skill = function() return 11 end," + only)).values())[0]
+    assert sure.levelling == 0 * 500 + 700
+
+
 def test_bags_rescan_only_after_bag_update():
     lua, ns = ui_client()
     ns.Bags.Get()
@@ -2130,7 +2329,7 @@ def test_mail_without_inbox_api_is_logged():
 def test_every_view_builds_and_refreshes():
     lua, ns = mail_client(INBOX + ATR_OK)
     order = list(ns.UI.order.values())
-    assert order == ["Overview", "Buy", "Professions", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
+    assert order == ["Overview", "Buy", "Professions", "Learn", "Sell", "Auctions", "Market", "Portfolio", "Reports", "Settings"], order
     for name in order:
         ns.UI.Show(name)
         ns.UI.Select(name)

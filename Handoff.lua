@@ -436,11 +436,14 @@ function Handoff.Sell(row)
     return say("Could not pick up %s; drag it from your bags.", name)
 end
 
-ns.RegisterEvent("AUCTION_HOUSE_SHOW", function() Handoff.ahOpen = true end)
+ns.RegisterEvent("AUCTION_HOUSE_SHOW", function() Handoff.ahOpen = true; ns.Changed("learn") end)
 ns.RegisterEvent("PLAYER_LOGIN", function() -- after a /reload with the AH open
     local ah = rawget(_G, "AuctionHouseFrame")
     if type(ah) == "table" and type(ah.IsShown) == "function" then Handoff.ahOpen = ah:IsShown() and true or false end
 end)
-ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function() Handoff.ahOpen, Handoff.posting, Handoff.held = false, nil, nil end)
+ns.RegisterEvent("AUCTION_HOUSE_CLOSED", function()
+    Handoff.ahOpen, Handoff.posting, Handoff.held = false, nil, nil
+    ns.Changed("learn")
+end)
 -- A posted auction ends the advice for it (event name unverified on Forever: harmless if absent).
 ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function() Handoff.posting = nil end)

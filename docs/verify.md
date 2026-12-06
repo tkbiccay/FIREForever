@@ -582,3 +582,21 @@ once (so the client loads it). Then run each line and paste the output:
 Any call that errors or prints nil is itself the answer: paste the error. Nothing here changes data. Based on
 the output, FIREForever either reads the requirement from the client (shown on the Crafting tab, tagged
 [in-game]) or uses a list you supply (tagged owner-supplied).
+
+## 41. What to learn tab (0.30.0)
+
+Open the AH once (sales figures load only then), then open the "What to learn" tab. For a few seconds it says
+"Working it out...", then lists professions, Sure ones first, each with Skill (have > needed), Per day, "Levelling,
+at least", Pays back and Exit (Vendor or AH; one profession can have both rows). Hover a row for its top crafts, each marked sure or AH estimate, and what was left out.
+Check: (1) the tab fills in without a chat line or a Lua error (`/fireforever debug log` should show "learn: ranked N
+professions"); (2) for the top row, open the craft's reagents and output on the AH and confirm the profit per craft
+is roughly right and the output actually sells (look at its price history); (3) report any row that looks too good,
+with the item names: the guards (price history, liquidity, usual-price costing) may need tightening. Nothing is
+bought or funded from this tab.
+(4) Close the AH while the tab is open: AH rows disappear (no sales figures), Vendor rows stay; reopen the AH and
+they come back. Levelling and Pays back are minimums, not quotes: report if a row's levelling cost is far below
+what the first few skill points cost you.
+(5) A profession no character has learned shows "not priced" under Levelling: the starting skill of a new profession
+is not verified, so it is never guessed. After a character learns it, its real rank is read at login and the row
+prices. Check the rank a freshly learned profession starts at (`/run print(GetProfessionInfo((GetProfessions())))`
+right after learning) and paste it, so the starting rank can be added as verified data.
