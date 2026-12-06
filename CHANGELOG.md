@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.30.2 - 2026-12-06
+
+- Sell and post advice ("POST at ...", "wait", "do not post", "the AH is busy: click again") now shows in a status line at the top of the Sell tab, in the same colours as Buy (green = post it, amber = check or do not post), instead of printing to chat. One line per item: the price to post replaces the first suggestion. Wording and rules are unchanged.
+
 ## 0.30.1 - 2026-12-06
 
 - Fixed: a listing at the placeholder price 99999999999 made the client raise "integer overflow attempting to store" while the price history was written, so that results page was unreadable and a scan stopped one page short ("results not readable"). Such prices (above 2147483647 copper, or 0) are now skipped as "price out of range", never recorded, and the rest of the page is read.

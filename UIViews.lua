@@ -232,7 +232,7 @@ end
 
 -- The one Buy list. Vendor deals (AH items cheaper than a vendor pays: sure profit) come first; resale and
 -- merchant rows are estimates only. The plan is allocated across every deal, so gold is never counted twice.
-local STATUS_COLOR = { buy = "good", skip = "warn", info = "accent" }
+local STATUS_COLOR = { buy = "good", post = "good", skip = "warn", info = "accent" }
 local function buyView(content)
     local v = CreateFrame("Frame", nil, content)
     v:SetAllPoints(content)
@@ -503,9 +503,12 @@ views.Sell = function(content)
     v:SetAllPoints(content)
     note(v, "Where to sell what is in your bags, after the AH's 5% cut. Click an AH row with the AH open to pick it "
         .. "up for posting. Wait = the AH price is unusually low today. Amber price = old data.")
+    local status = UI.Text(v, "GameFontHighlightSmall", C.accent)
+    status:SetPoint("TOPLEFT", 0, -30)
+    status:SetPoint("RIGHT", v, "RIGHT")
     local tbl = UI.Table(v, { { "Item", 170 }, { "Have", 44, "RIGHT" }, { "Sell to", 60, "CENTER" },
         { "Price each", 80, "RIGHT" }, { "Total", 90, "RIGHT" } })
-    tbl:SetPoint("TOPLEFT", 0, -32)
+    tbl:SetPoint("TOPLEFT", 0, -62)
     tbl:SetPoint("BOTTOMRIGHT", 0, 18)
     tbl.onClick = function(d) ns.Handoff.Sell(d) end
     local foot = UI.Text(v, "GameFontDisableSmall", C.dim)
@@ -513,6 +516,9 @@ views.Sell = function(content)
     foot:SetPoint("RIGHT", v, "RIGHT")
     local WHERE = { ah = "AH", vendor = "Vendor", hold = "Wait", review = "Check" }
     function v.Refresh()
+        local cs = ns.Depth.CurrentStatus()
+        status:SetText(cs and cs.text or "Click an AH row to pick it up for posting; the price to post shows here.")
+        color(status, C[STATUS_COLOR[cs and cs.kind or "info"]] or C.accent)
         local rows, unpriced, kept = ns.Bags.SellRows()
         tbl:SetData(rows, function(r, d)
             itemCell(r, d.itemID)

@@ -19,12 +19,16 @@ Handoff.ahOpen = false
 
 local function money(c) return ns.Money.Format(c) end
 
-local function say(fmt, ...)
+-- Sell and post advice shows in the window's status line (not in chat); kind picks the colour: "info",
+-- "post" (post it: green) or "skip" (do not post, or check first: amber). The text is also returned and logged.
+local function tellKind(kind, fmt, ...)
     local msg = string.format(fmt, ...)
-    ns.Print(msg)
     ns.Log("handoff: %s", msg)
+    if ns.Depth then ns.Depth.SetStatus(msg, kind) end
     return msg
 end
+
+local function say(fmt, ...) return tellKind("info", fmt, ...) end
 
 local function inCombat()
     local f = rawget(_G, "InCombatLockdown")
@@ -208,7 +212,8 @@ function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
     end
     if ownUnknown then
         Handoff.posting = nil
-        return say("%s: the listings do not show which are yours, so no price is given. Check the list yourself.",
+        return tellKind("skip", "%s: the listings do not show which are yours, so no price is given. "
+            .. "Check the list yourself.",
             name)
     end
     local complete = full and (bad or 0) == 0
@@ -240,30 +245,34 @@ function Handoff.OnPostListings(itemID, listings, ownUnknown, full, bad)
         tostring(complete), r and r.action or "no advice", r and money(r.unit) or tostring(why))
     if complete then Handoff.posting = nil else p.provisional = true end
     if not r and p.stale and not cheapest then
-        return say("%s: nobody else lists it and the last price seen (%s) is stale: no price advised. Set it "
+        return tellKind("skip",
+            "%s: nobody else lists it and the last price seen (%s) is stale: no price advised. Set it "
             .. "yourself.", name, money(p.unit or 0))
     end
     if not r then return say("%s: no price to post at (%s).", name, why) end
     local paid = cost and "" or " What you paid is unknown."
     if r.action == "vendor" then
-        return say("%s: do not post. A vendor pays at least as much as posting at %s would; sell it to a vendor.", name,
+        return tellKind("skip",
+            "%s: do not post. A vendor pays at least as much as posting at %s would; sell it to a vendor.", name,
             money(r.unit))
     end
     if r.action == "estimate" then
-        return say("%s: PROVISIONAL %s each (%s). Not all listings have loaded: check the list before posting.", name,
+        return tellKind("skip",
+            "%s: PROVISIONAL %s each (%s). Not all listings have loaded: check the list before posting.", name,
             money(r.unit), r.basis == "undercut" and "1c under the cheapest seller seen so far"
                 or "no other seller seen yet")
     end
     local where = r.basis == "undercut" and " (1c under the cheapest other seller)" or " (nobody else lists it)"
     if r.action == "review" then
-        return say("%s: YOUR CALL. %s each%s gets you at least %s each after the AH cut, minus the "
+        return tellKind("skip", "%s: YOUR CALL. %s each%s gets you at least %s each after the AH cut, minus the "
             .. "deposit.%s%s "
             .. "Post, wait or sell to a vendor.", name, money(r.unit), where, money(r.net),
             r.loss and string.format(" That is up to %s each below what you paid.", money(r.loss)) or "",
             r.belowTarget and string.format(" Below the price you bought it to sell at (%s).",
                 money(r.belowTarget)) or "")
     end
-    return say("%s: POST at %s each%s, for %dh (check the list first). You get at least %s each after the AH "
+    return tellKind("post",
+        "%s: POST at %s each%s, for %dh (check the list first). You get at least %s each after the AH "
         .. "cut, minus the deposit.%s", name, money(r.unit), where, ns.Deals.POST_HOURS, money(r.net), paid)
 end
 
