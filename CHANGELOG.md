@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.30.1 - 2026-12-06
+
+- Fixed: a listing at the placeholder price 99999999999 made the client raise "integer overflow attempting to store" while the price history was written, so that results page was unreadable and a scan stopped one page short ("results not readable"). Such prices (above 2147483647 copper, or 0) are now skipped as "price out of range", never recorded, and the rest of the page is read.
+
+## 0.30.0 - 2026-12-05
+
 - New tab "What to learn": ranks professions by how fast their money-making crafts pay back the cost of levelling. Two tracks, never mixed: Vendor (the exit is a fixed vendor price; profit assumes reagents at their lowest listed price, supply not checked) and AH (estimate before deposits, priced at the lower of the usual and the current price, needs a fresh current price and sales figures). Vendor ranks first. Scenario, not a forecast: 20 crafts a day in all per track, AH crafts take 10% of the day's sales. Levelling and payback are optimistic minimums (cheapest known-source craft the target allows, one craft per skill point). Cached merchant prices, unknown sources and unpriced recipes are left out and counted. The tab redraws when the AH opens or closes or the market is confirmed, and on the periodic tick; the ranking restarts when skills or settings change and expired rows are never shown while recomputed. The levelling baseline must be a craft the player can make at the skill they actually have (an unlearned profession has no verified starting rank yet, so its levelling shows "not priced"), and its recipe cost is counted once. Display only: nothing here funds a purchase.
 
 ## 0.29.6 - 2026-12-05

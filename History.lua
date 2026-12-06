@@ -92,7 +92,7 @@ local function encode(s, map)
     end
     table.sort(days, function(a, b) return a > b end)
     local parts = {}
-    for i, day in ipairs(days) do parts[i] = string.format("%d:%d", s.last - day, map[day]) end
+    for i, day in ipairs(days) do parts[i] = string.format("%d:%.0f", s.last - day, map[day]) end
     s.p = table.concat(parts, ",")
 end
 
@@ -112,8 +112,13 @@ end
 
 -- Lowest ask seen per item per day, from AH search results.
 -- protected: optional set { [itemID] = true } of items never evicted (held, current deals).
+-- Largest price recorded or evaluated: the client's 32-bit integer limit. A listing above it is a placeholder (the
+-- AH shows 99999999999 for a price nobody means), and formatting it overflows inside the client.
+History.MAX_PRICE = 2147483647
+
 function History.RecordPrice(db, itemID, day, copper, protected)
-    if type(copper) ~= "number" or copper <= 0 or copper ~= copper or type(day) ~= "number" then
+    if type(copper) ~= "number" or copper <= 0 or copper ~= copper or type(day) ~= "number"
+        or copper > History.MAX_PRICE then
         return false
     end
     copper = math.floor(copper)

@@ -578,6 +578,20 @@ def test_flips_alert_only_on_profitable_vendor_flips():
         assert why in log, log
 
 
+def test_flips_a_placeholder_price_is_skipped_and_the_page_still_reads():
+    lua, ns = flips_client("""{
+      { itemKey = { itemID = 100 }, minPrice = 99999999999, totalQuantity = 1 },
+      { itemKey = { itemID = 101 }, minPrice = 0 },
+      { itemKey = { itemID = 100 }, minPrice = 100, totalQuantity = 3 },
+    }""")
+    lua.globals().STUB.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    log = log_lines(ns)[-1]
+    assert "price out of range=2" in log and "3 results, 1 new deals" in log, log
+    assert ns.Flips.lastRead.ok is True and ns.Flips.lastRead.bad == 0   # the page counts as read: a scan goes on
+    assert ns.History.RecordPrice(ns.db, 55, 1, 99999999999, {}) is False
+    assert lua.eval("function(db) return db.prices.items[55] end")(ns.db) is None
+
+
 def test_flips_do_not_repeat_until_the_price_changes():
     lua, ns = flips_client(BROWSE)
     g = lua.globals()

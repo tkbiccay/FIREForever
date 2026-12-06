@@ -254,6 +254,8 @@ function Flips.Check(results, today)
         scan.results = scan.results + 1
         if type(itemID) ~= "number" or type(r.minPrice) ~= "number" then
             why = "no item id or price"
+        elseif r.minPrice <= 0 or r.minPrice ~= r.minPrice or r.minPrice > ns.History.MAX_PRICE then
+            why = "price out of range" -- a placeholder price (99999999999): not recorded, not evaluated
         elseif seen[itemID] and seen[itemID] <= r.minPrice then
             why = "same item, not cheaper" -- another variant row of an item already evaluated
         else
