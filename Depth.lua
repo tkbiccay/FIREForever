@@ -51,6 +51,7 @@ Depth.STATUS_SECONDS = 180
 function Depth.SetStatus(text, kind, ctx)
     Depth.status = { text = text, kind = kind, at = time and time() or 0, ctx = ctx }
     ns.Changed("buy")
+    ns.Changed("sell")
 end
 
 -- Why a BUY's basis no longer holds, or nil: the deal's live listings were replaced, cleared or aged out, the gold

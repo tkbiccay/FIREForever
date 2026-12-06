@@ -5163,12 +5163,21 @@ C_AuctionHouse.IsThrottledMessageSystemReady = C_AuctionHouse.IsThrottledMessage
     return lua, ns, g, ah
 
 
+def shown(ns):
+    """The sell and post advice now shows in the window's status line, not in chat."""
+    s = ns.Depth.status
+    return s.text if s else None
+
+
+def handoff_lines(ns):
+    return [l for l in log_lines(ns) if "handoff:" in l]
+
+
 def posted(lua, ns, g, ah):
     ns.Handoff.Sell(ah)
-    before = len(printed(lua))
+    before = len(handoff_lines(ns))
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    out = printed(lua)
-    return out[-1] if len(out) > before else None
+    return shown(ns) if len(handoff_lines(ns)) > before else None
 
 
 def test_post_price_follows_live_listings_after_handoff():
@@ -5177,9 +5186,24 @@ def test_post_price_follows_live_listings_after_handoff():
     assert "POST at 9s 99c each (1c under the cheapest other seller), for 8h (check the list first)" in msg, msg
     assert "minus the deposit" in msg and not ns.Handoff.Posting(ah.itemID)
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    assert printed(lua)[-1] == msg                                 # said once
+    n = len(handoff_lines(ns))
+    g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
+    assert len(handoff_lines(ns)) == n and shown(ns) == msg       # said once, in the window, not in chat
+    assert not any("POST at" in p for p in printed(lua))
 
 
+
+
+def test_sell_advice_shows_in_the_sell_tab_and_not_in_chat():
+    lua, ns, g, ah = post_client("{ { unitPrice = 1000, quantity = 5, numOwnerItems = 0 } }")
+    chat_before = len(printed(lua))
+    msg = posted(lua, ns, g, ah)
+    assert "POST at 9s 99c" in msg
+    assert len(printed(lua)) == chat_before                          # nothing went to chat
+    ns.UI.Show("Sell")
+    ns.UI.Select("Sell")
+    texts = [w._text for w in g.STUB.frames.values() if isinstance(w._text, str)]
+    assert any("POST at 9s 99c" in s for s in texts), [s for s in texts if "Thing" in s or "Click an AH" in s]
 
 
 def test_post_logs_the_client_deposit_quotes_once_and_never_prices_with_them():
@@ -5263,7 +5287,7 @@ def test_post_price_incomplete_and_unknown_listings_are_not_confident():
     assert ns.Handoff.Posting(ah.itemID)                           # still waiting for a complete read
     lua.execute("FULL = true")
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)
-    msg = printed(lua)[-1]
+    msg = shown(ns)
     assert "POST at 9s 99c each (1c under the cheapest other seller)" in msg and "What you paid is unknown." in msg
     assert not ns.Handoff.Posting(ah.itemID)
     lua, ns, g, ah = post_client("{}", "false")
@@ -5271,7 +5295,7 @@ def test_post_price_incomplete_and_unknown_listings_are_not_confident():
     stale = ah.stale
     lua.execute("FULL = true")
     g.STUB.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", ah.itemID)        # complete: nobody else lists it
-    msg = printed(lua)[-1]
+    msg = shown(ns)
     if stale:
         assert "is stale: no price advised" in msg and "POST at" not in msg, msg
     else:
