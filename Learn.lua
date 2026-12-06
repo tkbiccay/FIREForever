@@ -88,12 +88,12 @@ local function track(kind, p, cands, eligible)
             end
         end
     end
-    -- Baseline: a priced, known-source craft the player could genuinely make now (skill the player has, or the
-    -- lowest skill any known-source recipe of the profession needs, priced or not) and the target allows. If the
-    -- accessible recipes are unpriced there is no baseline: "not priced", never a craft the player cannot make.
-    local ceiling = math.max(p.have, p.lowest or 0)
+    -- Baseline: a priced, known-source craft the player can make NOW: skill <= the skill the player actually has
+    -- (an unlearned profession: the verified starting rank, env.startRank, which is not known yet) and <= the
+    -- target. The starting skill is never inferred from the catalogue. No accessible priced craft: "not priced".
+    local ceiling = p.have > 0 and p.have or p.start
     local base
-    for _, e in ipairs(eligible) do
+    for _, e in ipairs(ceiling and eligible or {}) do
         if e.skill <= best.skill and e.skill <= ceiling and (not base or e.cost < base.cost) then base = e end
     end
     -- The baseline recipe's own cost is paid once, unless it is already one of the counted crafts.
@@ -104,7 +104,7 @@ local function track(kind, p, cands, eligible)
         end
         if not counted then learn = learn + base.learnCost end
     end
-    local climb = math.max(0, best.skill - p.have)
+    local climb = math.max(0, best.skill - (ceiling or p.have))
     local levelling = base and (climb * base.cost + learn) or nil
     return { line = p.line, name = p.name, kind = kind, sure = kind == "sure", have = p.have, need = best.skill,
         daily = daily, levelling = levelling, payback = levelling and daily > 0 and levelling / daily or nil,
@@ -115,6 +115,7 @@ end
 --        analyze = function(recipe) -> analysis or nil (Crafts.Analyze result, made conservative),
 --        sold = function(itemID) -> units per day or nil,
 --        skill = function(line) -> best rank on the account (0 if none),
+--        startRank = optional function(line) -> verified skill of a newly learned profession (nil: unknown),
 --        learnCost = function(learnRaw) -> copper to learn the recipe, 0 (trainer, automatic) or nil (unknown),
 --        minSure, minEst = minimum profit per craft, yield = optional function called per recipe }
 -- Returns a list of tracks, "sure" ones first then by payback: { line, name, kind = "sure"|"est", have, need,
@@ -125,7 +126,8 @@ function Learn.Evaluate(env)
         local p = by[r.line]
         if not p then
             p = { line = r.line, name = r.profession or tostring(r.line), have = env.skill(r.line) or 0,
-                sure = {}, est = {}, eligible = {}, lowest = nil, left = { unknown = 0, unpriced = 0 } }
+                start = env.startRank and env.startRank(r.line), sure = {}, est = {}, eligible = {},
+                left = { unknown = 0, unpriced = 0 } }
             by[r.line] = p
         end
         local skill = tonumber(r.skill)
@@ -133,7 +135,6 @@ function Learn.Evaluate(env)
         if not (r.slots and whole(skill) and skill > 0) or not learnCost then
             p.left.unknown = p.left.unknown + 1
         else
-            if not p.lowest or skill < p.lowest then p.lowest = skill end
             local a = env.analyze(r)
             if not a then
                 p.left.unpriced = p.left.unpriced + 1

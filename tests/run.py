@@ -828,33 +828,46 @@ def test_learn_tab_refreshes_on_ah_close_market_confirmation_and_the_periodic_ti
     assert not any("LUA ERROR" in l for l in log_lines(ns))
 
 
-def test_learn_baseline_must_be_accessible_and_pays_its_recipe_once():
+def test_learn_baseline_never_exceeds_the_actual_skill_or_infers_a_starting_skill():
     lua, ns, run = learn_eval()
-    # Skill 20; the skill-1 recipe is unpriced, the skill-200 recipe is priced: the latter cannot be the baseline.
-    out = run(lua.eval("""{ skill = function() return 20 end,
+    two = """
         recipes = {
-            { recipeID = 1, line = 171, profession = "Alchemy", name = "Unpriced low", outputID = 11, qty = 1, skill = 1, learnRaw = "t", slots = {} },
-            { recipeID = 2, line = 171, profession = "Alchemy", name = "Priced high", outputID = 12, qty = 1, skill = 200, learnRaw = "t", slots = {} } },
-        analyze = function(r) if r.recipeID == 2 then return { cost = 1, vendor = { profit = 1000 } } end end }"""))
-    sure = list(out.values())[0]
-    assert sure.levelling is None and sure.payback is None          # not priced, never a craft the player cannot make
-    # A paid baseline recipe is counted once, and not again when it is also the top craft.
-    out = run(lua.eval("""{ skill = function() return 0 end,
-        learnCost = function(raw) if raw == "t" then return 0 end return 700 end,
+            { recipeID = 1, line = 171, profession = "Alchemy", name = "Low, price unavailable", outputID = 11, qty = 1, skill = 1, learnRaw = "?", slots = {} },
+            { recipeID = 2, line = 171, profession = "Alchemy", name = "High", outputID = 12, qty = 1, skill = 200, learnRaw = "t", slots = {} } },
+        analyze = function(r) if r.recipeID == 2 then return { cost = 1, vendor = { profit = 1000 } } end end }"""
+    # Existing profession at skill 20: the skill-200 craft is out of reach, so levelling is not priced.
+    sure = list(run(lua.eval("{ skill = function() return 20 end," + two)).values())[0]
+    assert sure.levelling is None and sure.payback is None
+    # Unlearned profession, no verified starting rank: nothing is inferred from the catalogue.
+    sure = list(run(lua.eval("{ skill = function() return 0 end," + two)).values())[0]
+    assert sure.levelling is None
+    # With a verified starting rank of 1, a skill-200 craft is still out of reach.
+    sure = list(run(lua.eval("{ skill = function() return 0 end, startRank = function() return 1 end," + two)).values())[0]
+    assert sure.levelling is None
+
+
+def test_learn_baseline_uses_only_what_the_player_can_craft_and_pays_its_recipe_once():
+    lua, ns, run = learn_eval()
+    recipes = """
         recipes = {
             { recipeID = 1, line = 171, profession = "Alchemy", name = "Paid cheap", outputID = 11, qty = 1, skill = 1, learnRaw = "i5", slots = {} },
             { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
+        learnCost = function() return 700 end,
         analyze = function(r)
             if r.recipeID == 1 then return { cost = 10 } end
-            return { cost = 500, vendor = { profit = 1000 } } end }"""))
-    sure = list(out.values())[0]
-    assert sure.levelling == 11 * 10 + 700 + 700                    # climb x baseline, plus the top recipe, plus the baseline recipe once
-    out = run(lua.eval("""{ skill = function() return 0 end,
-        learnCost = function() return 700 end,
+            return { cost = 500, vendor = { profit = 1000 } } end }"""
+    # Verified start rank 5: climb 6 x 10c at the paid baseline, plus the top recipe's 700, plus the baseline's 700 once.
+    sure = list(run(lua.eval("{ skill = function() return 0 end, startRank = function() return 5 end," + recipes)).values())[0]
+    assert sure.levelling == 6 * 10 + 700 + 700
+    # Skill 11: the top craft is the cheapest accessible baseline too; its recipe is counted once, not twice.
+    only = """
         recipes = { { recipeID = 2, line = 171, profession = "Alchemy", name = "Top", outputID = 12, qty = 1, skill = 11, learnRaw = "i6", slots = {} } },
-        analyze = function(r) return { cost = 500, vendor = { profit = 1000 } } end }"""))
-    sure = list(out.values())[0]
-    assert sure.levelling == 11 * 500 + 700                          # baseline is the top craft: its recipe is not counted twice
+        learnCost = function() return 700 end,
+        analyze = function(r) return { cost = 500, vendor = { profit = 1000 } } end }"""
+    sure = list(run(lua.eval("{ skill = function() return 10 end, startRank = function() return 11 end," + only)).values())[0]
+    assert sure.levelling is None                                      # skill 10 cannot craft a skill-11 recipe
+    sure = list(run(lua.eval("{ skill = function() return 11 end," + only)).values())[0]
+    assert sure.levelling == 0 * 500 + 700
 
 
 def test_bags_rescan_only_after_bag_update():

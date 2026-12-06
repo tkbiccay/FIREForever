@@ -596,3 +596,7 @@ bought or funded from this tab.
 (4) Close the AH while the tab is open: AH rows disappear (no sales figures), Vendor rows stay; reopen the AH and
 they come back. Levelling and Pays back are minimums, not quotes: report if a row's levelling cost is far below
 what the first few skill points cost you.
+(5) A profession no character has learned shows "not priced" under Levelling: the starting skill of a new profession
+is not verified, so it is never guessed. After a character learns it, its real rank is read at login and the row
+prices. Check the rank a freshly learned profession starts at (`/run print(GetProfessionInfo((GetProfessions())))`
+right after learning) and paste it, so the starting rank can be added as verified data.
