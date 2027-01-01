@@ -48,7 +48,7 @@ jobs:
           python-version: "3.12"
       - if: steps.keys.outputs.on == 'true'
         id: restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.STATE }}
           key: market-state-${{ github.run_id }}
@@ -57,7 +57,7 @@ jobs:
         if: steps.keys.outputs.on == 'true'
         run: python tools/market.py loop "$STATE" 320
       - if: always() && steps.keys.outputs.on == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.STATE }}
           key: market-state-${{ github.run_id }}-${{ github.run_attempt }}
